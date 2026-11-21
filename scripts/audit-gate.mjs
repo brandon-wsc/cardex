@@ -203,10 +203,21 @@ async function main() {
       annotations: findings,
     });
   }
+  if (candidates.length === 0) {
+    return finish({
+      conclusion: "success",
+      title: "audit-gate: no catch candidates",
+      summary:
+        `0 catch/.catch() candidates in ${files.length} changed file(s) — nothing was audited. ` +
+        "This check only audits catch candidates in the diff; it says nothing about the rest of the change.",
+    });
+  }
   return finish({
     conclusion: "success",
     title: "audit-gate: clean",
-    summary: `${candidates.length} catch candidate(s) audited, no rule hits.`,
+    summary:
+      `${candidates.length} catch candidate(s) audited, no rule hits. ` +
+      "Scope: catch/.catch() candidates only — non-catch logic in the diff was not audited.",
   });
 }
 
