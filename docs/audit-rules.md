@@ -6,6 +6,13 @@ blocker — [ADR 0010](adr/0010-advisory-audit-gate.md)). The gate lives in
 The question text under each rule below is what the gate sends verbatim —
 update the script and this file together.
 
+Scope: the gate only audits `catch`/`.catch()` candidates found in the PR
+diff. A `clean` verdict means "no rule hits among the audited candidates" —
+it says nothing about error handling elsewhere in the change. A diff that
+adds no catch candidates is reported as `no catch candidates`, not `clean`;
+non-catch regressions (status→outcome mappings, guard predicates, default
+arms) are out of scope here and covered by the vitest specs instead.
+
 ## Gate flow
 
 ```mermaid

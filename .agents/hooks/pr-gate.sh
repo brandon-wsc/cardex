@@ -1,5 +1,6 @@
 #!/bin/bash
-# Gate `gh pr create` on a completed comment-sicko run — Devin + Cursor.
+# Gate `gh pr create` on a completed comment-sicko run and a stamped
+# code-review run — Devin + Cursor.
 #
 # Wired from .devin/hooks.v1.json (PreToolUse exec / PostToolUse run_subagent)
 # and .cursor/hooks.json (beforeShellExecution / subagentStop). The payload
@@ -25,11 +26,22 @@ stamp_head() {
 }
 
 gate_reason() {
-  if [ ! -f "$STAMP" ]; then
-    echo "comment-sicko has not run on this branch. Sweep the diff first via .agents/skills/no-comments (spawn the comment-sicko subagent), then retry."
-  elif ! git merge-base --is-ancestor "$(cat "$STAMP")" HEAD 2>/dev/null; then
-    echo "comment-sicko last stamped $(cat "$STAMP"), which is not an ancestor of HEAD. Re-run the no-comments sweep on the current diff, then retry."
-  fi
+  for name in comment-sicko code-review; do
+    stamp="$GIT_DIR/$name-stamp"
+    if [ "$name" = comment-sicko ]; then
+      hint="Sweep the diff first via .agents/skills/no-comments (spawn the comment-sicko subagent), then retry."
+    else
+      hint="Review the diff first via .agents/skills/pr-review, then retry."
+    fi
+    if [ ! -f "$stamp" ]; then
+      echo "$name has not run on this branch. $hint"
+      return
+    fi
+    if ! git merge-base --is-ancestor "$(cat "$stamp")" HEAD 2>/dev/null; then
+      echo "$name last stamped $(cat "$stamp"), which is not an ancestor of HEAD. Re-run it on the current diff, then retry."
+      return
+    fi
+  done
 }
 
 event=$(printf '%s' "$input" | jq -r '.hook_event_name // empty' 2>/dev/null)
@@ -54,7 +66,7 @@ else
     printf '%s' "$cmd" | grep -qE "$GATED_RE" || exit 0
     reason=$(gate_reason)
     if [ -n "$reason" ]; then
-      jq -n --arg r "$reason" '{permission: "deny", agent_message: $r, user_message: "Blocked: sweep the diff with comment-sicko before creating the PR."}'
+      jq -n --arg r "$reason" '{permission: "deny", agent_message: $r, user_message: "Blocked: run the comment-sicko sweep and the pr-review pass on the diff before creating the PR."}'
     else
       echo '{"permission": "allow"}'
     fi
