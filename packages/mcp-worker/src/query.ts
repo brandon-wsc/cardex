@@ -614,6 +614,51 @@ async function hydrateTerms(
   };
 }
 
+async function groupByClauseFamily(
+  db: D1Database,
+  surviving: HydratedTerm[],
+  asOf: string,
+): Promise<{
+  representatives: HydratedTerm[];
+  siblingIds: Map<string, string[]>;
+}> {
+  const signatureOf = (row: HydratedTerm) =>
+    clauseSignature(row.text, row.card_name) || row.id;
+  const representatives: HydratedTerm[] = [];
+  const seenSignatures = new Set<string>();
+  for (const row of surviving) {
+    const sig = signatureOf(row);
+    if (seenSignatures.has(sig)) continue;
+    seenSignatures.add(sig);
+    representatives.push(row);
+  }
+  const siblingIds = new Map<string, string[]>();
+  if (representatives.length === 0) return { representatives, siblingIds };
+  const { results: familyRows } = await db
+    .prepare(
+      `SELECT t.id, t.text, c.name AS card_name FROM terms t ` +
+        `JOIN cards c ON c.id = t.card_id ` +
+        `WHERE ${windowContains("t.effective")} ORDER BY t.id`,
+    )
+    .bind(asOf, asOf)
+    .all<{ id: string; text: string; card_name: string }>();
+  const bySignature = new Map<string, string[]>();
+  for (const row of familyRows) {
+    const sig = clauseSignature(row.text, row.card_name) || row.id;
+    const members = bySignature.get(sig);
+    if (members) members.push(row.id);
+    else bySignature.set(sig, [row.id]);
+  }
+  for (const row of representatives) {
+    const members = bySignature.get(signatureOf(row)) ?? [];
+    siblingIds.set(
+      row.id,
+      members.filter((id) => id !== row.id),
+    );
+  }
+  return { representatives, siblingIds };
+}
+
 function emptyTermPage(
   seed: string | null,
   page: LimitApplied,
@@ -724,45 +769,11 @@ export async function searchTerms(
     asOf,
   );
 
-  // ADR 0019: one representative per clause family — the fused-best
-  // member. Grouping re-ranks only: every other member stays reachable
-  // on the representative's sibling_term_ids.
-  const signatureOf = (row: HydratedTerm) =>
-    clauseSignature(row.text, row.card_name) || row.id;
-  const representatives: HydratedTerm[] = [];
-  const seenSignatures = new Set<string>();
-  for (const row of surviving) {
-    const sig = signatureOf(row);
-    if (seenSignatures.has(sig)) continue;
-    seenSignatures.add(sig);
-    representatives.push(row);
-  }
-
-  const siblingIds = new Map<string, string[]>();
-  if (representatives.length) {
-    const { results: familyRows } = await db
-      .prepare(
-        `SELECT t.id, t.text, c.name AS card_name FROM terms t ` +
-          `JOIN cards c ON c.id = t.card_id ` +
-          `WHERE ${windowContains("t.effective")} ORDER BY t.id`,
-      )
-      .bind(asOf, asOf)
-      .all<{ id: string; text: string; card_name: string }>();
-    const bySignature = new Map<string, string[]>();
-    for (const row of familyRows) {
-      const sig = clauseSignature(row.text, row.card_name) || row.id;
-      const members = bySignature.get(sig);
-      if (members) members.push(row.id);
-      else bySignature.set(sig, [row.id]);
-    }
-    for (const row of representatives) {
-      const members = bySignature.get(signatureOf(row)) ?? [];
-      siblingIds.set(
-        row.id,
-        members.filter((id) => id !== row.id),
-      );
-    }
-  }
+  const { representatives, siblingIds } = await groupByClauseFamily(
+    db,
+    surviving,
+    asOf,
+  );
   const pageRows = representatives.slice(0, page.limit);
 
   const envelope = {

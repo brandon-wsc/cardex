@@ -508,8 +508,6 @@ describe("search_terms", () => {
     );
     expect(res.ok).toBe(true);
     if (!res.ok || !("records" in res)) return;
-    // The fused-best family member represents the family; the other
-    // nominated member occupies no slot.
     expect(res.records.map((r) => r.id)).toEqual([
       "term_fam_beta",
       "term_hsbc_octopus",
@@ -531,9 +529,6 @@ describe("search_terms", () => {
     );
     expect(res.ok).toBe(true);
     if (!res.ok || !("candidates" in res)) return;
-    // Neither sibling was retrieved — the list is corpus truth, not a
-    // retrieval echo. The out-of-window member stays out; so does the
-    // representative itself.
     expect(res.candidates[0].sibling_term_ids).toEqual([
       "term_fam_beta",
       "term_fam_gamma",
