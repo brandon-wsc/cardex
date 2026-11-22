@@ -535,6 +535,29 @@ describe("search_terms", () => {
     ]);
   });
 
+  it("keeps sibling_term_ids corpus-wide under a card_id scope", async () => {
+    await seedClauseFamily();
+    const res = await searchTerms(
+      tenv.DB,
+      denseDeps([
+        { id: "term_fam_alpha", score: 0.9 },
+        { id: "term_fam_beta", score: 0.8 },
+      ]),
+      {
+        query: "cross-border fee",
+        card_id: "card_citi_cash",
+        as_of: "2026-11-01",
+      },
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok || !("records" in res)) return;
+    expect(res.records.map((r) => r.id)).toEqual(["term_fam_beta"]);
+    expect(res.records[0].sibling_term_ids).toEqual([
+      "term_fam_alpha",
+      "term_fam_gamma",
+    ]);
+  });
+
   it("honors limit over surviving rows and reports the pre-limit total", async () => {
     const res = await searchTerms(
       tenv.DB,

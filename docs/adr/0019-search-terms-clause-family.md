@@ -11,7 +11,7 @@ The standard RAG answer is result diversification — collapsing a semantic clus
 
 ## Decision
 
-1. **A clause family is the set of terms whose `text` normalizes identically.** Normalization removes case, the owning card's name, digits, and punctuation (non-letter characters become spaces). This is derived metadata computed at request time — not a curated column, so no proposal-flow cost and no schema change. The signature is deliberately conservative: only template clones group; paraphrase-level wording variants stay separate, because a false merge hides facts while a false split only costs a slot.
+1. **A clause family is the set of terms whose `text` normalizes identically.** Normalization removes case, the owning card's name, digits, and punctuation (non-letter characters become spaces). Card-name removal matches the card's *name tokens as a consecutive token sequence* — a raw substring match would eat unrelated words (`red` inside `credit`). A term whose text normalizes to nothing is its own family. This is derived metadata computed at request time — not a curated column, so no proposal-flow cost and no schema change. The signature is deliberately conservative: only template clones group; paraphrase-level wording variants stay separate, because a false merge hides facts while a false split only costs a slot.
 
 2. **Grouping runs after fusion and D1 hydration.** Only revalidated, in-window survivors participate — the grouping layer inherits hydration's `as_of` window but not its `card_id` scope for siblings (§3).
 
@@ -25,3 +25,4 @@ The standard RAG answer is result diversification — collapsing a semantic clus
 - The corpus-wide sibling lookup is one extra D1 read over the terms table per call — trivial at corpus size (~60 rows).
 - Wording-variant clauses that mean the same thing (e.g. differently-phrased `ccb_fee` templates) do **not** group — the signature only catches identical templates. If paraphrase-level families prove necessary, the upgrade path is a curated `clause_family` column through the proposal flow (a fact-like attribution needing owner review), deliberately deferred.
 - `similarity` semantics are unchanged: each returned row keeps its own dense score or `null`; sibling ids carry no score.
+- Grouping runs on the retrieved pool, so it cannot recover a concept crowded out *before* `topK` — a family larger than the retrieval window still monopolizes it. The `limit × 4` over-fetch is the mitigation at current corpus size.

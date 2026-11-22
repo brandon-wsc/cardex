@@ -19,6 +19,12 @@ describe("clauseSignature", () => {
     expect(a).toBe(b);
   });
 
+  it("strips the card name only as whole tokens", () => {
+    expect(clauseSignature("credit card fee", "Red")).toBe(
+      "credit card fee",
+    );
+  });
+
   it("keeps discriminative wording", () => {
     const a = clauseSignature("Cap of HK$300 per statement month.", CARD);
     const b = clauseSignature("Cap of HK$300 per calendar month.", CARD);

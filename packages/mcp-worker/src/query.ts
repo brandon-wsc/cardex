@@ -622,7 +622,7 @@ async function groupByClauseFamily(
   representatives: HydratedTerm[];
   siblingIds: Map<string, string[]>;
 }> {
-  const signatureOf = (row: HydratedTerm) =>
+  const signatureOf = (row: { id: string; text: string; card_name: string }) =>
     clauseSignature(row.text, row.card_name) || row.id;
   const representatives: HydratedTerm[] = [];
   const seenSignatures = new Set<string>();
@@ -644,10 +644,9 @@ async function groupByClauseFamily(
     .all<{ id: string; text: string; card_name: string }>();
   const bySignature = new Map<string, string[]>();
   for (const row of familyRows) {
-    const sig = clauseSignature(row.text, row.card_name) || row.id;
-    const members = bySignature.get(sig);
+    const members = bySignature.get(signatureOf(row));
     if (members) members.push(row.id);
-    else bySignature.set(sig, [row.id]);
+    else bySignature.set(signatureOf(row), [row.id]);
   }
   for (const row of representatives) {
     const members = bySignature.get(signatureOf(row)) ?? [];
