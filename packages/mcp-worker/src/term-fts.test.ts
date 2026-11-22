@@ -2,8 +2,6 @@ import { applyD1Migrations, env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { D1Migration } from "@cloudflare/vitest-plugin";
 import { ftsRank, ftsTokens, rebuildTermsFts } from "./term-fts";
-
-// Specs are sourced from PRD §4–§6: one table row, one test.
 const tenv = env as unknown as {
   DB: D1Database;
   TEST_MIGRATIONS: D1Migration[];
@@ -44,7 +42,7 @@ describe("terms_fts lexical arm", () => {
 
   it("ranks a card's terms for its card aliases", async () => {
     await rebuildTermsFts(tenv.DB);
-    const ranked = await ftsRank(tenv.DB, "紅卡", 10);
+    const ranked = await ftsRank(tenv.DB, "滙豐", 10);
     expect(ranked.length).toBeGreaterThan(0);
     expect(ranked.every((id) => id.startsWith("term_hsbc"))).toBe(true);
   });

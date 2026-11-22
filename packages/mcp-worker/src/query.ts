@@ -1,6 +1,6 @@
 import { ISSUER_ALIASES, NETWORK_ALIASES } from "./aliases";
 import { Dec } from "./decimal";
-import { ftsRank, fuseRankings } from "./term-fts";
+import { ftsRankOrEmpty, fuseRankings } from "./term-fts";
 
 // ADR 0005: illustrative is per-record — a rate or term is verified when
 // source_url is a real URL (not the example.invalid placeholder host the
@@ -692,17 +692,11 @@ export async function searchTerms(
     // eslint-disable-next-line cardex/money-math -- topK is a result count, not a money value
     const topK = Math.min(Math.max(page.limit * 4, 32), SEARCH_TOPK_CAP);
     const dense = await rankedCandidates(deps, query, topK);
-    // ADR 0018: fuse the dense ranking with the D1-local FTS arm. Its
-    // failure or absence degrades to dense-only (logged) — unlike the
-    // dense arm, lexical is augmentation, not the contract.
-    let ftsOrder: string[] = [];
-    try {
-      ftsOrder = await ftsRank(db, query, topK);
-    } catch (e) {
-      console.error("search_terms: terms_fts arm failed", e);
-    }
+    const ftsOrder = await ftsRankOrEmpty(db, query, topK);
     ranked = {
-      order: fuseRankings([dense.order, ftsOrder]),
+      // The fused union can exceed topK; hydration binds it into one
+      // IN (...) clause under D1's 100-parameter limit.
+      order: fuseRankings(dense.order, ftsOrder).slice(0, topK),
       scoreById: dense.scoreById,
     };
   } catch {

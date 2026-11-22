@@ -1,9 +1,3 @@
-// ADR 0018: the lexical arm of search_terms — a D1-local FTS5 index over
-// the term document plus curated aliases, fused with the dense vector arm
-// by reciprocal rank. The table is derived state: rebuilt wholesale after
-// every proposal apply and inside the scheduled term-index reconcile, and
-// never exported to the seed or served as facts.
-//
 // FTS5's built-in tokenizers cannot index this corpus: trigram silently
 // drops two-character CJK tokens (網購, 食飯 — the vocabulary this arm
 // exists to catch) and unicode61 does not segment CJK text. So the doc
@@ -12,7 +6,7 @@
 // way and OR'd into a MATCH expression.
 
 import type { DocTerm } from "./term-index-sync.js";
-import { TERMS_DOC_SQL } from "./term-index-sync.js";
+import { TERMS_DOC_SQL, termDocument } from "./term-index-sync.js";
 
 const STOPWORDS = new Set([
   "a", "an", "and", "are", "at", "be", "by", "card", "for", "from",
@@ -21,9 +15,6 @@ const STOPWORDS = new Set([
 
 const CJK_RUN = /^[\u3400-\u9fff]/;
 
-// Mirrors the offline eval tokenizer (bm25_tokens in
-// scripts/out/hybrid_eval.py): thousand-separated digit groups join first,
-// then english words >1 char minus stopwords, digit runs, and CJK bigrams.
 export function ftsTokens(text: string): string[] {
   const joined = text.toLowerCase().replace(/(\d),(\d)/g, "$1$2");
   const tokens = new Set<string>();
@@ -41,14 +32,12 @@ export function ftsTokens(text: string): string[] {
   return [...tokens];
 }
 
-// "{card_name} {kind} {text}" plus aliases — the vector arm's document is
-// deliberately NOT changed (ADR 0014 §2: no gloss in the embedded text).
-export function ftsDocument(
+function ftsDocument(
   term: DocTerm,
   cardAliases: string[],
   tagAliases: string[],
 ): string {
-  const raw = `${term.card_name} ${term.kind} ${term.text} ` +
+  const raw = `${termDocument(term)} ` +
     `${cardAliases.join(" ")} ${tagAliases.join(" ")}`;
   return ftsTokens(raw).join(" ");
 }
@@ -65,17 +54,12 @@ function groupBy<K, V>(
   return out;
 }
 
-// Whole-table rebuild: every FTS row is re-derived from the facts tables
-// in one batch, so the index can never drift the way a per-patch
-// projection can. Cheap at corpus size (~60 rows).
 export async function rebuildTermsFts(db: D1Database): Promise<number> {
   const { results: terms } = await db.prepare(TERMS_DOC_SQL).all<DocTerm>();
   const { results: cardRows } = await db
     .prepare("SELECT card_id, alias_text FROM alias_cards")
     .all<{ card_id: string; alias_text: string }>();
-  // Tag aliases reach a term through the rates that cite it: a dining-tagged
-  // rate's aliases (食飯, 茶餐廳) are evidence for every term that rate cites.
-  const { results: tagRows } = await db
+  const { results: termTagAliasRows } = await db
     .prepare(
       "SELECT DISTINCT rt.term_id, a.text AS alias FROM rate_terms rt " +
         "JOIN rate_tags rg ON rg.rate_id = rt.rate_id " +
@@ -87,7 +71,7 @@ export async function rebuildTermsFts(db: D1Database): Promise<number> {
     cardRows.map((r) => ({ key: r.card_id, value: r.alias_text })),
   );
   const tagAliases = groupBy(
-    tagRows.map((r) => ({ key: r.term_id, value: r.alias })),
+    termTagAliasRows.map((r) => ({ key: r.term_id, value: r.alias })),
   );
   const statements = [db.prepare("DELETE FROM terms_fts")];
   for (const term of terms) {
@@ -108,8 +92,6 @@ export async function rebuildTermsFts(db: D1Database): Promise<number> {
   return terms.length;
 }
 
-// Best-match first. A query that tokenizes to nothing simply has no
-// lexical arm — the caller falls back to the dense ranking unchanged.
 export async function ftsRank(
   db: D1Database,
   query: string,
@@ -117,9 +99,7 @@ export async function ftsRank(
 ): Promise<string[]> {
   const tokens = ftsTokens(query);
   if (!tokens.length) return [];
-  const match = tokens
-    .map((token) => `"${token.replaceAll('"', '""')}"`)
-    .join(" OR ");
+  const match = tokens.map((token) => `"${token}"`).join(" OR ");
   const { results } = await db
     .prepare(
       "SELECT term_id FROM terms_fts WHERE terms_fts MATCH ? " +
@@ -130,13 +110,31 @@ export async function ftsRank(
   return results.map((row) => row.term_id);
 }
 
-// Reciprocal rank fusion, k=60 (ADR 0018): rankings[0] is the dense arm
-// and wins deterministic ties — an fts-only hit and a dense hit with equal
-// fused score keep vector precedence.
-export function fuseRankings(rankings: string[][], k = 60): string[] {
+// The lexical arm is optional by contract: its failure or absence must
+// never break the dense arm it augments (ADR 0018).
+export async function ftsRankOrEmpty(
+  db: D1Database,
+  query: string,
+  limit: number,
+): Promise<string[]> {
+  try {
+    return await ftsRank(db, query, limit);
+  } catch (e) {
+    console.error("search_terms: terms_fts arm failed", e);
+    return [];
+  }
+}
+
+// The dense arm wins deterministic ties: an fts-only hit and a dense hit
+// with equal fused score keep vector precedence.
+export function fuseRankings(
+  denseOrder: string[],
+  lexicalOrder: string[],
+  k = 60,
+): string[] {
   const score = new Map<string, number>();
   const denseRank = new Map<string, number>();
-  rankings.forEach((list, arm) =>
+  [denseOrder, lexicalOrder].forEach((list, arm) =>
     list.forEach((id, i) => {
       score.set(id, (score.get(id) ?? 0) + 1 / (k + i + 1));
       if (arm === 0 && !denseRank.has(id)) denseRank.set(id, i + 1);

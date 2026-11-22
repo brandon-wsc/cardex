@@ -5,7 +5,7 @@ description: Cardex term-search machinery — eval and rebuild the BGE-M3 Vector
 
 # Term search — eval and index sync
 
-`search_terms` (experimental, [ADR 0014](../../../docs/adr/0014-semantic-term-search.md)) discovers candidate Terms by embedding `"{card_name} {kind} {text}"` with BGE-M3 into the `cardex-terms` Vectorize index, then revalidating every hit against D1 at request time. The index stores pointers only — vector id = term id, metadata `{card_id, kind, effective_from, effective_to, embed_hash}` — and term text never enters it.
+`search_terms` (experimental, [ADR 0014](../../../docs/adr/0014-semantic-term-search.md)) discovers candidate Terms by fusing two retrieval arms — a dense BGE-M3 `cardex-terms` Vectorize index over `"{card_name} {kind} {text}"` and a D1-local FTS5 lexical arm (`terms_fts`, enriched with card/tag-path aliases) — joined by reciprocal rank fusion, then revalidating every hit against D1 at request time ([ADR 0018](../../../docs/adr/0018-search-terms-lexical-arm.md)). Both indexes store pointers only — vector id / `terms_fts.term_id` = term id — and term text is never served from either.
 
 Read ADR 0014 (contract) and [ADR 0015](../../../docs/adr/0015-term-index-sync.md) (sync design) before changing the tool, the index, or the document/hash format.
 
@@ -17,6 +17,7 @@ Read ADR 0014 (contract) and [ADR 0015](../../../docs/adr/0015-term-index-sync.m
 | Index builder | `scripts/term_search_index.py` |
 | Offline tests | `python3 -m unittest discover -s scripts -p 'test_term_search*.py'` |
 | Worker reconcile | `packages/mcp-worker/src/term-index-sync.ts` (+ `.test.ts`) — cron every 15 min |
+| Lexical arm | `packages/mcp-worker/src/term-fts.ts` (+ `.test.ts`), `migrations/0008_terms_fts.sql` — FTS5 index rebuilt from D1 on apply + reconcile |
 | Writeup | `docs/vectorize-rag-research.md`, `docs/term-search-design.md` |
 
 ## Eval
@@ -47,4 +48,4 @@ python3 scripts/term_search_index.py     # reads local D1, emits:
 - Document `"{card_name} {kind} {text}"` and its sha256-utf8 `embed_hash` are byte-identical between `term_search_eval.py`/`term_search_index.py` and `term-index-sync.ts`; `EMBED_BATCH = 16` on both sides. Drift makes the 15-minute sweep re-embed every term every run.
 - A `cards` rename re-embeds all of that card's terms (card_name is inside the document) — the approve hook marks them in `term_index_dirty`.
 - Coverage is layered: inserts/content-drift reconcile by the cron hash sweep; deletes only by dirty marks; orphan index ids only by `--check-stale`.
-- `search_terms` fails closed (`search_unavailable`, no lexical fallback) and `similarity` is a raw retrieval signal — never a fact and never a relevance guarantee.
+- `search_terms` fails closed when the **dense** arm fails (`search_unavailable`); the **lexical** arm is fused augmentation, not fallback — its absence or failure degrades to dense-only with a logged error, and lexical-only hits return `similarity: null`. `similarity` is a raw retrieval signal — never a fact and never a relevance guarantee.

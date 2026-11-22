@@ -726,8 +726,6 @@ export async function decideProposal(
     await releaseClaim();
     return fail("apply_failed", e instanceof Error ? e.message : String(e));
   }
-  // ADR 0018: rebuild the derived FTS arm from the just-applied facts.
-  // Best-effort — the scheduled reconcile rebuilds it wholesale anyway.
   await rebuildTermsFts(db).catch((e) => {
     console.error(`proposal ${id}: terms_fts rebuild failed`, e);
   });

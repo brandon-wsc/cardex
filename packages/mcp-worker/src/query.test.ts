@@ -224,7 +224,7 @@ describe("get_term", () => {
 // embed + vector query so the specs pin the D1-revalidation contract, not a
 // model. Hits named "term_ghost" simulate stale pointers the index can hold.
 describe("search_terms", () => {
-  const fakeDeps = (
+  const denseDeps = (
     hits: { id: string; score: number }[],
     overrides: Partial<TermSearchDeps> = {},
   ): TermSearchDeps => ({
@@ -236,7 +236,7 @@ describe("search_terms", () => {
   it("hydrates vector-ranked candidates from D1 in rank order", async () => {
     const res = await searchTerms(
       tenv.DB,
-      fakeDeps([
+      denseDeps([
         { id: "term_citi_super_cap", score: 0.9 },
         { id: "term_hsbc_dining_cap", score: 0.8 },
       ]),
@@ -260,7 +260,7 @@ describe("search_terms", () => {
   it("drops candidates below min_similarity before hydration", async () => {
     const res = await searchTerms(
       tenv.DB,
-      fakeDeps([
+      denseDeps([
         { id: "term_citi_super_cap", score: 0.9 },
         { id: "term_hsbc_dining_cap", score: 0.4 },
       ]),
@@ -280,7 +280,7 @@ describe("search_terms", () => {
 
   it("rejects an out-of-range min_similarity with invalid_query", async () => {
     for (const min_similarity of [-0.1, 1.5]) {
-      const res = await searchTerms(tenv.DB, fakeDeps([]), {
+      const res = await searchTerms(tenv.DB, denseDeps([]), {
         query: "cap",
         min_similarity,
       });
@@ -292,7 +292,7 @@ describe("search_terms", () => {
   it("drops candidates that fail D1 revalidation and echoes dropped_ids", async () => {
     const res = await searchTerms(
       tenv.DB,
-      fakeDeps([
+      denseDeps([
         { id: "term_citi_expired_cap", score: 0.95 },
         { id: "term_ghost", score: 0.9 },
         { id: "term_hsbc_octopus", score: 0.7 },
@@ -310,7 +310,7 @@ describe("search_terms", () => {
   it("returns compact candidate pointers with detail candidates", async () => {
     const res = await searchTerms(
       tenv.DB,
-      fakeDeps([{ id: "term_hsbc_register", score: 0.88 }]),
+      denseDeps([{ id: "term_hsbc_register", score: 0.88 }]),
       { query: "要唔要事先登記", detail: "candidates", as_of: "2026-11-01" },
     );
     expect(res.ok).toBe(true);
@@ -328,7 +328,7 @@ describe("search_terms", () => {
   it("scopes candidates to card_id at hydration, dropping other cards' ids", async () => {
     const res = await searchTerms(
       tenv.DB,
-      fakeDeps([
+      denseDeps([
         { id: "term_citi_super_cap", score: 0.9 },
         { id: "term_hsbc_dining_cap", score: 0.85 },
       ]),
@@ -343,7 +343,7 @@ describe("search_terms", () => {
   it("returns an empty page with unknown_card_id for an unknown card", async () => {
     const res = await searchTerms(
       tenv.DB,
-      fakeDeps([{ id: "term_hsbc_dining_cap", score: 0.9 }]),
+      denseDeps([{ id: "term_hsbc_dining_cap", score: 0.9 }]),
       { query: "cap", card_id: "card_nope", as_of: "2026-11-01" },
     );
     expect(res.ok).toBe(true);
@@ -356,7 +356,7 @@ describe("search_terms", () => {
 
   it("rejects an empty query with invalid_query", async () => {
     for (const query of ["", "   "]) {
-      const res = await searchTerms(tenv.DB, fakeDeps([]), { query });
+      const res = await searchTerms(tenv.DB, denseDeps([]), { query });
       expect(res.ok).toBe(false);
       if (!res.ok) expect(res.error).toBe("invalid_query");
     }
@@ -373,7 +373,7 @@ describe("search_terms", () => {
 
     const brokenEmbed = await searchTerms(
       tenv.DB,
-      fakeDeps([], {
+      denseDeps([], {
         embed: () => Promise.reject(new Error("ai down")),
       }),
       { query: "cap" },
@@ -385,7 +385,7 @@ describe("search_terms", () => {
 
     const brokenIndex = await searchTerms(
       tenv.DB,
-      fakeDeps([], {
+      denseDeps([], {
         queryIndex: () => Promise.reject(new Error("index down")),
       }),
       { query: "cap" },
@@ -396,23 +396,18 @@ describe("search_terms", () => {
     }
   });
 
-  // ADR 0018: candidates arrive from the vector arm fused with a lexical
-  // FTS5 arm whose documents add curated card/tag-path aliases. A hit the
-  // vectors never nominated can surface — always with similarity null.
   it("fuses a lexical-only candidate the vector arm missed", async () => {
     await rebuildTermsFts(tenv.DB);
     const res = await searchTerms(
       tenv.DB,
-      fakeDeps([
+      denseDeps([
         { id: "term_citi_super_cap", score: 0.9 },
         { id: "term_dbs_quota", score: 0.8 },
       ]),
-      { query: "紅卡", as_of: "2026-11-01" },
+      { query: "滙豐", as_of: "2026-11-01" },
     );
     expect(res.ok).toBe(true);
     if (!res.ok || !("records" in res)) return;
-    // 紅卡 is an HSBC Red card alias — nothing in the dense pool points at
-    // an HSBC term, yet the card's own alias nominates its terms.
     expect(
       res.records.some(
         (r) => r.card_id === "card_hsbc_red" && r.similarity === null,
@@ -424,7 +419,7 @@ describe("search_terms", () => {
     await rebuildTermsFts(tenv.DB);
     const res = await searchTerms(
       tenv.DB,
-      fakeDeps([
+      denseDeps([
         { id: "term_hsbc_dining_cap", score: 0.9 },
         { id: "term_hsbc_merchant_list", score: 0.85 },
         { id: "term_hsbc_octopus", score: 0.5 },
@@ -444,20 +439,18 @@ describe("search_terms", () => {
     await rebuildTermsFts(tenv.DB);
     const res = await searchTerms(
       tenv.DB,
-      fakeDeps([
+      denseDeps([
         { id: "term_citi_super_cap", score: 0.9 },
         { id: "term_hsbc_octopus", score: 0.8 },
       ]),
       {
-        query: "紅卡",
+        query: "滙豐",
         min_similarity: 0.5,
         as_of: "2026-11-01",
       },
     );
     expect(res.ok).toBe(true);
     if (!res.ok || !("records" in res)) return;
-    // The floor gates on the vector score; a lexical-only hit has none, so
-    // the other 紅卡-matched HSBC terms drop and the two dense ids stay.
     expect(res.records.map((r) => r.id)).toEqual([
       "term_hsbc_octopus",
       "term_citi_super_cap",
@@ -469,7 +462,7 @@ describe("search_terms", () => {
     await tenv.DB.exec("DROP TABLE terms_fts");
     const res = await searchTerms(
       tenv.DB,
-      fakeDeps([{ id: "term_hsbc_octopus", score: 0.8 }]),
+      denseDeps([{ id: "term_hsbc_octopus", score: 0.8 }]),
       { query: "octopus", as_of: "2026-11-01" },
     );
     expect(res.ok).toBe(true);
@@ -480,7 +473,7 @@ describe("search_terms", () => {
   it("honors limit over surviving rows and reports the pre-limit total", async () => {
     const res = await searchTerms(
       tenv.DB,
-      fakeDeps([
+      denseDeps([
         { id: "term_hsbc_dining_cap", score: 0.9 },
         { id: "term_hsbc_octopus", score: 0.8 },
         { id: "term_hsbc_merchant_list", score: 0.7 },
