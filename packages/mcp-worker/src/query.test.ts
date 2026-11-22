@@ -321,6 +321,7 @@ describe("search_terms", () => {
         card_id: "card_hsbc_red",
         kind: "registration_required",
         similarity: 0.88,
+        sibling_term_ids: [],
       },
     ]);
   });
@@ -468,6 +469,75 @@ describe("search_terms", () => {
     expect(res.ok).toBe(true);
     if (!res.ok || !("records" in res)) return;
     expect(res.records.map((r) => r.id)).toEqual(["term_hsbc_octopus"]);
+  });
+
+  const insertFamilyTerm = (
+    id: string,
+    cardId: string,
+    text: string,
+    expired = false,
+  ) =>
+    tenv.DB.prepare(
+      "INSERT INTO terms (id, card_id, kind, text, source_url, " +
+        "last_verified_at, effective_from, effective_to) VALUES " +
+        "(?, ?, 'fx_fee', ?, 'https://example.invalid/cardex-seed/fam', " +
+        "'2026-10-01', '2026-01-01', ?)",
+    )
+      .bind(id, cardId, text, expired ? "2026-03-31" : null)
+      .run();
+
+  const seedClauseFamily = async () => {
+    const text = (pct: string) =>
+      `Illustrative cross-border fee of ${pct} on HKD spend outside Hong Kong.`;
+    await insertFamilyTerm("term_fam_alpha", "card_hsbc_red", text("1%"));
+    await insertFamilyTerm("term_fam_beta", "card_citi_cash", text("1.95%"));
+    await insertFamilyTerm("term_fam_gamma", "card_dbs", text("2%"));
+    await insertFamilyTerm("term_fam_expired", "card_aeon", text("3%"), true);
+  };
+
+  it("returns one representative per clause family", async () => {
+    await seedClauseFamily();
+    const res = await searchTerms(
+      tenv.DB,
+      denseDeps([
+        { id: "term_fam_beta", score: 0.9 },
+        { id: "term_fam_alpha", score: 0.85 },
+        { id: "term_hsbc_octopus", score: 0.8 },
+      ]),
+      { query: "cross-border fee", as_of: "2026-11-01" },
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok || !("records" in res)) return;
+    // The fused-best family member represents the family; the other
+    // nominated member occupies no slot.
+    expect(res.records.map((r) => r.id)).toEqual([
+      "term_fam_beta",
+      "term_hsbc_octopus",
+    ]);
+    expect(res.records[0].sibling_term_ids).toEqual([
+      "term_fam_alpha",
+      "term_fam_gamma",
+    ]);
+    expect(res.records[1].sibling_term_ids).toEqual([]);
+    expect(res.total).toBe(2);
+  });
+
+  it("lists corpus-wide active family members as sibling_term_ids", async () => {
+    await seedClauseFamily();
+    const res = await searchTerms(
+      tenv.DB,
+      denseDeps([{ id: "term_fam_alpha", score: 0.9 }]),
+      { query: "cross-border fee", detail: "candidates", as_of: "2026-11-01" },
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok || !("candidates" in res)) return;
+    // Neither sibling was retrieved — the list is corpus truth, not a
+    // retrieval echo. The out-of-window member stays out; so does the
+    // representative itself.
+    expect(res.candidates[0].sibling_term_ids).toEqual([
+      "term_fam_beta",
+      "term_fam_gamma",
+    ]);
   });
 
   it("honors limit over surviving rows and reports the pre-limit total", async () => {
