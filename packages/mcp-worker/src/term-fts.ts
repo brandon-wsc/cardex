@@ -121,6 +121,8 @@ export async function ftsRankOrEmpty(
     return await ftsRank(db, query, limit);
   } catch (e) {
     console.error("search_terms: terms_fts arm failed", e);
+    // audit-allow(ERR-01): dense-only degradation is the documented
+    // contract — the lexical arm is optional augmentation (ADR 0018).
     return [];
   }
 }
