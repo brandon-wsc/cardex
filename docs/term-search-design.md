@@ -108,6 +108,8 @@ Metadata is for diffing and debugging — `returnMetadata:"none"` at query time 
 | Situation | Caller sees |
 |-----------|-------------|
 | Bindings missing / embed or index error | `{ok:false, "search_unavailable"}` + `isError` |
+| `terms_fts` missing, empty, or erroring | `ok` dense-only answer; degradation logged, never silent |
+| Candidate nominated only by the lexical arm | returned with `similarity: null`; dropped when `min_similarity` is set |
 | Stale pointer (term deleted, expired, another card's) | id lands in `dropped_ids` |
 | New term approved but not yet indexed | absent — the index cannot invent it |
 | Empty index | `ok` page, `total: 0` |

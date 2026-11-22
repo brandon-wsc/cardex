@@ -1,5 +1,6 @@
 import { ISSUER_ALIASES, NETWORK_ALIASES } from "./aliases";
 import { Dec } from "./decimal";
+import { ftsRankOrEmpty, fuseRankings } from "./term-fts";
 
 // ADR 0005: illustrative is per-record — a rate or term is verified when
 // source_url is a real URL (not the example.invalid placeholder host the
@@ -690,7 +691,14 @@ export async function searchTerms(
   try {
     // eslint-disable-next-line cardex/money-math -- topK is a result count, not a money value
     const topK = Math.min(Math.max(page.limit * 4, 32), SEARCH_TOPK_CAP);
-    ranked = await rankedCandidates(deps, query, topK);
+    const dense = await rankedCandidates(deps, query, topK);
+    const ftsOrder = await ftsRankOrEmpty(db, query, topK);
+    ranked = {
+      // The fused union can exceed topK; hydration binds it into one
+      // IN (...) clause under D1's 100-parameter limit.
+      order: fuseRankings(dense.order, ftsOrder).slice(0, topK),
+      scoreById: dense.scoreById,
+    };
   } catch {
     return fail("search_unavailable", "embed or index query failed", seed);
   }

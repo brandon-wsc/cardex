@@ -162,7 +162,7 @@ export function registerReadTools(
   server.registerTool(
     "search_terms",
     {
-      description: `EXPERIMENTAL — semantic discovery of relevant terms by free-text query (e.g. 粵語 descriptions of a condition). Returns candidates revalidated against D1: detail "terms" (default) returns the terms, "candidates" returns compact {term_id, card_id, kind, similarity} pointers for a get_term follow-up. Every hit carries similarity — a raw retrieval score, not a confidence measure; no calibrated cutoff exists, and low-scored hits may be plausible-sounding noise. min_similarity (0-1) is an optional caller-side floor, not a relevance guarantee. A hit means "possibly relevant", never that the term applies to a spend; an empty answer means nothing survived revalidation. ${SEED_NOTE}`,
+      description: `EXPERIMENTAL — discovery of relevant terms by free-text query (e.g. 粵語 descriptions of a condition). Candidates come from vector search fused with a lexical arm, then revalidated against D1: detail "terms" (default) returns the terms, "candidates" returns compact {term_id, card_id, kind, similarity} pointers for a get_term follow-up. similarity is the dense score — a raw retrieval signal, not a confidence measure; hits arriving via the lexical arm alone carry similarity: null. No calibrated cutoff exists, and low-scored hits may be plausible-sounding noise. min_similarity (0-1) is an optional caller-side floor on that score, not a relevance guarantee. A hit means "possibly relevant", never that the term applies to a spend; an empty answer means nothing survived revalidation. ${SEED_NOTE}`,
       inputSchema: strictInput({
         query: z.string(),
         card_id: z.string().optional(),

@@ -194,8 +194,8 @@ const CHECKS = [
     sql: `SELECT id, 'kind points with unit ' || quote(unit) AS detail
           FROM rates WHERE kind = 'points'
             AND unit NOT IN ('points_per_hkd', 'hkd_per_mile', 'hkd_per_point')`,
-    mutate: `UPDATE rates SET unit = 'percent' WHERE id = 'rate_amex_cx_local'`,
-    planted: "rate_amex_cx_local",
+    mutate: `UPDATE rates SET unit = 'percent' WHERE id = 'rate_hs_enjoy_other'`,
+    planted: "rate_hs_enjoy_other",
   },
   {
     rule: "rates.value is positive",

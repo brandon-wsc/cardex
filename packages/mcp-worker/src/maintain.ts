@@ -4,6 +4,7 @@
 // structured patches — never raw SQL.
 
 import { isHttpUrl } from "./query.js";
+import { rebuildTermsFts } from "./term-fts.js";
 
 export type Scalar = string | number | null;
 
@@ -725,5 +726,8 @@ export async function decideProposal(
     await releaseClaim();
     return fail("apply_failed", e instanceof Error ? e.message : String(e));
   }
+  await rebuildTermsFts(db).catch((e) => {
+    console.error(`proposal ${id}: terms_fts rebuild failed`, e);
+  });
   return { ok: true as const, status: "applied" };
 }

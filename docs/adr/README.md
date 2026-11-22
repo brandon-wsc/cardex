@@ -21,6 +21,7 @@ Product and architecture decisions. STATUS may point here; **ADRs are the record
 | [0015](./0015-term-index-sync.md) | Term-index sync via apply-time dirty marks + scheduled reconcile | Accepted — supersedes 0014 decision 7 |
 | [0016](./0016-usage-counters.md) | Server-side usage counters via Workers Analytics Engine | Accepted |
 | [0017](./0017-settlement-scope.md) | Settlement scope: billing-currency gates and the cross-border HKD fee | Proposed |
+| [0018](./0018-search-terms-lexical-arm.md) | Hybrid lexical arm for search_terms (D1 FTS5 + rank fusion) | Experimental — extends 0014 |
 
 ## Format
 
