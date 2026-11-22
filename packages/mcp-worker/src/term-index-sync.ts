@@ -10,7 +10,7 @@
 // scripts/term_search_index.py: the two implementations share the index,
 // so a drifted format would re-embed every term on every reconcile.
 
-const TERMS_DOC_SQL =
+export const TERMS_DOC_SQL =
   "SELECT t.id, t.card_id, c.name AS card_name, t.kind, t.text, " +
   "t.effective_from, t.effective_to FROM terms t " +
   "JOIN cards c ON c.id = t.card_id ORDER BY t.id";

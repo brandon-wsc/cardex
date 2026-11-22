@@ -4,6 +4,7 @@ import type { D1Migration } from "@cloudflare/vitest-plugin";
 import fc from "fast-check";
 import { ISSUER_ALIASES, NETWORK_ALIASES } from "./aliases";
 import { listReports } from "./maintain";
+import { rebuildTermsFts } from "./term-fts";
 import {
   applyLimit,
   getCard,
@@ -393,6 +394,87 @@ describe("search_terms", () => {
     if (!brokenIndex.ok) {
       expect(brokenIndex.error).toBe("search_unavailable");
     }
+  });
+
+  // ADR 0018: candidates arrive from the vector arm fused with a lexical
+  // FTS5 arm whose documents add curated card/tag-path aliases. A hit the
+  // vectors never nominated can surface — always with similarity null.
+  it("fuses a lexical-only candidate the vector arm missed", async () => {
+    await rebuildTermsFts(tenv.DB);
+    const res = await searchTerms(
+      tenv.DB,
+      fakeDeps([
+        { id: "term_citi_super_cap", score: 0.9 },
+        { id: "term_dbs_quota", score: 0.8 },
+      ]),
+      { query: "紅卡", as_of: "2026-11-01" },
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok || !("records" in res)) return;
+    // 紅卡 is an HSBC Red card alias — nothing in the dense pool points at
+    // an HSBC term, yet the card's own alias nominates its terms.
+    expect(
+      res.records.some(
+        (r) => r.card_id === "card_hsbc_red" && r.similarity === null,
+      ),
+    ).toBe(true);
+  });
+
+  it("lifts a term above denser-only ids when the lexical arm ranks it", async () => {
+    await rebuildTermsFts(tenv.DB);
+    const res = await searchTerms(
+      tenv.DB,
+      fakeDeps([
+        { id: "term_hsbc_dining_cap", score: 0.9 },
+        { id: "term_hsbc_merchant_list", score: 0.85 },
+        { id: "term_hsbc_octopus", score: 0.5 },
+      ]),
+      { query: "octopus top-up", as_of: "2026-11-01" },
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok || !("records" in res)) return;
+    const ids = res.records.map((r) => r.id);
+    expect(ids.indexOf("term_hsbc_octopus")).toBeGreaterThanOrEqual(0);
+    expect(ids.indexOf("term_hsbc_octopus")).toBeLessThan(
+      ids.indexOf("term_hsbc_merchant_list"),
+    );
+  });
+
+  it("drops lexical-only candidates when min_similarity is set", async () => {
+    await rebuildTermsFts(tenv.DB);
+    const res = await searchTerms(
+      tenv.DB,
+      fakeDeps([
+        { id: "term_citi_super_cap", score: 0.9 },
+        { id: "term_hsbc_octopus", score: 0.8 },
+      ]),
+      {
+        query: "紅卡",
+        min_similarity: 0.5,
+        as_of: "2026-11-01",
+      },
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok || !("records" in res)) return;
+    // The floor gates on the vector score; a lexical-only hit has none, so
+    // the other 紅卡-matched HSBC terms drop and the two dense ids stay.
+    expect(res.records.map((r) => r.id)).toEqual([
+      "term_hsbc_octopus",
+      "term_citi_super_cap",
+    ]);
+    expect(res.records.every((r) => r.similarity !== null)).toBe(true);
+  });
+
+  it("answers from the dense arm alone when the FTS table is missing", async () => {
+    await tenv.DB.exec("DROP TABLE terms_fts");
+    const res = await searchTerms(
+      tenv.DB,
+      fakeDeps([{ id: "term_hsbc_octopus", score: 0.8 }]),
+      { query: "octopus", as_of: "2026-11-01" },
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok || !("records" in res)) return;
+    expect(res.records.map((r) => r.id)).toEqual(["term_hsbc_octopus"]);
   });
 
   it("honors limit over surviving rows and reports the pre-limit total", async () => {

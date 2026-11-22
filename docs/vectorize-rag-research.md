@@ -69,3 +69,11 @@ An experimental `search_terms` prototype landed on a feature branch per step 3 a
 - **Known gap stands:** no similarity cutoff ships; the stress set's 8/8 no-answer false hits mean low-ranked hits may be noise. `similarity` is exposed only in `detail: "candidates"`.
 
 *Update 2026-11-16:* index sync is no longer manual-only — [ADR 0015](adr/0015-term-index-sync.md) adds apply-time dirty marks in `decideProposal`'s batch plus a 15-minute `scheduled` reconcile (deletes via marks, inserts/updates via an `embed_hash` sweep). `term_search_index.py` remains the full-rebuild and stale-id `--check-stale` path.
+
+### Rerank and hybrid spikes (2026-11-22)
+
+Two throwaway spikes against saved prod candidate pools (`scripts/out/rerank_eval.py`, `rerank_m3_eval.py`, results in `rerank-result.json` / `rerank-m3-result.json`) measured cross-encoder reranking of the dense arm's top-32: `bge-reranker-base` moved recall@5 **down** 0.939 → 0.879 and the multilingual `bge-reranker-v2-m3` left it flat at 0.939. Reranker scores also failed to separate no-answer cases (`separation_margin` −0.047), ruling out a rerank-based abstention cutoff. The dense arm is already near ceiling on this corpus, and its errors are sibling-clause confusions (same-card `min_spend`/`cap`/`register` texts, 0.51 max Jaccard overlap) — a doc-granularity problem a reranker cannot fix.
+
+A second spike (`scripts/out/hybrid_eval.py`, `hybrid-eval-result.json`) fused the dense ranking with a real BM25 ranking by RRF (k=60): main-set recall@5 0.938 → 0.969, hit@5 → 1.0, rescuing one gold both arms missed. Adding curated aliases — card aliases plus tag-path aliases via `rate_terms → rate_tags → alias_tags` — to the lexical doc lifted BM25's Cantonese stress-set recall 0.462 → 0.538 while leaving dense unchanged; aliases only pay the lexical arm. Negative no-answer false hits were unchanged under every variant — hybrid is not an abstention fix.
+
+Outcome: shipped as a lexical FTS5 arm inside `search_terms` — [ADR 0018](adr/0018-search-terms-lexical-arm.md). Note the eval corpus has since changed (prod export 2026-11-22: AMEX card removed, 46 → 63 terms); `stress-cathay-booking` now labels a removed term and the pinned corpus hash must be re-pinned/relabeled before `term_search_eval.py` runs again.

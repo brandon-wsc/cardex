@@ -14,6 +14,7 @@ import {
   termIndexDeps,
   termSearchDeps,
 } from "./server.js";
+import { rebuildTermsFts } from "./term-fts.js";
 import { reconcileTermIndex } from "./term-index-sync.js";
 import {
   beginUsage,
@@ -382,6 +383,13 @@ export default {
     env: Env,
     ctx: ExecutionContext,
   ): void {
+    // ADR 0018: terms_fts is rebuilt from D1 alone — no AI/Vectorize
+    // bindings needed, so it runs even when the vector arm cannot.
+    ctx.waitUntil(
+      rebuildTermsFts(env.DB)
+        .then((n) => console.log(`terms_fts rebuild: ${n} rows`))
+        .catch((e) => console.error("terms_fts rebuild failed:", e)),
+    );
     const deps = termIndexDeps(env);
     if (!deps) {
       console.log("term-index reconcile: bindings absent — skipping");
