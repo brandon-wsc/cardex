@@ -10,6 +10,7 @@ worker-configuration.d.ts
 .playwright-mcp/
 graphify-out/
 scripts/out/
+coverage/
 
 # Agent skill runtime artifacts
 .agents/skills/*/evidence/
