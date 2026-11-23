@@ -64,12 +64,16 @@ sequenceDiagram
     S->>AI: embed([query])
     AI-->>S: 1024-dim vector
     S->>VX: query(vector, topK = min(max(limit×4,32),100),<br/>returnMetadata:"none")
-    VX-->>S: candidate ids + scores (deduped, order kept)
-    Note over S: min_similarity floor applied here —<br/>sub-floor ids never reach D1
+    VX-->>S: dense candidate ids + scores (deduped, order kept)
+    S->>DB: terms_fts MATCH tokenized query, bm25, topK
+    DB-->>S: lexical candidate ids (empty on error → dense-only)
+    Note over S: RRF fusion (k=60), union truncated to topK<br/>min_similarity floor applied here —<br/>sub-floor ids never reach D1
     S->>DB: SELECT * FROM terms WHERE id IN (order)<br/>AND effective window ∋ as_of AND card_id = ?
-    DB-->>S: surviving rows (index order preserved)
+    DB-->>S: surviving rows (fused order preserved)
     Note over S: ids with no surviving row → dropped_ids<br/>revalidation can only shrink, never grow
-    S-->>Q: detail "terms" → full term rows + similarity<br/>detail "candidates" → {term_id, card_id, kind, similarity}<br/>always: total, dropped_ids, provenance
+    Note over S: clause-family grouping (ADR 0019) —<br/>one representative per family, fused-best member
+    S->>DB: active terms' text → sibling_term_ids<br/>(corpus-wide, same signature)
+    S-->>Q: detail "terms" → full term rows + similarity + sibling_term_ids<br/>detail "candidates" → {term_id, card_id, kind, similarity,<br/>sibling_term_ids}<br/>always: total (family count), dropped_ids, provenance
 ```
 
 ## 3. Index build — offline script
@@ -110,6 +114,7 @@ Metadata is for diffing and debugging — `returnMetadata:"none"` at query time 
 | Bindings missing / embed or index error | `{ok:false, "search_unavailable"}` + `isError` |
 | `terms_fts` missing, empty, or erroring | `ok` dense-only answer; degradation logged, never silent |
 | Candidate nominated only by the lexical arm | returned with `similarity: null`; dropped when `min_similarity` is set |
+| Several candidates in one clause family | fused-best member represents it; the rest list as `sibling_term_ids`, never dropped |
 | Stale pointer (term deleted, expired, another card's) | id lands in `dropped_ids` |
 | New term approved but not yet indexed | absent — the index cannot invent it |
 | Empty index | `ok` page, `total: 0` |

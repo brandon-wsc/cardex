@@ -59,3 +59,7 @@ _Avoid_: Discount, exemption
 **Settlement scope**:
 How a transaction is billed — `local_hkd` (HKD at a Hong Kong merchant), `hkd_outside_hk` (HKD at a merchant outside Hong Kong), or `non_hkd` (a foreign currency). Issuers price the three differently: a foreign-currency rebate needs a foreign-currency bill, and an HKD bill at an outside-Hong-Kong merchant attracts its own cross-border fee.
 _Avoid_: DCC, currency conversion (those describe mechanics, not the spend's class)
+
+**Clause family**:
+A set of terms that instantiate the same issuer clause — the same wording across cards, differing only in card name, numbers, or amounts. `search_terms` returns one representative per family and lists the remaining members as `sibling_term_ids`; grouping ranks the result list, it never removes a term.
+_Avoid_: Duplicate, cluster, collapse

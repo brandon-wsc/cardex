@@ -1,4 +1,5 @@
 import { ISSUER_ALIASES, NETWORK_ALIASES } from "./aliases";
+import { clauseSignature } from "./clause-family";
 import { Dec } from "./decimal";
 import { ftsRankOrEmpty, fuseRankings } from "./term-fts";
 
@@ -577,12 +578,14 @@ async function rankedCandidates(
   return { order, scoreById };
 }
 
+type HydratedTerm = TermRow & { card_name: string };
+
 async function hydrateTerms(
   db: D1Database,
   order: string[],
   cardId: string | undefined,
   asOf: string,
-): Promise<{ surviving: TermRow[]; droppedIds: string[] }> {
+): Promise<{ surviving: HydratedTerm[]; droppedIds: string[] }> {
   const params: unknown[] = [...order];
   const where = [
     order.length ? `t.id IN (${placeholders(order.length)})` : "0",
@@ -594,9 +597,12 @@ async function hydrateTerms(
     params.push(cardId);
   }
   const { results } = await db
-    .prepare(`SELECT t.* FROM terms t WHERE ${where.join(" AND ")}`)
+    .prepare(
+      `SELECT t.*, c.name AS card_name FROM terms t ` +
+        `JOIN cards c ON c.id = t.card_id WHERE ${where.join(" AND ")}`,
+    )
     .bind(...params)
-    .all<TermRow>();
+    .all<HydratedTerm>();
   const byId = new Map(results.map((row) => [row.id, row]));
   const surviving = order.flatMap((id) => {
     const row = byId.get(id);
@@ -606,6 +612,50 @@ async function hydrateTerms(
     surviving,
     droppedIds: order.filter((id) => !byId.has(id)),
   };
+}
+
+async function groupByClauseFamily(
+  db: D1Database,
+  surviving: HydratedTerm[],
+  asOf: string,
+): Promise<{
+  representatives: HydratedTerm[];
+  siblingIds: Map<string, string[]>;
+}> {
+  const signatureOf = (row: { id: string; text: string; card_name: string }) =>
+    clauseSignature(row.text, row.card_name) || row.id;
+  const representatives: HydratedTerm[] = [];
+  const seenSignatures = new Set<string>();
+  for (const row of surviving) {
+    const sig = signatureOf(row);
+    if (seenSignatures.has(sig)) continue;
+    seenSignatures.add(sig);
+    representatives.push(row);
+  }
+  const siblingIds = new Map<string, string[]>();
+  if (representatives.length === 0) return { representatives, siblingIds };
+  const { results: familyRows } = await db
+    .prepare(
+      `SELECT t.id, t.text, c.name AS card_name FROM terms t ` +
+        `JOIN cards c ON c.id = t.card_id ` +
+        `WHERE ${windowContains("t.effective")} ORDER BY t.id`,
+    )
+    .bind(asOf, asOf)
+    .all<{ id: string; text: string; card_name: string }>();
+  const bySignature = new Map<string, string[]>();
+  for (const row of familyRows) {
+    const members = bySignature.get(signatureOf(row));
+    if (members) members.push(row.id);
+    else bySignature.set(signatureOf(row), [row.id]);
+  }
+  for (const row of representatives) {
+    const members = bySignature.get(signatureOf(row)) ?? [];
+    siblingIds.set(
+      row.id,
+      members.filter((id) => id !== row.id),
+    );
+  }
+  return { representatives, siblingIds };
 }
 
 function emptyTermPage(
@@ -717,7 +767,13 @@ export async function searchTerms(
     input.card_id,
     asOf,
   );
-  const pageRows = surviving.slice(0, page.limit);
+
+  const { representatives, siblingIds } = await groupByClauseFamily(
+    db,
+    surviving,
+    asOf,
+  );
+  const pageRows = representatives.slice(0, page.limit);
 
   const envelope = {
     ok: true as const,
@@ -726,7 +782,7 @@ export async function searchTerms(
     query,
     detail,
     filters: { card_id: input.card_id ?? null, as_of: asOf },
-    total: surviving.length,
+    total: representatives.length,
     dropped_ids: droppedIds,
   };
   if (detail === "candidates") {
@@ -742,14 +798,19 @@ export async function searchTerms(
         card_id: row.card_id,
         kind: row.kind,
         similarity: ranked.scoreById.get(row.id) ?? null,
+        sibling_term_ids: siblingIds.get(row.id) ?? [],
       })),
     };
   }
-  const records = pageRows.map((row) => ({
-    ...row,
-    similarity: ranked.scoreById.get(row.id) ?? null,
-    illustrative: isIllustrative(row.source_url, row.last_verified_at),
-  }));
+  const records = pageRows.map((row) => {
+    const { card_name: _cardName, ...term } = row;
+    return {
+      ...term,
+      similarity: ranked.scoreById.get(row.id) ?? null,
+      sibling_term_ids: siblingIds.get(row.id) ?? [],
+      illustrative: isIllustrative(row.source_url, row.last_verified_at),
+    };
+  });
   return {
     ...envelope,
     provenance: provenanceFor(records),

@@ -57,6 +57,8 @@
     "`search_terms` retrieval unconfigured or the embed/index call fails": "fails search_unavailable when retrieval is unconfigured",
     "`search_terms` lexical arm missing, empty, or erroring": "answers from the dense arm alone when the FTS table is missing",
     "Candidate nominated only by the lexical arm": "fuses a lexical-only candidate the vector arm missed",
+    "Candidates sharing a clause family": "returns one representative per clause family",
+    "`sibling_term_ids`": "lists corpus-wide active family members as sibling_term_ids",
     "Vector candidates failing D1 revalidation": "drops candidates that fail D1 revalidation and echoes dropped_ids",
     "`search_terms` with `min_similarity`": "drops candidates below min_similarity",
     "`fx_fee` scoped `S` (`NULL` = `non_hkd`), transaction cannot be class `S`": "clears fx_fee on an explicit HKD currency",
