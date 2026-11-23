@@ -101,4 +101,5 @@ git rev-parse HEAD > "$(git rev-parse --git-dir)/code-review-stamp"
 
 The stamp is a ran-it receipt, not a quality gate — same trust model as the
 comment-sicko stamp. The hook compares the stamp to HEAD exactly, so any
-new commit — including an amend — requires re-running the review.
+new commit — including an amend or a rebase — requires re-running the
+review.

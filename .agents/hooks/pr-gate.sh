@@ -18,11 +18,11 @@ cd "${DEVIN_PROJECT_DIR:-.}" || exit 0
 input=$(cat)
 
 GIT_DIR=$(git rev-parse --git-dir 2>/dev/null) || exit 0
-STAMP="$GIT_DIR/comment-sicko-stamp"
+SICKO_STAMP="$GIT_DIR/comment-sicko-stamp"
 GATED_RE='gh[[:space:]]+pr[[:space:]]+create'
 
 stamp_head() {
-  git rev-parse HEAD > "$STAMP" 2>/dev/null
+  git rev-parse HEAD > "$SICKO_STAMP" 2>/dev/null
 }
 
 gate_reason() {

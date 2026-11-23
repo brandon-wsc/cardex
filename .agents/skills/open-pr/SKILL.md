@@ -47,6 +47,9 @@ gh pr create --base dev --title "type(scope): summary" --body "$(cat <<'EOF'
 
 #### Test plan
 <checklist>
+
+ADR: <link or N/A>
+Breaking: <yes/no>
 EOF
 )"
 ```
