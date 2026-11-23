@@ -947,30 +947,37 @@ export async function resolveAlias(
   };
 }
 
-// eslint-disable-next-line complexity -- scoring pipeline: resolve scope, load terms, evaluate each rate
-export async function scoreCandidates(
-  db: D1Database,
-  input: {
-    amount_hkd?: number;
-    amount?: number;
-    currency?: string;
-    tag_ids?: string[];
-    card_ids?: string[];
-    alias?: string;
-    merchant?: string;
-    merchant_outside_hk?: boolean;
-    assumptions?: Assumptions;
-    as_of?: string;
-    limit?: number;
-  },
-) {
-  const seed = await seedDate(db);
-  const page = applyLimit(input.limit, seed);
-  if ("ok" in page) return page;
+interface ScoreRequest {
+  amount_hkd?: number;
+  amount?: number;
+  currency?: string;
+  tag_ids?: string[];
+  card_ids?: string[];
+  alias?: string;
+  merchant?: string;
+  merchant_outside_hk?: boolean;
+  assumptions?: Assumptions;
+  as_of?: string;
+  limit?: number;
+}
 
-  // ADR 0006: the spend is either already HKD (amount_hkd) or foreign
-  // (amount in currency units, converted by the caller-declared
-  // hkd_per_foreign_unit). Cardex never picks an FX rate itself.
+interface ScoreSpend {
+  amountHkdDec: Dec;
+  currency: string;
+  fxRate: number | null;
+  txnClasses: ReadonlySet<SettlementClass>;
+  assumptions: Assumptions;
+  asOf: string;
+}
+
+// ADR 0006: the spend is either already HKD (amount_hkd) or foreign
+// (amount in currency units, converted by the caller-declared
+// hkd_per_foreign_unit). Cardex never picks an FX rate itself.
+// eslint-disable-next-line complexity -- amount/currency/fx validation ladder
+function resolveScoreSpend(
+  input: ScoreRequest,
+  seed: string | null,
+): ScoreSpend | Failure {
   const hasAmountHkd = input.amount_hkd !== undefined;
   const hasAmount = input.amount !== undefined;
   if (hasAmountHkd === hasAmount) {
@@ -999,6 +1006,7 @@ export async function scoreCandidates(
           : input.merchant_outside_hk === false
             ? new Set<SettlementClass>(["local_hkd"])
             : new Set<SettlementClass>(["local_hkd", "hkd_outside_hk"]);
+
   const assumptions = input.assumptions ?? {};
   // ADR 0011: money moves through Dec (BigInt rational), never raw float.
   // A non-finite assumption is rejected up front rather than poisoning
@@ -1038,16 +1046,41 @@ export async function scoreCandidates(
 
   const asOf = checkAsOf(input.as_of, seed);
   if (typeof asOf !== "string") return asOf;
+  return { amountHkdDec, currency, fxRate, txnClasses, assumptions, asOf };
+}
 
-  // Alias hits contribute spend tags and card scope together — resolving
-  // "hsbc red" narrows the scored set just like an explicit card_ids list.
+interface ScoreScope {
+  tagList: string[];
+  cardScope: Set<string>;
+  unknownTagIds: string[];
+}
+
+async function addAliasSpendTagsAndCardScope(
+  db: D1Database,
+  alias: string,
+  spendTags: Set<string>,
+  cardScope: Set<string>,
+): Promise<void> {
+  for (const row of await matchingAliases(db, alias)) {
+    for (const tagId of row.tag_ids) spendTags.add(tagId);
+    for (const cardId of row.card_ids) cardScope.add(cardId);
+  }
+}
+
+interface UnmappedMerchant extends Failure {
+  merchant: string;
+  valid_tag_ids: string[];
+}
+
+async function resolveScoreScope(
+  db: D1Database,
+  input: ScoreRequest,
+  seed: string | null,
+): Promise<ScoreScope | Failure> {
   const spendTags = new Set(input.tag_ids ?? []);
   const cardScope = new Set(input.card_ids ?? []);
   if (input.alias) {
-    for (const alias of await matchingAliases(db, input.alias)) {
-      for (const tagId of alias.tag_ids) spendTags.add(tagId);
-      for (const cardId of alias.card_ids) cardScope.add(cardId);
-    }
+    await addAliasSpendTagsAndCardScope(db, input.alias, spendTags, cardScope);
   }
   if (spendTags.size === 0) {
     // A merchant the alias map does not cover is a clarification, not a
@@ -1057,7 +1090,7 @@ export async function scoreCandidates(
       const { results: tagRows } = await db
         .prepare("SELECT id FROM tags ORDER BY id")
         .all<{ id: string }>();
-      return {
+      const unmapped: UnmappedMerchant = {
         ...fail(
           "unmapped_merchant",
           `merchant ${JSON.stringify(input.merchant)} does not resolve to a spend tag — classify the spend with tag_ids or an alias`,
@@ -1066,6 +1099,7 @@ export async function scoreCandidates(
         merchant: input.merchant,
         valid_tag_ids: tagRows.map((row) => row.id),
       };
+      return unmapped;
     }
     return fail(
       "missing_spend",
@@ -1084,7 +1118,16 @@ export async function scoreCandidates(
     .all<{ id: string }>();
   const knownTags = new Set(knownTagRows.map((row) => row.id));
   const unknownTagIds = tagList.filter((id) => !knownTags.has(id)).sort();
+  return { tagList, cardScope, unknownTagIds };
+}
 
+async function loadScoreRates(
+  db: D1Database,
+  tagList: string[],
+  cardScope: Set<string>,
+  asOf: string,
+  limit: number,
+) {
   const where: string[] = [
     `EXISTS (SELECT 1 FROM rate_tags rt WHERE rt.rate_id = r.id ` +
       `AND rt.tag_id IN (${placeholders(tagList.length)}))`,
@@ -1108,10 +1151,12 @@ export async function scoreCandidates(
         `FROM rates r JOIN cards c ON c.id = r.card_id ${whereSql} ` +
         `ORDER BY r.card_id, r.id LIMIT ?`,
     )
-    .bind(...params, page.limit)
+    .bind(...params, limit)
     .all<RateRow & { card_name: string; issuer: string }>();
+  return { totalRow, results };
+}
 
-  const rateIds = results.map((row) => row.id);
+async function loadScoreTerms(db: D1Database, rateIds: string[]) {
   const termIdsByRate = await groupRefsByOwner(db, "rate_terms", "rate_id", "term_id", rateIds);
   const allTermIds = [...new Set([...termIdsByRate.values()].flat())];
   const termsById = new Map<string, TermRow>();
@@ -1134,260 +1179,337 @@ export async function scoreCandidates(
     "merchant",
     merchantTermIds,
   );
+  return { termIdsByRate, termsById, merchantsByTerm };
+}
 
-  const checked = new Set(assumptions.checked_exclusions ?? []);
+type ConditionStatus =
+  | "passed"
+  | "applied"
+  | "failed"
+  | "unchecked"
+  | "caller_settled"
+  | "outside_window";
+
+interface TermEval {
+  unknown: string[];
+  failed: string[];
+  conditions: {
+    term_id: string;
+    kind: string;
+    key: string;
+    status: ConditionStatus;
+  }[];
+  calculated: Dec | null;
+}
+
+interface ScoreCtx {
+  asOf: string;
+  amountHkdDec: Dec;
+  txnClasses: ReadonlySet<SettlementClass>;
+  assumptions: Assumptions;
+  fxRate: number | null;
+  merchant: string | undefined;
+  checked: ReadonlySet<string>;
+  settleIfAsserted: (key: string) => boolean;
+  termIdsByRate: Map<string, string[]>;
+  termsById: Map<string, TermRow>;
+  merchantsByTerm: Map<string, string[]>;
+}
+
+function pushCondition(
+  ev: TermEval,
+  term: TermRow,
+  key: string,
+  status: ConditionStatus,
+): void {
+  ev.conditions.push({ term_id: term.id, kind: term.kind, key, status });
+}
+
+function inWindow(
+  row: { effective_from: string | null; effective_to: string | null },
+  asOf: string,
+): boolean {
+  return (
+    (!row.effective_from || row.effective_from <= asOf) &&
+    (!row.effective_to || row.effective_to >= asOf)
+  );
+}
+
+function evalCapTerm(term: TermRow, key: string, ev: TermEval, ctx: ScoreCtx): void {
+  if (ctx.settleIfAsserted(`cap:${term.id}`)) {
+    return pushCondition(ev, term, key, "caller_settled");
+  }
+  if (ctx.assumptions.month_to_date_rebate_hkd === undefined) {
+    ev.unknown.push(`cap_remaining:${term.id}`);
+    return pushCondition(ev, term, key, "unchecked");
+  }
+  if (
+    ev.calculated === null ||
+    term.cap_hkd === null ||
+    !Number.isFinite(term.cap_hkd)
+  ) {
+    return pushCondition(ev, term, key, "passed");
+  }
+  const remainingDec = Dec.max(
+    Dec.of(term.cap_hkd).sub(ctx.assumptions.month_to_date_rebate_hkd),
+    Dec.of(0),
+  );
+  ev.calculated = Dec.min(ev.calculated, remainingDec);
+  pushCondition(ev, term, key, "applied");
+}
+
+function evalExclusionTerm(term: TermRow, key: string, ev: TermEval, ctx: ScoreCtx): void {
+  const settled =
+    ctx.settleIfAsserted(`exclusion:${term.id}`) ||
+    (term.exclusion_key !== null && ctx.settleIfAsserted(term.exclusion_key));
+  if (settled) {
+    return pushCondition(ev, term, key, "caller_settled");
+  }
+  if (term.exclusion_key) ev.unknown.push(term.exclusion_key);
+  pushCondition(ev, term, key, "unchecked");
+}
+
+function voidRebateIfGateUnmet(unmet: boolean, term: TermRow, key: string, ev: TermEval): void {
+  if (unmet) {
+    ev.failed.push(`min_spend_unmet:${term.id}`);
+    ev.calculated = null;
+    return pushCondition(ev, term, key, "failed");
+  }
+  pushCondition(ev, term, key, "passed");
+}
+
+function evalMinSpendTerm(term: TermRow, key: string, ev: TermEval, ctx: ScoreCtx): void {
+  if (ctx.settleIfAsserted(`min_spend:${term.id}`)) {
+    return pushCondition(ev, term, key, "caller_settled");
+  }
+  if (term.threshold_hkd === null || !Number.isFinite(term.threshold_hkd)) {
+    ev.unknown.push(key);
+    return pushCondition(ev, term, key, "unchecked");
+  }
+  if (term.period === "per_transaction") {
+    return voidRebateIfGateUnmet(ctx.amountHkdDec.cmp(term.threshold_hkd) < 0, term, key, ev);
+  }
+  const mtdSpend = ctx.assumptions.month_to_date_spend_hkd;
+  if (mtdSpend === undefined) {
+    ev.unknown.push(key);
+    return pushCondition(ev, term, key, "unchecked");
+  }
+  voidRebateIfGateUnmet(ctx.amountHkdDec.add(mtdSpend).cmp(term.threshold_hkd) < 0, term, key, ev);
+}
+
+// merchant_list is a named whitelist. A fuzzy match can prove membership
+// but never non-membership: a hit clears the term, a miss keeps it
+// unknown, and the payload echoes merchant_checked.
+function evalMerchantListTerm(term: TermRow, key: string, ev: TermEval, ctx: ScoreCtx): void {
+  if (ctx.settleIfAsserted(`merchant_list:${term.id}`)) {
+    return pushCondition(ev, term, key, "caller_settled");
+  }
+  const merchant = ctx.merchant;
+  if (merchant === undefined) {
+    ev.unknown.push(key);
+    return pushCondition(ev, term, key, "unchecked");
+  }
+  const members = ctx.merchantsByTerm.get(term.id) ?? [];
+  if (!members.some((member) => aliasHits(merchant, member))) {
+    ev.unknown.push(key);
+    return pushCondition(ev, term, key, "unchecked");
+  }
+  pushCondition(ev, term, key, "passed");
+}
+
+function evalFxFeeTerm(term: TermRow, key: string, ev: TermEval, ctx: ScoreCtx): void {
+  const scope = term.ccy_scope ?? "non_hkd";
+  if (!ctx.txnClasses.has(scope)) {
+    ctx.settleIfAsserted(`fx_fee:${term.id}`);
+    return pushCondition(ev, term, key, "passed");
+  }
+  if (ctx.settleIfAsserted(`fx_fee:${term.id}`)) {
+    return pushCondition(ev, term, key, "caller_settled");
+  }
+  ev.unknown.push(`fx_fee:${term.id}`);
+  pushCondition(ev, term, key, "unchecked");
+}
+
+function evalSettlementTerm(term: TermRow, key: string, ev: TermEval, ctx: ScoreCtx): void {
+  if (ctx.settleIfAsserted(`settlement:${term.id}`)) {
+    return pushCondition(ev, term, key, "caller_settled");
+  }
+  const scope = term.ccy_scope ?? "non_hkd";
+  if (!ctx.txnClasses.has(scope)) {
+    ev.failed.push(`settlement_unmet:${term.id}`);
+    ev.calculated = null;
+    return pushCondition(ev, term, key, "failed");
+  }
+  if (ctx.txnClasses.size === 1) {
+    return pushCondition(ev, term, key, "passed");
+  }
+  ev.unknown.push(`settlement:${term.id}`);
+  pushCondition(ev, term, key, "unchecked");
+}
+
+function evalSettleableTerm(term: TermRow, key: string, ev: TermEval, ctx: ScoreCtx): void {
+  if (ctx.settleIfAsserted(`${term.kind}:${term.id}`)) {
+    return pushCondition(ev, term, key, "caller_settled");
+  }
+  ev.unknown.push(`${term.kind}:${term.id}`);
+  pushCondition(ev, term, key, "unchecked");
+}
+
+type TermEvaluator = (term: TermRow, key: string, ev: TermEval, ctx: ScoreCtx) => void;
+
+const TERM_EVALUATORS: Partial<Record<TermKind, TermEvaluator>> = {
+  cap: evalCapTerm,
+  exclusion: evalExclusionTerm,
+  min_spend: evalMinSpendTerm,
+  merchant_list: evalMerchantListTerm,
+  fx_fee: evalFxFeeTerm,
+  settlement: evalSettlementTerm,
+};
+
+function evalTerm(term: TermRow, ev: TermEval, ctx: ScoreCtx): void {
+  // key is the checked_exclusions token that settles the condition;
+  // status mirrors the evaluation into the row's audit trail (ADR 0009).
+  const key =
+    term.kind === "exclusion" && term.exclusion_key
+      ? term.exclusion_key
+      : `${term.kind}:${term.id}`;
+  if (!inWindow(term, ctx.asOf)) {
+    ev.unknown.push(`term_outside_window:${term.id}`);
+    return pushCondition(ev, term, key, "outside_window");
+  }
+  (TERM_EVALUATORS[term.kind] ?? evalSettleableTerm)(term, key, ev, ctx);
+}
+
+// eslint-disable-next-line complexity -- rate-kind/unit dispatch
+function calcBaseRebate(
+  rate: RateRow,
+  amountHkdDec: Dec,
+  hkdPerPoint: number | undefined,
+): { calculated: Dec } | { unknown: string } {
+  if (!Number.isFinite(rate.value)) return { unknown: "rate_value" };
+  if (rate.kind === "rebate_percent") {
+    return { calculated: amountHkdDec.mul(rate.value).div(100) };
+  }
+  if (hkdPerPoint === undefined) return { unknown: "points_value" };
+  if (rate.unit === "points_per_hkd") {
+    return { calculated: amountHkdDec.mul(rate.value).mul(hkdPerPoint) };
+  }
+  if (rate.unit === "hkd_per_mile" || rate.unit === "hkd_per_point") {
+    return { calculated: amountHkdDec.div(rate.value).mul(hkdPerPoint) };
+  }
+  return { unknown: `points_unit:${rate.unit}` };
+}
+
+function scoreRate(rate: RateRow & { card_name: string; issuer: string }, ctx: ScoreCtx) {
+  const ev: TermEval = { unknown: [], failed: [], conditions: [], calculated: null };
+  const base = calcBaseRebate(rate, ctx.amountHkdDec, ctx.assumptions.hkd_per_point);
+  if ("unknown" in base) ev.unknown.push(base.unknown);
+  else ev.calculated = base.calculated;
+
+  for (const termId of ctx.termIdsByRate.get(rate.id) ?? []) {
+    const term = ctx.termsById.get(termId);
+    if (!term) continue;
+    evalTerm(term, ev, ctx);
+  }
+
+  return candidateRow(rate, ev, ctx);
+}
+
+function candidateRow(
+  rate: RateRow & { card_name: string; issuer: string },
+  ev: TermEval,
+  ctx: ScoreCtx,
+) {
+  const { calculated, unknown, failed, conditions } = ev;
+  return {
+    rate_id: rate.id,
+    card_id: rate.card_id,
+    card_name: rate.card_name,
+    kind: rate.kind,
+    value: rate.value,
+    unit: rate.unit,
+    calculated_rebate_hkd: calculated === null ? null : calculated.round(2).toNumber(),
+    unknown_exclusions: unknown,
+    failed_terms: failed,
+    conditions,
+    effective_from: rate.effective_from,
+    effective_to: rate.effective_to,
+    exclusive_group: rate.exclusive_group,
+    priority: rate.priority,
+    source_url: rate.source_url,
+    last_verified_at: rate.last_verified_at,
+    illustrative: isIllustrative(rate.source_url, rate.last_verified_at),
+    assumptions_used: {
+      month_to_date_rebate_hkd: ctx.assumptions.month_to_date_rebate_hkd ?? null,
+      month_to_date_spend_hkd: ctx.assumptions.month_to_date_spend_hkd ?? null,
+      hkd_per_point: ctx.assumptions.hkd_per_point ?? null,
+      hkd_per_foreign_unit: ctx.fxRate,
+      checked_exclusions: [...ctx.checked],
+    },
+  };
+}
+
+// eslint-disable-next-line complexity -- scoring pipeline: validate spend, resolve scope, load terms, evaluate each rate
+export async function scoreCandidates(db: D1Database, input: ScoreRequest) {
+  const seed = await seedDate(db);
+  const page = applyLimit(input.limit, seed);
+  if ("ok" in page) return page;
+
+  const spend = resolveScoreSpend(input, seed);
+  if ("ok" in spend) return spend;
+
+  const scope = await resolveScoreScope(db, input, seed);
+  if ("ok" in scope) return scope;
+  const { tagList, cardScope, unknownTagIds } = scope;
+
+  const { totalRow, results } = await loadScoreRates(
+    db,
+    tagList,
+    cardScope,
+    spend.asOf,
+    page.limit,
+  );
+  const rateIds = results.map((row) => row.id);
+  const { termIdsByRate, termsById, merchantsByTerm } = await loadScoreTerms(db, rateIds);
+
+  const checked = new Set(spend.assumptions.checked_exclusions ?? []);
   // ADR 0009: an asserted key is "consumed" when it settles a term on any
   // scored rate. Keys nobody consumed are flagged on the envelope — a typo
   // or stale id must surface, never settle silently.
   const consumed = new Set<string>();
-  const consume = (key: string): boolean => {
-    if (!checked.has(key)) return false;
-    consumed.add(key);
-    return true;
+  const ctx: ScoreCtx = {
+    asOf: spend.asOf,
+    amountHkdDec: spend.amountHkdDec,
+    txnClasses: spend.txnClasses,
+    assumptions: spend.assumptions,
+    fxRate: spend.fxRate,
+    merchant: input.merchant,
+    checked,
+    settleIfAsserted: (key) => {
+      if (!checked.has(key)) return false;
+      consumed.add(key);
+      return true;
+    },
+    termIdsByRate,
+    termsById,
+    merchantsByTerm,
   };
-
-  const inWindow = (row: { effective_from: string | null; effective_to: string | null }) =>
-    (!row.effective_from || row.effective_from <= asOf) &&
-    (!row.effective_to || row.effective_to >= asOf);
-
-  type ConditionStatus =
-    | "passed"
-    | "applied"
-    | "failed"
-    | "unchecked"
-    | "caller_settled"
-    | "outside_window";
-
-  // eslint-disable-next-line complexity -- per-term-kind evaluation state machine
-  const candidates = results.map((rate) => {
-    const unknown: string[] = [];
-    const failed: string[] = [];
-    const conditions: {
-      term_id: string;
-      kind: string;
-      key: string;
-      status: ConditionStatus;
-    }[] = [];
-    let calculated: Dec | null = null;
-
-    if (!Number.isFinite(rate.value)) {
-      unknown.push("rate_value");
-    } else if (rate.kind === "rebate_percent") {
-      calculated = amountHkdDec.mul(rate.value).div(100);
-    } else if (assumptions.hkd_per_point === undefined) {
-      unknown.push("points_value");
-    } else if (rate.unit === "points_per_hkd") {
-      calculated = amountHkdDec.mul(rate.value).mul(assumptions.hkd_per_point);
-    } else if (rate.unit === "hkd_per_mile" || rate.unit === "hkd_per_point") {
-      calculated = amountHkdDec.div(rate.value).mul(assumptions.hkd_per_point);
-    } else {
-      unknown.push(`points_unit:${rate.unit}`);
-    }
-
-    for (const termId of termIdsByRate.get(rate.id) ?? []) {
-      const term = termsById.get(termId);
-      if (!term) continue;
-      // key is the checked_exclusions token that settles the condition;
-      // status mirrors the evaluation into the row's audit trail (ADR 0009).
-      const key =
-        term.kind === "exclusion" && term.exclusion_key
-          ? term.exclusion_key
-          : `${term.kind}:${term.id}`;
-      const condition = (status: ConditionStatus) =>
-        conditions.push({ term_id: term.id, kind: term.kind, key, status });
-
-      if (!inWindow(term)) {
-        unknown.push(`term_outside_window:${term.id}`);
-        condition("outside_window");
-        continue;
-      }
-      if (term.kind === "cap") {
-        if (consume(`cap:${term.id}`)) {
-          condition("caller_settled");
-          continue;
-        }
-        if (assumptions.month_to_date_rebate_hkd === undefined) {
-          unknown.push(`cap_remaining:${term.id}`);
-          condition("unchecked");
-          continue;
-        }
-        if (
-          calculated === null ||
-          term.cap_hkd === null ||
-          !Number.isFinite(term.cap_hkd)
-        ) {
-          condition("passed");
-          continue;
-        }
-        const remainingDec = Dec.max(
-          Dec.of(term.cap_hkd).sub(assumptions.month_to_date_rebate_hkd),
-          Dec.of(0),
-        );
-        calculated = Dec.min(calculated, remainingDec);
-        condition("applied");
-        continue;
-      }
-      if (term.kind === "exclusion") {
-        const settled =
-          consume(`exclusion:${term.id}`) ||
-          (term.exclusion_key !== null && consume(term.exclusion_key));
-        if (settled) {
-          condition("caller_settled");
-          continue;
-        }
-        if (term.exclusion_key) unknown.push(term.exclusion_key);
-        condition("unchecked");
-        continue;
-      }
-      // min_spend is checkable: per-transaction gates compare with the amount;
-      // cumulative gates compare with the caller's month_to_date_spend_hkd.
-      if (term.kind === "min_spend") {
-        if (consume(`min_spend:${term.id}`)) {
-          condition("caller_settled");
-          continue;
-        }
-        if (term.threshold_hkd === null || !Number.isFinite(term.threshold_hkd)) {
-          unknown.push(key);
-          condition("unchecked");
-          continue;
-        }
-        if (term.period === "per_transaction") {
-          if (amountHkdDec.cmp(term.threshold_hkd) < 0) {
-            failed.push(`min_spend_unmet:${term.id}`);
-            calculated = null;
-            condition("failed");
-          } else {
-            condition("passed");
-          }
-          continue;
-        }
-        const mtdSpend = assumptions.month_to_date_spend_hkd;
-        if (mtdSpend === undefined) {
-          unknown.push(key);
-          condition("unchecked");
-          continue;
-        }
-        if (amountHkdDec.add(mtdSpend).cmp(term.threshold_hkd) < 0) {
-          failed.push(`min_spend_unmet:${term.id}`);
-          calculated = null;
-          condition("failed");
-        } else {
-          condition("passed");
-        }
-        continue;
-      }
-      // merchant_list is a named whitelist. A fuzzy match can prove membership
-      // but never non-membership: a hit clears the term, a miss keeps it
-      // unknown, and the payload echoes merchant_checked.
-      if (term.kind === "merchant_list") {
-        if (consume(`merchant_list:${term.id}`)) {
-          condition("caller_settled");
-          continue;
-        }
-        const merchant = input.merchant;
-        if (merchant === undefined) {
-          unknown.push(key);
-          condition("unchecked");
-          continue;
-        }
-        const members = merchantsByTerm.get(term.id) ?? [];
-        if (!members.some((member) => aliasHits(merchant, member))) {
-          unknown.push(key);
-          condition("unchecked");
-          continue;
-        }
-        condition("passed");
-        continue;
-      }
-      if (term.kind === "fx_fee") {
-        const scope = term.ccy_scope ?? "non_hkd";
-        if (!txnClasses.has(scope)) {
-          consume(`fx_fee:${term.id}`);
-          condition("passed");
-          continue;
-        }
-        if (consume(`fx_fee:${term.id}`)) {
-          condition("caller_settled");
-          continue;
-        }
-        unknown.push(`fx_fee:${term.id}`);
-        condition("unchecked");
-        continue;
-      }
-      if (term.kind === "settlement") {
-        if (consume(`settlement:${term.id}`)) {
-          condition("caller_settled");
-          continue;
-        }
-        const scope = term.ccy_scope ?? "non_hkd";
-        if (!txnClasses.has(scope)) {
-          failed.push(`settlement_unmet:${term.id}`);
-          calculated = null;
-          condition("failed");
-          continue;
-        }
-        if (txnClasses.size === 1) {
-          condition("passed");
-          continue;
-        }
-        unknown.push(`settlement:${term.id}`);
-        condition("unchecked");
-        continue;
-      }
-      // Any other kind (registration_required, channel, mcc, quota,
-      // geo, targeted, eligibility, and kinds added later) is a term the
-      // caller must settle: it is cleared by listing `<kind>:<term id>` in
-      // checked_exclusions.
-      if (consume(`${term.kind}:${term.id}`)) {
-        condition("caller_settled");
-        continue;
-      }
-      unknown.push(`${term.kind}:${term.id}`);
-      condition("unchecked");
-    }
-
-    return {
-      rate_id: rate.id,
-      card_id: rate.card_id,
-      card_name: rate.card_name,
-      kind: rate.kind,
-      value: rate.value,
-      unit: rate.unit,
-      calculated_rebate_hkd: calculated === null ? null : calculated.round(2).toNumber(),
-      unknown_exclusions: unknown,
-      failed_terms: failed,
-      conditions,
-      effective_from: rate.effective_from,
-      effective_to: rate.effective_to,
-      exclusive_group: rate.exclusive_group,
-      priority: rate.priority,
-      source_url: rate.source_url,
-      last_verified_at: rate.last_verified_at,
-      illustrative: isIllustrative(rate.source_url, rate.last_verified_at),
-      assumptions_used: {
-        month_to_date_rebate_hkd: assumptions.month_to_date_rebate_hkd ?? null,
-        month_to_date_spend_hkd: assumptions.month_to_date_spend_hkd ?? null,
-        hkd_per_point: assumptions.hkd_per_point ?? null,
-        hkd_per_foreign_unit: fxRate,
-        checked_exclusions: [...checked],
-      },
-    };
-  });
+  const candidates = results.map((rate) => scoreRate(rate, ctx));
 
   const unmatchedChecked = [...checked].filter((k) => !consumed.has(k)).sort();
   return {
     ok: true as const,
     provenance: provenanceFor(candidates),
     seed_as_of: seed,
-    amount_hkd: amountHkdDec.toNumber(),
-    currency,
-    fx_rate: fxRate,
+    amount_hkd: spend.amountHkdDec.toNumber(),
+    currency: spend.currency,
+    fx_rate: spend.fxRate,
     tag_ids: tagList,
     ...(unknownTagIds.length > 0 ? { unknown_tag_ids: unknownTagIds } : {}),
     ...(unmatchedChecked.length > 0
       ? { unmatched_checked_exclusions: unmatchedChecked }
       : {}),
-    as_of: asOf,
+    as_of: spend.asOf,
     merchant_checked: input.merchant ?? null,
     merchant_outside_hk: input.merchant_outside_hk ?? null,
     ...page,
