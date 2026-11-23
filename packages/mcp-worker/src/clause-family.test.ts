@@ -1,6 +1,28 @@
 import { describe, expect, it } from "vitest";
-import { clauseFamilies, clauseSignature } from "./clause-family";
+import {
+  clauseFamilies,
+  clauseSignature,
+  GATE_FIELDS,
+} from "./clause-family";
 import type { FamilyTerm } from "./clause-family";
+import type { TermRow } from "./query";
+
+type NonFactColumn =
+  | "id"
+  | "card_id"
+  | "text"
+  | "source_url"
+  | "last_verified_at"
+  | "effective_from"
+  | "effective_to";
+
+type Assert<T extends true> = T;
+type _GateCoversFactColumns = Assert<
+  Exclude<keyof TermRow, NonFactColumn> extends
+    (typeof GATE_FIELDS)[number]
+    ? true
+    : false
+>;
 
 const CARD = "HSBC Red Credit Card";
 

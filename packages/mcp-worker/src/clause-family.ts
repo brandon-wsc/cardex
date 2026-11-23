@@ -59,7 +59,9 @@ function jaccard(a: Set<string>, b: Set<string>): number {
 }
 
 function numberTokens(text: string): Set<string> {
-  return new Set(text.match(/\d+/g) ?? []);
+  return new Set(
+    text.replace(/(\d),(\d)/g, "$1$2").match(/\d+/g) ?? [],
+  );
 }
 
 function setsEqual(a: Set<string>, b: Set<string>): boolean {
@@ -90,7 +92,7 @@ export function clauseFamilies(rows: FamilyTerm[]): ClauseFamilyIndex {
   const tokens = new Map(
     rows.map((r) => [r.id, new Set(clauseSignature(r.text, r.card_name).split(" ").filter(Boolean))]),
   );
-  const cards = new Map(
+  const componentCards = new Map(
     rows.map((r) => [r.id, new Set([r.card_id])]),
   );
   for (let i = 0; i < rows.length; i++) {
@@ -106,15 +108,14 @@ export function clauseFamilies(rows: FamilyTerm[]): ClauseFamilyIndex {
       const ra = find(a.id);
       const rb = find(b.id);
       if (ra === rb) continue;
-      const ca = cards.get(ra)!;
-      const cb = cards.get(rb)!;
-      const merged = new Set([...ca, ...cb]);
-      if (merged.size !== ca.size + cb.size) continue;
-      const root = ra < rb ? ra : rb;
-      const gone = ra < rb ? rb : ra;
-      parent.set(gone, root);
-      cards.set(root, merged);
-      cards.delete(gone);
+      const cardsA = componentCards.get(ra)!;
+      const cardsB = componentCards.get(rb)!;
+      if ([...cardsA].some((c) => cardsB.has(c))) continue;
+      const survivor = ra < rb ? ra : rb;
+      const absorbed = ra < rb ? rb : ra;
+      parent.set(absorbed, survivor);
+      componentCards.set(survivor, new Set([...cardsA, ...cardsB]));
+      componentCards.delete(absorbed);
     }
   }
   const members = new Map<string, string[]>();

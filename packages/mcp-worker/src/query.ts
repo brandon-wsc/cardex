@@ -168,7 +168,7 @@ type TermKind =
 
 type SettlementClass = "non_hkd" | "hkd_outside_hk" | "local_hkd";
 
-interface TermRow {
+export interface TermRow {
   id: string;
   card_id: string;
   kind: TermKind;
