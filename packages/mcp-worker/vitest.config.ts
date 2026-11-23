@@ -24,6 +24,16 @@ const maintainerSkill = readFileSync(
 );
 
 export default defineConfig({
+  test: {
+    coverage: {
+      // istanbul: the workerd pool has no V8 inspector. Emit only the
+      // JSON the CRAP report joins against (scripts/crap-report.mjs).
+      provider: "istanbul",
+      reporter: ["json"],
+      include: ["src/**/*.ts"],
+      exclude: ["src/**/*.test.ts", "src/demo.ts", "src/smoke.ts"],
+    },
+  },
   plugins: [
     cloudflareTest({
       wrangler: { configPath: "./wrangler.jsonc" },
