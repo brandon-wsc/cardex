@@ -61,5 +61,5 @@ How a transaction is billed — `local_hkd` (HKD at a Hong Kong merchant), `hkd_
 _Avoid_: DCC, currency conversion (those describe mechanics, not the spend's class)
 
 **Clause family**:
-A set of terms that instantiate the same issuer clause — the same wording across cards, differing only in card name, numbers, or amounts. `search_terms` returns one representative per family and lists the remaining members as `sibling_term_ids`; grouping ranks the result list, it never removes a term.
+A set of terms on different cards that instantiate the same clause concept — near-identical wording *plus* identical structured facts (kind, amounts, period, scope, and the numbers in the text). Different amounts mean different facts and never group. `search_terms` returns one representative per family and lists the remaining members as `sibling_term_ids`; grouping ranks the result list, it never removes a term.
 _Avoid_: Duplicate, cluster, collapse

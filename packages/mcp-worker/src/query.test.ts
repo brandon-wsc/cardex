@@ -476,23 +476,43 @@ describe("search_terms", () => {
     cardId: string,
     text: string,
     expired = false,
+    fields: {
+      kind?: string;
+      cap_hkd?: number | null;
+      threshold_hkd?: number | null;
+      period?: string | null;
+      ccy_scope?: string | null;
+    } = {},
   ) =>
     tenv.DB.prepare(
       "INSERT INTO terms (id, card_id, kind, text, source_url, " +
-        "last_verified_at, effective_from, effective_to) VALUES " +
-        "(?, ?, 'fx_fee', ?, 'https://example.invalid/cardex-seed/fam', " +
-        "'2026-10-01', '2026-01-01', ?)",
+        "last_verified_at, effective_from, effective_to, cap_hkd, " +
+        "threshold_hkd, period, ccy_scope) VALUES " +
+        "(?, ?, ?, ?, 'https://example.invalid/cardex-seed/fam', " +
+        "'2026-10-01', '2026-01-01', ?, ?, ?, ?, ?)",
     )
-      .bind(id, cardId, text, expired ? "2026-03-31" : null)
+      .bind(
+        id,
+        cardId,
+        fields.kind ?? "fx_fee",
+        text,
+        expired ? "2026-03-31" : null,
+        fields.cap_hkd ?? null,
+        fields.threshold_hkd ?? null,
+        fields.period ?? null,
+        fields.ccy_scope ?? null,
+      )
       .run();
 
   const seedClauseFamily = async () => {
-    const text = (pct: string) =>
-      `Illustrative cross-border fee of ${pct} on HKD spend outside Hong Kong.`;
-    await insertFamilyTerm("term_fam_alpha", "card_hsbc_red", text("1%"));
-    await insertFamilyTerm("term_fam_beta", "card_citi_cash", text("1.95%"));
-    await insertFamilyTerm("term_fam_gamma", "card_dbs", text("2%"));
-    await insertFamilyTerm("term_fam_expired", "card_aeon", text("3%"), true);
+    await insertFamilyTerm("term_fam_alpha", "card_hsbc_red",
+      "Cross-border fee of 1% on HKD spend outside Hong Kong.");
+    await insertFamilyTerm("term_fam_beta", "card_citi_cash",
+      "A 1% cross-border fee applies to HKD spend outside Hong Kong.");
+    await insertFamilyTerm("term_fam_gamma", "card_dbs",
+      "HKD spend outside Hong Kong attracts a 1% cross-border fee.");
+    await insertFamilyTerm("term_fam_expired", "card_aeon",
+      "Cross-border fee of 1% on HKD spend outside Hong Kong.", true);
   };
 
   it("returns one representative per clause family", async () => {
@@ -556,6 +576,100 @@ describe("search_terms", () => {
       "term_fam_alpha",
       "term_fam_gamma",
     ]);
+  });
+
+  it("groups paraphrase clause variants on different cards", async () => {
+    await insertFamilyTerm("term_fam_alpha", "card_hsbc_red",
+      "Cross-border fee of 1% on HKD spend outside Hong Kong.");
+    await insertFamilyTerm("term_fam_beta", "card_citi_cash",
+      "A 1% cross-border fee applies to HKD spend outside Hong Kong.");
+    const res = await searchTerms(
+      tenv.DB,
+      denseDeps([
+        { id: "term_fam_beta", score: 0.9 },
+        { id: "term_fam_alpha", score: 0.85 },
+      ]),
+      { query: "cross-border fee", as_of: "2026-11-01" },
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok || !("records" in res)) return;
+    expect(res.records.map((r) => r.id)).toEqual(["term_fam_beta"]);
+    expect(res.records[0].sibling_term_ids).toEqual(["term_fam_alpha"]);
+    expect(res.total).toBe(1);
+  });
+
+  it("keeps different-fee clauses in separate families", async () => {
+    await insertFamilyTerm("term_fam_alpha", "card_hsbc_red",
+      "Cross-border fee of 1% on HKD spend outside Hong Kong.");
+    await insertFamilyTerm("term_fam_delta", "card_citi_cash",
+      "Cross-border fee of 2% on HKD spend outside Hong Kong.");
+    const res = await searchTerms(
+      tenv.DB,
+      denseDeps([
+        { id: "term_fam_alpha", score: 0.9 },
+        { id: "term_fam_delta", score: 0.85 },
+      ]),
+      { query: "cross-border fee", as_of: "2026-11-01" },
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok || !("records" in res)) return;
+    expect(res.records.map((r) => r.id)).toEqual([
+      "term_fam_alpha",
+      "term_fam_delta",
+    ]);
+    expect(res.records[0].sibling_term_ids).toEqual([]);
+    expect(res.records[1].sibling_term_ids).toEqual([]);
+    expect(res.total).toBe(2);
+  });
+
+  it("keeps clauses with different structured fields in separate families", async () => {
+    await insertFamilyTerm("term_fam_alpha", "card_hsbc_red",
+      "Illustrative rebate cap of HK$300 per month.",
+      false, { kind: "cap", cap_hkd: 300, period: "statement_month" });
+    await insertFamilyTerm("term_fam_delta", "card_citi_cash",
+      "Illustrative rebate cap of HK$300 per month.",
+      false, { kind: "cap", cap_hkd: 300, period: "calendar_month" });
+    const res = await searchTerms(
+      tenv.DB,
+      denseDeps([
+        { id: "term_fam_alpha", score: 0.9 },
+        { id: "term_fam_delta", score: 0.85 },
+      ]),
+      { query: "rebate cap", as_of: "2026-11-01" },
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok || !("records" in res)) return;
+    expect(res.records.map((r) => r.id)).toEqual([
+      "term_fam_alpha",
+      "term_fam_delta",
+    ]);
+    expect(res.records[0].sibling_term_ids).toEqual([]);
+    expect(res.records[1].sibling_term_ids).toEqual([]);
+    expect(res.total).toBe(2);
+  });
+
+  it("keeps similar clauses on the same card in separate families", async () => {
+    await insertFamilyTerm("term_fam_alpha", "card_hsbc_red",
+      "Cross-border fee of 1% on HKD spend outside Hong Kong.");
+    await insertFamilyTerm("term_fam_delta", "card_hsbc_red",
+      "A 1% cross-border fee applies to HKD spend outside Hong Kong.");
+    const res = await searchTerms(
+      tenv.DB,
+      denseDeps([
+        { id: "term_fam_alpha", score: 0.9 },
+        { id: "term_fam_delta", score: 0.85 },
+      ]),
+      { query: "cross-border fee", as_of: "2026-11-01" },
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok || !("records" in res)) return;
+    expect(res.records.map((r) => r.id)).toEqual([
+      "term_fam_alpha",
+      "term_fam_delta",
+    ]);
+    expect(res.records[0].sibling_term_ids).toEqual([]);
+    expect(res.records[1].sibling_term_ids).toEqual([]);
+    expect(res.total).toBe(2);
   });
 
   it("honors limit over surviving rows and reports the pre-limit total", async () => {
