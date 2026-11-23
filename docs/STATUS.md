@@ -1,6 +1,6 @@
 # Cardex — Project status
 
-> **Last updated:** 2026-11-21
+> **Last updated:** 2026-11-24
 > **Overall:** pre-alpha. Live at `cardex.brandonhk.com` over a cited-seeded prod D1; `wrangler dev` serves the same stack locally.
 
 This file is what exists in the tree today. Architecture and phases live in [ROADMAP](./ROADMAP.md).
@@ -23,8 +23,8 @@ This file is what exists in the tree today. Architecture and phases live in [ROA
 | `docs/ai-workflow.md` | Written — tools, loop, commit-derived timing, honest gate notes |
 | `LICENSE` | MIT — file in the tree |
 | Deploy | Live — `cardex.brandonhk.com` (custom domain, `workers_dev: false` pinned), prod D1 `d0616cb0…` migrated+seeded, `MAINTAINER_TOKEN` secret set (`ADMIN_PIN` unset — approve relies on Access alone), Cloudflare Access fronts `/admin` (email OTP, owner only) |
-| CI/CD | [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) on PRs: branch/title/commit conventions + site build (`astro check`) + vitest + typecheck. [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) on merges touching `packages/mcp-worker`, `packages/site`, or `skills/cardex`: builds the site, applies prod D1 migrations then `wrangler deploy`; also `workflow_dispatch` |
-| Tests | vitest in workerd + real D1 — 313 specs across 14 files, covering the PRD tables, proposal lifecycle, Access JWT, auth/rate-limit, strict input, and 19 usage-counter specs (`usage.ts`, incl. modern MCP, error classification, and free-text canaries). Policy is [TESTING.md](./TESTING.md) |
+| CI/CD | [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) on PRs: branch/title/commit conventions + site build (`astro check`) + vitest + typecheck + `pnpm crap` per-function risk gate at `--max 30` ([ADR 0022](./adr/0022-crap-gate.md)). [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) on merges touching `packages/mcp-worker`, `packages/site`, or `skills/cardex`: builds the site, applies prod D1 migrations then `wrangler deploy`; also `workflow_dispatch` |
+| Tests | vitest in workerd + real D1 — 335 specs across 15 files, covering the PRD tables, proposal lifecycle, Access JWT, auth/rate-limit, strict input, term-search deps wiring, and 19 usage-counter specs (`usage.ts`, incl. modern MCP, error classification, and free-text canaries). Policy is [TESTING.md](./TESTING.md) |
 
 ## Decisions
 

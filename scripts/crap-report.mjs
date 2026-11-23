@@ -27,8 +27,9 @@ const cov = JSON.parse(readFileSync(COV_PATH, "utf8"));
 
 const inside = (pos, range) =>
   (pos.line > range.start.line ||
-    (pos.line === range.start.line && pos.col >= range.start.col)) &&
-  (pos.line < range.end.line || (pos.line === range.end.line && pos.col <= (range.end.col ?? Infinity)));
+    (pos.line === range.start.line && pos.column >= range.start.column)) &&
+  (pos.line < range.end.line ||
+    (pos.line === range.end.line && pos.column <= (range.end.column ?? Infinity)));
 
 const fileCov = new Map();
 for (const [path, data] of Object.entries(cov)) {
@@ -51,9 +52,9 @@ const funcCoverage = ({ fns, stmts }, line, col) => {
   let best = null;
   for (const fn of fns) {
     if (fn.decl.start.line !== line) continue;
-    if (!best || Math.abs(fn.decl.start.col - col) < Math.abs(best.decl.start.col - col)) best = fn;
+    if (!best || Math.abs(fn.decl.start.column - col) < Math.abs(best.decl.start.column - col)) best = fn;
   }
-  if (!best) best = fns.find((fn) => inside({ line, col }, fn.loc)) ?? null;
+  if (!best) best = fns.find((fn) => inside({ line, column: col }, fn.loc)) ?? null;
   if (!best) return null;
   const body = stmts.filter((s) => inside(s.loc.start, best.loc));
   const covered = body.filter((s) => s.hits > 0).length;
@@ -72,6 +73,16 @@ const eslint = new ESLint({
   ],
 });
 
+const scoreUnmatchedAtWorstCase = (filePath, line, comp) => ({
+  file: filePath,
+  line,
+  name: "(unmatched)",
+  comp,
+  cov: 0,
+  crap: comp * comp + comp,
+  unmatched: true,
+});
+
 const rows = [];
 let unmatched = 0;
 for (const result of await eslint.lintFiles([`${SRC}/**/*.ts`])) {
@@ -87,7 +98,11 @@ for (const result of await eslint.lintFiles([`${SRC}/**/*.ts`])) {
     const comp = Number(m.message.match(/has a complexity of (\d+)/)?.[1]);
     if (!Number.isFinite(comp)) continue;
     const hit = fc ? funcCoverage(fc, m.line, m.column - 1) : null;
-    if (!hit) { unmatched++; continue; }
+    if (!hit) {
+      unmatched++;
+      rows.push(scoreUnmatchedAtWorstCase(result.filePath, m.line, comp));
+      continue;
+    }
     const crap = comp * comp * (1 - hit.cov) ** 3 + comp;
     rows.push({ file: result.filePath, line: m.line, name: hit.name, comp, cov: hit.cov, crap });
   }
@@ -104,10 +119,10 @@ console.log(`\nCRAP report — ${rows.length} functions, threshold ${MAX} (istan
 for (const r of rows.slice(0, TOP)) {
   const mark = r.crap > MAX ? "!" : " ";
   console.log(
-    `${mark} ${r.crap.toFixed(1).padStart(7)}  comp ${String(r.comp).padStart(2)}  cov ${(r.cov * 100).toFixed(0).padStart(3)}%  ${rel(r.file)}:${r.line}  ${r.name}`,
+    `${mark} ${r.crap.toFixed(1).padStart(7)}  comp ${String(r.comp).padStart(2)}  cov ${r.unmatched ? "  -" : (r.cov * 100).toFixed(0).padStart(3)}%  ${rel(r.file)}:${r.line}  ${r.name}`,
   );
 }
-if (unmatched) console.log(`\n(${unmatched} eslint functions had no coverage entry — excluded)`);
+if (unmatched) console.log(`\n(${unmatched} eslint functions had no coverage entry — scored at worst case)`);
 
 const over = rows.filter((r) => r.crap > MAX);
 if (over.length) {

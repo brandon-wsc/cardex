@@ -24,6 +24,8 @@ Product and architecture decisions. STATUS may point here; **ADRs are the record
 | [0018](./0018-search-terms-lexical-arm.md) | Hybrid lexical arm for search_terms (D1 FTS5 + rank fusion) | Experimental — extends 0014 |
 | [0019](./0019-search-terms-clause-family.md) | Clause-family grouping for search_terms results | Experimental — extends 0014; family definition superseded by 0020 |
 | [0020](./0020-search-terms-gated-clause-family.md) | Gated similarity clustering for clause families | Experimental — supersedes 0019 §1 |
+| [0021](./0021-search-terms-rerank.md) | Cross-encoder rerank for search_terms | Experimental — extends 0014 |
+| [0022](./0022-crap-gate.md) | Per-function CRAP risk gates merges | Accepted |
 
 ## Format
 
