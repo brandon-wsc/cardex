@@ -116,6 +116,9 @@ export function clientBucket(name: unknown): string {
   return CLIENT_BUCKETS[name.toLowerCase()] ?? "other";
 }
 
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null;
+
 const methodOf = (m: unknown): string | null =>
   typeof m === "object" &&
   m !== null &&
@@ -154,38 +157,45 @@ const protocolBucket = (value: unknown): string => {
   return PROTOCOLS.has(value) ? value : "other";
 };
 
+const initClientName = (m: Record<string, unknown>): unknown =>
+  (m as { params?: { clientInfo?: { name?: unknown } } }).params?.clientInfo
+    ?.name;
+
+const metaClientInfo = (
+  m: Record<string, unknown>,
+): { name?: unknown } | undefined =>
+  (
+    m as {
+      params?: { _meta?: Record<string, { name?: unknown } | undefined> };
+    }
+  ).params?._meta?.[CLIENT_INFO_META];
+
+const metaProtocol = (m: Record<string, unknown>): unknown =>
+  (m as { params?: { _meta?: Record<string, unknown> } }).params?._meta?.[
+    PROTOCOL_VERSION_META
+  ];
+
+const initProtocol = (m: Record<string, unknown>): unknown =>
+  (m as { params?: { protocolVersion?: unknown } }).params?.protocolVersion;
+
 function requestClient(body: unknown): string {
-  const msgs = Array.isArray(body) ? body : [body];
+  const msgs = (Array.isArray(body) ? body : [body]).filter(isObject);
   for (const m of msgs) {
-    if (typeof m !== "object" || m === null) continue;
-    const params = (m as {
-      params?: {
-        clientInfo?: { name?: unknown };
-        _meta?: Record<string, { name?: unknown } | undefined>;
-      };
-    }).params;
     if (methodOf(m) === "initialize")
-      return clientBucket(params?.clientInfo?.name);
-    const modern = params?._meta?.[CLIENT_INFO_META];
+      return clientBucket(initClientName(m));
+    const modern = metaClientInfo(m);
     if (modern) return clientBucket(modern.name);
   }
   return NONE;
 }
 
 function requestProtocol(request: Request, body: unknown): string {
-  const msgs = Array.isArray(body) ? body : [body];
+  const msgs = (Array.isArray(body) ? body : [body]).filter(isObject);
   for (const m of msgs) {
-    if (typeof m !== "object" || m === null) continue;
-    const params = (m as {
-      params?: {
-        protocolVersion?: unknown;
-        _meta?: Record<string, unknown>;
-      };
-    }).params;
-    const modern = params?._meta?.[PROTOCOL_VERSION_META];
+    const modern = metaProtocol(m);
     if (modern !== undefined) return protocolBucket(modern);
     if (methodOf(m) === "initialize")
-      return protocolBucket(params?.protocolVersion);
+      return protocolBucket(initProtocol(m));
   }
   return protocolBucket(request.headers.get("mcp-protocol-version"));
 }
@@ -287,15 +297,20 @@ function structuredContent(result: unknown): Record<string, unknown> | null {
     : null;
 }
 
+const resultListKey = (
+  name: string,
+  content: Record<string, unknown>,
+): string | undefined =>
+  name === "search_terms"
+    ? content.detail === "candidates"
+      ? "candidates"
+      : "records"
+    : RESULT_LISTS[name];
+
 function resultCount(name: string, result: unknown): number {
   const content = structuredContent(result);
   if (content?.ok !== true) return 0;
-  const key =
-    name === "search_terms"
-      ? content.detail === "candidates"
-        ? "candidates"
-        : "records"
-      : RESULT_LISTS[name];
+  const key = resultListKey(name, content);
   if (key) {
     const records = content[key];
     return Array.isArray(records) ? records.length : 0;
@@ -333,50 +348,51 @@ const JSON_RPC_ERRORS: Record<number, string> = {
 };
 
 function jsonRpcErrorCode(body: unknown): number | null {
-  const msgs = Array.isArray(body) ? body : [body];
+  const msgs = (Array.isArray(body) ? body : [body]).filter(isObject);
   for (const m of msgs) {
-    if (typeof m !== "object" || m === null) continue;
-    const error = (m as { error?: unknown }).error;
-    if (typeof error !== "object" || error === null) continue;
-    const code = (error as { code?: unknown }).code;
+    const error = isObject(m.error) ? m.error : null;
+    const code = error === null ? undefined : error.code;
     if (typeof code === "number") return code;
   }
   return null;
 }
 
+const STATUS_ERRORS: Record<number, string> = {
+  400: "invalid_request",
+  401: "unauthorized",
+  403: "unauthorized",
+  404: "not_found",
+  405: "method_not_allowed",
+  406: "not_acceptable",
+  413: "payload_too_large",
+  415: "unsupported_media_type",
+  429: "rate_limited",
+};
+
 function statusError(status: number): string {
-  if (status === 400) return "invalid_request";
-  if (status === 401 || status === 403) return "unauthorized";
-  if (status === 404) return "not_found";
-  if (status === 405) return "method_not_allowed";
-  if (status === 406) return "not_acceptable";
-  if (status === 413) return "payload_too_large";
-  if (status === 415) return "unsupported_media_type";
-  if (status === 429) return "rate_limited";
-  if (status >= 500) return "internal";
-  return NONE;
+  return STATUS_ERRORS[status] ?? (status >= 500 ? "internal" : NONE);
+}
+
+const validationPrefix = (text: unknown): boolean =>
+  typeof text === "string" && text.startsWith("Input validation error:");
+
+function firstContentText(view: Record<string, unknown>): unknown {
+  const first = Array.isArray(view.content) ? view.content[0] : undefined;
+  return isObject(first) ? first.text : undefined;
+}
+
+function errorView(body: unknown): Record<string, unknown> | null {
+  if (!isObject(body)) return null;
+  return isObject(body.result) ? body.result : null;
 }
 
 function validationError(body: unknown): string | null {
-  if (typeof body !== "object" || body === null) return null;
-  const result = (body as { result?: unknown }).result;
-  if (typeof result !== "object" || result === null) return null;
-  const view = result as {
-    isError?: unknown;
-    structuredContent?: unknown;
-    content?: unknown;
-  };
-  if (view.isError !== true || view.structuredContent !== undefined)
+  const view = errorView(body);
+  if (view === null) return null;
+  if (view.isError !== true || view.structuredContent !== undefined) {
     return null;
-  const first = Array.isArray(view.content) ? view.content[0] : undefined;
-  const text =
-    typeof first === "object" && first !== null
-      ? (first as { text?: unknown }).text
-      : undefined;
-  return typeof text === "string" &&
-    text.startsWith("Input validation error:")
-    ? "invalid_params"
-    : null;
+  }
+  return validationPrefix(firstContentText(view)) ? "invalid_params" : null;
 }
 
 function classifyRpcBody(body: unknown, status: number): string {
@@ -390,10 +406,9 @@ function classifyRpcBody(body: unknown, status: number): string {
   return validationError(body) ?? statusError(status);
 }
 
-async function firstSseMessage(response: Response): Promise<unknown> {
-  const body = response.clone().body;
-  if (!body) return undefined;
-  const reader = body.getReader();
+async function readSseBuffer(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+): Promise<string> {
   const decoder = new TextDecoder();
   let buffer = "";
   try {
@@ -403,8 +418,8 @@ async function firstSseMessage(response: Response): Promise<unknown> {
       // eslint-disable-next-line cardex/money-math -- SSE byte chunk, not money
       buffer += decoder.decode(value, { stream: true });
       const end = buffer.search(/\r?\n\r?\n/);
-      if (end >= 0 && end <= 64 * 1024) {
-        buffer = buffer.slice(0, end);
+      if (end >= 0) {
+        buffer = buffer.slice(0, Math.min(end, 64 * 1024));
         break;
       }
       if (buffer.length > 64 * 1024) {
@@ -413,10 +428,17 @@ async function firstSseMessage(response: Response): Promise<unknown> {
       }
     }
   } catch {
-    return undefined;
+    return "";
   } finally {
     await reader.cancel().catch(() => undefined);
   }
+  return buffer;
+}
+
+async function firstSseMessage(response: Response): Promise<unknown> {
+  const body = response.clone().body;
+  if (!body) return undefined;
+  const buffer = await readSseBuffer(body.getReader());
   const data = buffer
     .split(/\r?\n/)
     .filter((line) => line.startsWith("data:"))
@@ -496,6 +518,38 @@ export function beginUsage(
   };
 }
 
+const errorResult = (res: unknown): boolean =>
+  isObject(res) && res.isError === true;
+
+function writeToolCall(
+  usage: ToolUsage,
+  sink: UsageSink,
+  name: string,
+  args: unknown,
+  outcome: string,
+  error: string,
+  count: number,
+  t0: number,
+): void {
+  sink.writeDataPoint({
+    blobs: [
+      "tool_call",
+      usage.surface,
+      name,
+      outcome,
+      usage.ua,
+      usage.country,
+      argKeys(args),
+      usage.traffic,
+      usage.protocol,
+      error,
+      usage.client,
+    ],
+    doubles: [Date.now() - t0, count],
+    indexes: [usage.reqId],
+  });
+}
+
 // Wraps one tool handler: writes a "tool_call" row with the outcome, arg
 // key names, latency, and result size. Errors still propagate — the row is
 // written first so a thrown handler still counts.
@@ -505,54 +559,25 @@ export async function trackTool<T>(
   args: unknown,
   run: () => T | Promise<T>,
 ): Promise<T> {
-  if (!usage?.sink) return run();
+  if (usage === undefined || usage.sink === undefined) return run();
+  const sink = usage.sink;
   const t0 = Date.now();
-  let outcome = "ok";
   try {
     const res = await run();
-    if (
-      typeof res === "object" &&
-      res !== null &&
-      (res as { isError?: unknown }).isError === true
-    ) {
-      outcome = "error";
-    }
-    usage.sink.writeDataPoint({
-      blobs: [
-        "tool_call",
-        usage.surface,
-        name,
-        outcome,
-        usage.ua,
-        usage.country,
-        argKeys(args),
-        usage.traffic,
-        usage.protocol,
-        toolError(res, outcome),
-        usage.client,
-      ],
-      doubles: [Date.now() - t0, resultCount(name, res)],
-      indexes: [usage.reqId],
-    });
+    const outcome = errorResult(res) ? "error" : "ok";
+    writeToolCall(
+      usage,
+      sink,
+      name,
+      args,
+      outcome,
+      toolError(res, outcome),
+      resultCount(name, res),
+      t0,
+    );
     return res;
   } catch (err) {
-    usage.sink.writeDataPoint({
-      blobs: [
-        "tool_call",
-        usage.surface,
-        name,
-        "thrown",
-        usage.ua,
-        usage.country,
-        argKeys(args),
-        usage.traffic,
-        usage.protocol,
-        "thrown",
-        usage.client,
-      ],
-      doubles: [Date.now() - t0, 0],
-      indexes: [usage.reqId],
-    });
+    writeToolCall(usage, sink, name, args, "thrown", "thrown", 0, t0);
     throw err;
   }
 }

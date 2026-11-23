@@ -28,20 +28,27 @@ export class Dec {
     return other instanceof Dec ? other : Dec.of(other);
   }
 
+  private static parts(value: number): { num: bigint; den: bigint } | null {
+    const match = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(
+      String(value),
+    );
+    if (!match) return null;
+    const frac = match[3] ?? "";
+    const digits = (match[2] + frac).replace(/^0+(?=\d)/, "");
+    const scale = frac.length - Number(match[4] ?? 0);
+    const sign = match[1] === "-" ? -1n : 1n;
+    return scale <= 0
+      ? { num: sign * BigInt(digits) * TEN ** BigInt(-scale), den: 1n }
+      : { num: sign * BigInt(digits), den: TEN ** BigInt(scale) };
+  }
+
   static of(value: number): Dec {
     if (!Number.isFinite(value)) {
       throw new RangeError(`Dec.of needs a finite number, got ${value}`);
     }
-    const match = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(
-      String(value),
-    );
-    if (!match) throw new RangeError(`Dec.of cannot parse ${value}`);
-    const digits = (match[2] + (match[3] ?? "")).replace(/^0+(?=\d)/, "");
-    const scale = (match[3]?.length ?? 0) - Number(match[4] ?? 0);
-    const sign = match[1] === "-" ? -1n : 1n;
-    return scale <= 0
-      ? Dec.make(sign * BigInt(digits) * TEN ** BigInt(-scale), 1n)
-      : Dec.make(sign * BigInt(digits), TEN ** BigInt(scale));
+    const parts = Dec.parts(value);
+    if (!parts) throw new RangeError(`Dec.of cannot parse ${value}`);
+    return Dec.make(parts.num, parts.den);
   }
 
   add(other: Dec | number): Dec {

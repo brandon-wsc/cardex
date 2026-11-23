@@ -18,6 +18,14 @@ interface AccessConfig {
 
 let jwksCache: { jwks: AccessJwks; at: number } | null = null;
 
+async function loadJwks(team: string): Promise<AccessJwks | null> {
+  const res = await fetch(`https://${team}/cdn-cgi/access/certs`).catch(
+    () => null,
+  );
+  if (!res || !res.ok) return null;
+  return (await res.json().catch(() => null)) as AccessJwks | null;
+}
+
 async function fetchJwks(
   team: string,
   fresh: boolean,
@@ -25,11 +33,7 @@ async function fetchJwks(
   if (!fresh && jwksCache && Date.now() - jwksCache.at < JWKS_TTL_MS) {
     return jwksCache.jwks;
   }
-  const res = await fetch(`https://${team}/cdn-cgi/access/certs`).catch(
-    () => null,
-  );
-  if (!res || !res.ok) return null;
-  const jwks = (await res.json().catch(() => null)) as AccessJwks | null;
+  const jwks = await loadJwks(team);
   if (!jwks) return null;
   jwksCache = { jwks, at: Date.now() };
   return jwks;
@@ -65,12 +69,13 @@ interface ParsedAssertion {
 }
 
 function parseAssertion(assertion: string): ParsedAssertion | null {
-  const [head, body, sig] = assertion.split(".");
-  if (!head || !body || !sig) return null;
+  const parts = assertion.split(".");
+  if (parts.length !== 3) return null;
+  const [head, body, sig] = parts;
   const header = decodeJson<ParsedAssertion["header"]>(head);
   const payload = decodeJson<AccessPayload>(body);
-  if (!header || !payload || header.alg !== "RS256" || !header.kid)
-    return null;
+  if (!header || !payload) return null;
+  if (header.alg !== "RS256" || !header.kid) return null;
   return { header, payload, signed: `${head}.${body}`, sig };
 }
 
@@ -97,14 +102,19 @@ async function signatureValid(
     .catch(() => false);
 }
 
+const unexpired = (payload: AccessPayload): boolean =>
+  typeof payload.exp === "number" && payload.exp * 1000 > Date.now();
+
+const audMatches = (payload: AccessPayload, aud: string): boolean =>
+  (Array.isArray(payload.aud) ? payload.aud : [payload.aud]).includes(aud);
+
 function claimsEmail(
   payload: AccessPayload,
   opts: { aud: string; team: string },
 ): string | null {
-  if (!payload.exp || payload.exp * 1000 <= Date.now()) return null;
-  const auds = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
-  if (!auds.includes(opts.aud) || payload.iss !== `https://${opts.team}`)
-    return null;
+  if (!unexpired(payload)) return null;
+  if (!audMatches(payload, opts.aud)) return null;
+  if (payload.iss !== `https://${opts.team}`) return null;
   return payload.email ?? null;
 }
 
@@ -118,6 +128,20 @@ export async function verifyAccessJwt(
   return claimsEmail(parsed.payload, opts);
 }
 
+async function verifyWithFreshRetry(
+  assertion: string,
+  team: string,
+  aud: string,
+): Promise<string | null> {
+  for (const fresh of [false, true]) {
+    const jwks = await fetchJwks(team, fresh);
+    if (!jwks) return null;
+    const email = await verifyAccessJwt(assertion, jwks, { aud, team });
+    if (email) return email;
+  }
+  return null;
+}
+
 // Returns the verified identity, or null when unconfigured or the assertion
 // is absent/invalid. Retries once with a fresh JWKS — Access rotates keys.
 export async function accessIdentity(
@@ -127,14 +151,5 @@ export async function accessIdentity(
   if (!env.ACCESS_TEAM || !env.ACCESS_AUD) return null;
   const assertion = request.headers.get("Cf-Access-Jwt-Assertion");
   if (!assertion) return null;
-  for (const fresh of [false, true]) {
-    const jwks = await fetchJwks(env.ACCESS_TEAM, fresh);
-    if (!jwks) return null;
-    const email = await verifyAccessJwt(assertion, jwks, {
-      aud: env.ACCESS_AUD,
-      team: env.ACCESS_TEAM,
-    });
-    if (email) return email;
-  }
-  return null;
+  return verifyWithFreshRetry(assertion, env.ACCESS_TEAM, env.ACCESS_AUD);
 }

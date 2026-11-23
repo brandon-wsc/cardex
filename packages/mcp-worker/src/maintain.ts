@@ -89,33 +89,50 @@ function isScalarMap(v: unknown): v is Record<string, Scalar> {
   );
 }
 
+const PATCH_OPS = new Set(["insert", "update", "delete"]);
+
+const patchShapeOk = (p: Record<string, unknown>): boolean =>
+  typeof p.op === "string" &&
+  PATCH_OPS.has(p.op) &&
+  typeof p.table === "string" &&
+  typeof p.id === "string";
+
+const scalarMapOrUndef = (
+  v: unknown,
+): v is Record<string, Scalar> | undefined =>
+  v === undefined || isScalarMap(v);
+
 export function parsePatch(raw: unknown): Patch | null {
   if (typeof raw !== "object" || raw === null) return null;
   const p = raw as Record<string, unknown>;
-  if (
-    (p.op !== "insert" && p.op !== "update" && p.op !== "delete") ||
-    typeof p.table !== "string" ||
-    typeof p.id !== "string"
-  ) {
-    return null;
-  }
-  if (p.key !== undefined && !isScalarMap(p.key)) return null;
-  if (p.set !== undefined && !isScalarMap(p.set)) return null;
+  if (!patchShapeOk(p)) return null;
+  if (!scalarMapOrUndef(p.key) || !scalarMapOrUndef(p.set)) return null;
   return p as unknown as Patch;
 }
 
+function singlePkKey(
+  patch: Patch,
+  col: string,
+): Record<string, Scalar> | null {
+  const key = patch.key ?? { [col]: patch.id };
+  return key[col] === patch.id ? key : null;
+}
+
 function patchKey(patch: Patch, spec: TableSpec): Record<string, Scalar> | null {
-  if (spec.pk.length === 1) {
-    const key = patch.key ?? { [spec.pk[0]]: patch.id };
-    if (key[spec.pk[0]] !== patch.id) return null;
-    return key;
-  }
+  if (spec.pk.length === 1) return singlePkKey(patch, spec.pk[0]);
   if (!patch.key) return null;
   for (const col of spec.pk) {
     if (!(col in patch.key)) return null;
   }
   return patch.key;
 }
+
+const insertPkValue = (
+  patch: Patch,
+  spec: TableSpec,
+  col: string,
+): Scalar | undefined =>
+  patch.set?.[col] ?? (spec.pk.length === 1 ? patch.id : undefined);
 
 // The row an insert will write: pk columns come from `set`, falling back to
 // the patch id on single-pk tables. Returns null when a pk value is absent.
@@ -125,7 +142,7 @@ function insertTargetKey(
 ): Record<string, Scalar> | null {
   const key: Record<string, Scalar> = {};
   for (const col of spec.pk) {
-    const v = patch.set?.[col] ?? (spec.pk.length === 1 ? patch.id : undefined);
+    const v = insertPkValue(patch, spec, col);
     if (v === undefined || v === null) return null;
     key[col] = v;
   }
@@ -148,6 +165,29 @@ function insertPkDisagreesWithId(
   return `set.${pk} does not match id`;
 }
 
+function insertMergedSet(
+  patch: Patch,
+  spec: TableSpec,
+): Record<string, Scalar> {
+  const merged = { ...(patch.set ?? {}) };
+  if (spec.pk.length === 1 && !(spec.pk[0] in merged)) {
+    merged[spec.pk[0]] = patch.id;
+  }
+  return merged;
+}
+
+function insertSetErrors(patch: Patch, spec: TableSpec): string[] {
+  const merged = insertMergedSet(patch, spec);
+  const pkMismatch = insertPkDisagreesWithId(patch, spec);
+  const missing = spec.required
+    .filter((col) => !(col in merged))
+    .map((col) => `insert missing required '${col}'`);
+  const unknown = Object.keys(patch.set ?? {})
+    .filter((col) => !spec.columns.includes(col))
+    .map((col) => `'${col}' is not a column of ${patch.table}`);
+  return [...(pkMismatch ? [pkMismatch] : []), ...missing, ...unknown];
+}
+
 function validateInsert(
   patch: Patch,
   spec: TableSpec,
@@ -156,24 +196,20 @@ function validateInsert(
   if (!patch.set || Object.keys(patch.set).length === 0) {
     errors.push("insert requires a non-empty set");
   } else {
-    const pkMismatch = insertPkDisagreesWithId(patch, spec);
-    if (pkMismatch) errors.push(pkMismatch);
-    const merged = { ...patch.set };
-    if (spec.pk.length === 1 && !(spec.pk[0] in merged)) {
-      merged[spec.pk[0]] = patch.id;
-    }
-    for (const col of spec.required) {
-      if (!(col in merged)) errors.push(`insert missing required '${col}'`);
-    }
-    for (const col of Object.keys(patch.set)) {
-      if (!spec.columns.includes(col)) {
-        errors.push(`'${col}' is not a column of ${patch.table}`);
-      }
-    }
+    errors.push(...insertSetErrors(patch, spec));
   }
   if (patch.key && patchKey(patch, spec) === null) {
     errors.push("key does not match id");
   }
+}
+
+function updateSetErrors(patch: Patch, spec: TableSpec): string[] {
+  return Object.keys(patch.set ?? {}).flatMap((col) => {
+    if (spec.pk.includes(col)) return [`cannot update primary key '${col}'`];
+    return spec.columns.includes(col)
+      ? []
+      : [`'${col}' is not a column of ${patch.table}`];
+  });
 }
 
 function validateUpdate(
@@ -184,13 +220,7 @@ function validateUpdate(
   if (!patch.set || Object.keys(patch.set).length === 0) {
     errors.push("update requires a non-empty set");
   } else {
-    for (const col of Object.keys(patch.set)) {
-      if (spec.pk.includes(col)) {
-        errors.push(`cannot update primary key '${col}'`);
-      } else if (!spec.columns.includes(col)) {
-        errors.push(`'${col}' is not a column of ${patch.table}`);
-      }
-    }
+    errors.push(...updateSetErrors(patch, spec));
   }
   if (patchKey(patch, spec) === null) {
     errors.push(
@@ -223,36 +253,36 @@ function validateDelete(
 // fee-is-0 policy. Keep it on the patch boundary too — apply-time DDL alone
 // would let a pending proposal carry a row the owner can approve but D1
 // cannot write.
-function cardFeePairingError(row: Record<string, Scalar>): string | null {
-  const fee = row.fee_hkd;
-  const policy = row.waiver_policy;
-  if (typeof fee === "number") {
-    if (fee < 0) return "card_fees row violates fee_hkd/waiver_policy pairing";
-    if (fee === 0 && policy !== "not_applicable")
-      return "card_fees row violates fee_hkd/waiver_policy pairing";
-    if (fee !== 0 && policy === "not_applicable")
-      return "card_fees row violates fee_hkd/waiver_policy pairing";
-  } else if (fee === undefined && policy === "not_applicable") {
-    return "card_fees row violates fee_hkd/waiver_policy pairing";
+const FEE_PAIRING_ERROR = "card_fees row violates fee_hkd/waiver_policy pairing";
+
+function feePairingViolated(
+  fee: Scalar | undefined,
+  policy: Scalar | undefined,
+): boolean {
+  if (typeof fee !== "number") {
+    return fee === undefined && policy === "not_applicable";
   }
-  return null;
+  if (fee < 0) return true;
+  return (fee === 0) !== (policy === "not_applicable");
 }
 
-async function cardFeePatchErrors(
+function cardFeePairingError(row: Record<string, Scalar>): string | null {
+  return feePairingViolated(row.fee_hkd, row.waiver_policy)
+    ? FEE_PAIRING_ERROR
+    : null;
+}
+
+function cardFeeInsertErrors(patch: Patch, spec: TableSpec): string[] {
+  if (!patch.set) return [];
+  const error = cardFeePairingError(insertMergedSet(patch, spec));
+  return error ? [error] : [];
+}
+
+async function cardFeeUpdateErrors(
   db: D1Database,
   patch: Patch,
   spec: TableSpec,
 ): Promise<string[]> {
-  if (patch.table !== "card_fees" || patch.op === "delete") return [];
-  if (patch.op === "insert") {
-    if (!patch.set) return [];
-    const merged = { ...patch.set };
-    if (spec.pk.length === 1 && !(spec.pk[0] in merged)) {
-      merged[spec.pk[0]] = patch.id;
-    }
-    const error = cardFeePairingError(merged);
-    return error ? [error] : [];
-  }
   const key = patchKey(patch, spec);
   if (!key || !patch.set) return [];
   const old = await fetchRowByKey(db, patch.table, spec, key);
@@ -262,6 +292,17 @@ async function cardFeePatchErrors(
     ...patch.set,
   });
   return error ? [error] : [];
+}
+
+async function cardFeePatchErrors(
+  db: D1Database,
+  patch: Patch,
+  spec: TableSpec,
+): Promise<string[]> {
+  if (patch.table !== "card_fees" || patch.op === "delete") return [];
+  return patch.op === "insert"
+    ? cardFeeInsertErrors(patch, spec)
+    : cardFeeUpdateErrors(db, patch, spec);
 }
 
 export async function validatePatch(
@@ -298,21 +339,25 @@ const PROPOSAL_MAX = {
   pending: 100,
 };
 
+function proposalSizeError(
+  summary: string,
+  evidenceUrl: string,
+  excerpt: string | undefined,
+): string | null {
+  if (summary.length > PROPOSAL_MAX.summary) return "summary too long";
+  if (excerpt !== undefined && excerpt.length > PROPOSAL_MAX.excerpt) {
+    return "excerpt too long";
+  }
+  if (evidenceUrl.length > PROPOSAL_MAX.url || !isHttpUrl(evidenceUrl)) {
+    return "evidence_url must be an http(s) URL of at most 2048 chars";
+  }
+  return null;
+}
+
 function proposalBoundsError(input: ProposalInput): string | null {
   if (!input.summary || !input.evidence_url)
     return "summary and evidence_url are required";
-  if (input.summary.length > PROPOSAL_MAX.summary) return "summary too long";
-  if (
-    input.excerpt !== undefined &&
-    input.excerpt.length > PROPOSAL_MAX.excerpt
-  )
-    return "excerpt too long";
-  if (
-    input.evidence_url.length > PROPOSAL_MAX.url ||
-    !isHttpUrl(input.evidence_url)
-  )
-    return "evidence_url must be an http(s) URL of at most 2048 chars";
-  return null;
+  return proposalSizeError(input.summary, input.evidence_url, input.excerpt);
 }
 
 // Pending-queue cap: a leaked maintainer token can spam proposals, so the
@@ -324,7 +369,7 @@ async function pendingQueueFull(db: D1Database): Promise<boolean> {
   return (row?.n ?? 0) >= PROPOSAL_MAX.pending;
 }
 
-export async function proposeChange(db: D1Database, input: ProposalInput) {
+function proposalInputError(input: ProposalInput): Failure | null {
   const bounds = proposalBoundsError(input);
   if (bounds) return fail("invalid_proposal", bounds);
   if (!Array.isArray(input.patches) || input.patches.length === 0) {
@@ -336,15 +381,29 @@ export async function proposeChange(db: D1Database, input: ProposalInput) {
       `patches must be at most ${PROPOSAL_MAX.patches} ops`,
     );
   }
-  if (await pendingQueueFull(db)) {
-    return fail("invalid_proposal", "pending queue is full — wait for review");
-  }
+  return null;
+}
+
+async function patchErrors(
+  db: D1Database,
+  patches: unknown[],
+): Promise<string[]> {
   const allErrors: string[] = [];
-  for (const [i, raw] of input.patches.entries()) {
+  for (const [i, raw] of patches.entries()) {
     for (const e of await validatePatch(db, raw)) {
       allErrors.push(`patch[${i}]: ${e}`);
     }
   }
+  return allErrors;
+}
+
+export async function proposeChange(db: D1Database, input: ProposalInput) {
+  const badInput = proposalInputError(input);
+  if (badInput) return badInput;
+  if (await pendingQueueFull(db)) {
+    return fail("invalid_proposal", "pending queue is full — wait for review");
+  }
+  const allErrors = await patchErrors(db, input.patches ?? []);
   if (allErrors.length > 0) {
     return fail("invalid_patch", allErrors.join("; "));
   }
@@ -505,10 +564,7 @@ export function patchStatements(
 ): { sql: string; params: Scalar[] }[] {
 
   if (patch.op === "insert") {
-    const set = { ...patch.set };
-    if (spec.pk.length === 1 && !(spec.pk[0] in set)) {
-      set[spec.pk[0]] = patch.id;
-    }
+    const set = insertMergedSet(patch, spec);
     const cols = Object.keys(set).sort();
     return [
       {

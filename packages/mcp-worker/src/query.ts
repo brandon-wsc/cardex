@@ -75,6 +75,10 @@ export function isHttpUrl(s: string): boolean {
 const INTAKE_MAX = { url: 2048, field: 100, claimed_value: 500, note: 2000 };
 const REPORT_DAILY_CAP = 500;
 
+const evidenceUrlOk = (url: string | undefined): boolean =>
+  url === undefined ||
+  (url.length <= INTAKE_MAX.url && isHttpUrl(url));
+
 function reportBoundsError(input: {
   field: string;
   claimed_value: string;
@@ -86,11 +90,7 @@ function reportBoundsError(input: {
     return "claimed_value too long";
   if (input.note !== undefined && input.note.length > INTAKE_MAX.note)
     return "note too long";
-  if (
-    input.evidence_url !== undefined &&
-    (input.evidence_url.length > INTAKE_MAX.url ||
-      !isHttpUrl(input.evidence_url))
-  )
+  if (!evidenceUrlOk(input.evidence_url))
     return "evidence_url must be an http(s) URL of at most 2048 chars";
   return null;
 }
@@ -290,8 +290,7 @@ function normalizeText(value: string): string {
 function aliasHits(query: string, alias: string): boolean {
   const q = normalizeText(query);
   const a = normalizeText(alias);
-  if (!q || !a) return false;
-  if (q === a) return true;
+  if (q === a) return q !== "";
   if ([...q].length < 2 || [...a].length < 2) return false;
   return q.includes(a) || a.includes(q);
 }
@@ -1397,63 +1396,69 @@ export async function scoreCandidates(
   };
 }
 
-export async function reportIssue(
-  db: D1Database,
-  input: {
-    card_id?: string;
-    rate_id?: string;
-    term_id?: string;
-    field?: string;
-    claimed_value?: string;
-    evidence_url?: string;
-    note?: string;
-  },
-) {
+interface ReportTarget {
+  kind: string;
+  id: string;
+  table: "cards" | "rates" | "terms";
+}
+
+function reportTarget(input: {
+  card_id?: string;
+  rate_id?: string;
+  term_id?: string;
+}): ReportTarget | null {
   const targets = (
     [
       ["card", input.card_id, "cards"],
       ["rate", input.rate_id, "rates"],
       ["term", input.term_id, "terms"],
     ] as const
-  ).filter(([, id]) => id !== undefined);
+  ).flatMap(([kind, id, table]) =>
+    id === undefined ? [] : [{ kind, id, table }],
+  );
+  return targets.length === 1 ? targets[0] : null;
+}
 
-  const seed = await seedDate(db);
-  if (
-    targets.length !== 1 ||
-    input.field === undefined ||
-    input.claimed_value === undefined
-  ) {
-    return fail(
-      "invalid_report",
-      "supply exactly one of card_id, rate_id, term_id, plus field and claimed_value",
-      seed,
-    );
-  }
-  const [targetKind, targetId, table] = targets[0];
+interface ReportInput {
+  card_id?: string;
+  rate_id?: string;
+  term_id?: string;
+  field?: string;
+  claimed_value?: string;
+  evidence_url?: string;
+  note?: string;
+}
 
-  const bounds = reportBoundsError({
-    field: input.field,
-    claimed_value: input.claimed_value,
-    note: input.note,
-    evidence_url: input.evidence_url,
-  });
-  if (bounds) return fail("invalid_report", bounds, seed);
-
-  // Intake cap: unauthenticated writes to quarantine are rate-limited by
-  // volume, not caller. Old rows age out of the window, so triage drains it.
+// Intake cap: unauthenticated writes to quarantine are rate-limited by
+// volume, not caller. Old rows age out of the window, so triage drains it.
+async function reportQueueFull(db: D1Database): Promise<boolean> {
   const recent = await db
     .prepare(`SELECT COUNT(*) AS n FROM reports WHERE reported_at > ?`)
     .bind(new Date(Date.now() - 86_400_000).toISOString())
     .first<{ n: number }>();
-  if ((recent?.n ?? 0) >= REPORT_DAILY_CAP) {
-    return fail("invalid_report", "report queue is full — try again later", seed);
-  }
+  return (recent?.n ?? 0) >= REPORT_DAILY_CAP;
+}
 
+async function insertReport(
+  db: D1Database,
+  target: ReportTarget,
+  input: ReportInput & { field: string; claimed_value: string },
+  seed: string | null,
+) {
+  if (await reportQueueFull(db)) {
+    return fail(
+      "invalid_report",
+      "report queue is full — try again later",
+      seed,
+    );
+  }
   const exists = await db
-    .prepare(`SELECT id FROM ${table} WHERE id = ?`)
-    .bind(targetId)
+    .prepare(`SELECT id FROM ${target.table} WHERE id = ?`)
+    .bind(target.id)
     .first();
-  if (!exists) return fail("not_found", `${targetKind}:${targetId}`, seed);
+  if (!exists) {
+    return fail("not_found", `${target.kind}:${target.id}`, seed);
+  }
 
   const reportId = `rpt_${crypto.randomUUID()}`;
   await db
@@ -1463,8 +1468,8 @@ export async function reportIssue(
     )
     .bind(
       reportId,
-      targetKind,
-      targetId,
+      target.kind,
+      target.id,
       input.field,
       input.claimed_value,
       input.evidence_url ?? null,
@@ -1479,4 +1484,35 @@ export async function reportIssue(
     seed_as_of: seed,
     report_id: reportId,
   };
+}
+
+export async function reportIssue(db: D1Database, input: ReportInput) {
+  const seed = await seedDate(db);
+  const target = reportTarget(input);
+  if (
+    !target ||
+    input.field === undefined ||
+    input.claimed_value === undefined
+  ) {
+    return fail(
+      "invalid_report",
+      "supply exactly one of card_id, rate_id, term_id, plus field and claimed_value",
+      seed,
+    );
+  }
+
+  const bounds = reportBoundsError({
+    field: input.field,
+    claimed_value: input.claimed_value,
+    note: input.note,
+    evidence_url: input.evidence_url,
+  });
+  if (bounds) return fail("invalid_report", bounds, seed);
+
+  return insertReport(
+    db,
+    target,
+    { ...input, field: input.field, claimed_value: input.claimed_value },
+    seed,
+  );
 }
