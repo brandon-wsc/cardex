@@ -7,6 +7,8 @@ Specs live next to `query.ts` and are sourced from the PRD tables — one row, o
 
 `pnpm crap` is the per-function risk report, not a coverage-percentage gate — the principle above stands. [`scripts/crap-report.mjs`](../scripts/crap-report.mjs) joins ESLint `complexity` (same modified variant as the lint gate, run at max:0 so every function reports, eslint-disabled ones included via `suppressedMessages`) with istanbul statement coverage inside each function body, scoring `comp²·(1−cov)³ + comp` (CRAP / Change Risk Anti-Patterns). `--max 30` is the customary fail line. It ranks where complex code is under-tested so a test or refactor lands on the riskiest function first; it never reads a repo-wide number.
 
+The lint gate itself fails `pnpm lint` on any `packages/mcp-worker/src` function over modified complexity 6 — `*.test.ts` keeps the previous ceiling of 12, since property-test oracles deliberately re-implement the rules they check and `it()` bodies are linear guard-then-assert sequences.
+
 Assert the envelope, not the machinery: error codes and structured fields, not `detail` phrasing; tool re-reads (`get_term`, `getProposal`, `listReports`), not raw `SELECT`; invariants like `records.length === total`, not fixture counts. If a behavior-preserving change turns a spec red, the spec was written too low — fix the spec, not the code.
 
 The root [`AGENTS.md`](../AGENTS.md) lists the core loop; add a script there only if every task needs it — the rest stay discoverable in `package.json`.

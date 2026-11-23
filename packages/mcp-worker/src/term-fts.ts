@@ -15,19 +15,24 @@ const STOPWORDS = new Set([
 
 const CJK_RUN = /^[\u3400-\u9fff]/;
 
+const keepWord = (part: string): boolean =>
+  /^[0-9]+$/.test(part) || (part.length > 1 && !STOPWORDS.has(part));
+
+function addPart(part: string, tokens: Set<string>): void {
+  if (CJK_RUN.test(part)) {
+    for (let i = 0; i + 1 < part.length; i++) {
+      tokens.add(part.slice(i, i + 2));
+    }
+    return;
+  }
+  if (keepWord(part)) tokens.add(part);
+}
+
 export function ftsTokens(text: string): string[] {
   const joined = text.toLowerCase().replace(/(\d),(\d)/g, "$1$2");
   const tokens = new Set<string>();
   for (const match of joined.matchAll(/[a-z]+|[0-9]+|[\u3400-\u9fff]+/g)) {
-    const part = match[0];
-    if (CJK_RUN.test(part)) {
-      for (let i = 0; i + 1 < part.length; i++) {
-        tokens.add(part.slice(i, i + 2));
-      }
-    } else if (/^[0-9]+$/.test(part) ||
-        (part.length > 1 && !STOPWORDS.has(part))) {
-      tokens.add(part);
-    }
+    addPart(match[0], tokens);
   }
   return [...tokens];
 }
@@ -142,11 +147,12 @@ export function fuseRankings(
       if (arm === 0 && !denseRank.has(id)) denseRank.set(id, i + 1);
     }),
   );
-  return [...score.keys()].sort((a, b) => {
-    const byScore = (score.get(b) ?? 0) - (score.get(a) ?? 0);
-    if (byScore) return byScore;
-    const byDense =
-      (denseRank.get(a) ?? Infinity) - (denseRank.get(b) ?? Infinity);
-    return byDense || (a < b ? -1 : a > b ? 1 : 0);
-  });
+  const scoreOf = (id: string) => score.get(id) ?? 0;
+  const denseOf = (id: string) => denseRank.get(id) ?? Infinity;
+  return [...score.keys()].sort(
+    (a, b) =>
+      scoreOf(b) - scoreOf(a) ||
+      denseOf(a) - denseOf(b) ||
+      (a < b ? -1 : a > b ? 1 : 0),
+  );
 }

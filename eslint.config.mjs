@@ -10,6 +10,12 @@ export default tseslint.config(
   {
     files: ["packages/mcp-worker/src/**/*.ts"],
     rules: {
+      complexity: ["error", { max: 6, variant: "modified" }],
+    },
+  },
+  {
+    files: ["packages/mcp-worker/src/**/*.test.ts"],
+    rules: {
       complexity: ["error", { max: 12, variant: "modified" }],
     },
   },

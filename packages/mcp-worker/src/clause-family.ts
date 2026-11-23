@@ -76,8 +76,13 @@ function gatePasses(a: FamilyTerm, b: FamilyTerm): boolean {
   return setsEqual(numberTokens(a.text), numberTokens(b.text));
 }
 
-export function clauseFamilies(rows: FamilyTerm[]): ClauseFamilyIndex {
-  const parent = new Map(rows.map((r) => [r.id, r.id]));
+interface UnionFind {
+  parent: Map<string, string>;
+  find(x: string): string;
+}
+
+function unionFind(ids: string[]): UnionFind {
+  const parent = new Map(ids.map((id) => [id, id]));
   const find = (x: string): string => {
     let root = x;
     while (parent.get(root) !== root) root = parent.get(root)!;
@@ -89,35 +94,38 @@ export function clauseFamilies(rows: FamilyTerm[]): ClauseFamilyIndex {
     }
     return root;
   };
-  const tokens = new Map(
-    rows.map((r) => [r.id, new Set(clauseSignature(r.text, r.card_name).split(" ").filter(Boolean))]),
-  );
-  const componentCards = new Map(
-    rows.map((r) => [r.id, new Set([r.card_id])]),
-  );
-  for (let i = 0; i < rows.length; i++) {
-    for (let j = i + 1; j < rows.length; j++) {
-      const a = rows[i];
-      const b = rows[j];
-      if (
-        jaccard(tokens.get(a.id)!, tokens.get(b.id)!) < FAMILY_JACCARD ||
-        !gatePasses(a, b)
-      ) {
-        continue;
-      }
-      const ra = find(a.id);
-      const rb = find(b.id);
-      if (ra === rb) continue;
-      const cardsA = componentCards.get(ra)!;
-      const cardsB = componentCards.get(rb)!;
-      if ([...cardsA].some((c) => cardsB.has(c))) continue;
-      const survivor = ra < rb ? ra : rb;
-      const absorbed = ra < rb ? rb : ra;
-      parent.set(absorbed, survivor);
-      componentCards.set(survivor, new Set([...cardsA, ...cardsB]));
-      componentCards.delete(absorbed);
-    }
+  return { parent, find };
+}
+
+function tryUnion(
+  a: FamilyTerm,
+  b: FamilyTerm,
+  uf: UnionFind,
+  tokens: Map<string, Set<string>>,
+  componentCards: Map<string, Set<string>>,
+): void {
+  if (
+    jaccard(tokens.get(a.id)!, tokens.get(b.id)!) < FAMILY_JACCARD ||
+    !gatePasses(a, b)
+  ) {
+    return;
   }
+  const ra = uf.find(a.id);
+  const rb = uf.find(b.id);
+  if (ra === rb) return;
+  const cardsA = componentCards.get(ra)!;
+  const cardsB = componentCards.get(rb)!;
+  if ([...cardsA].some((c) => cardsB.has(c))) return;
+  const [survivor, absorbed] = ra < rb ? [ra, rb] : [rb, ra];
+  uf.parent.set(absorbed, survivor);
+  componentCards.set(survivor, new Set([...cardsA, ...cardsB]));
+  componentCards.delete(absorbed);
+}
+
+function membersByRoot(
+  rows: FamilyTerm[],
+  find: (x: string) => string,
+): Map<string, string[]> {
   const members = new Map<string, string[]>();
   for (const r of rows) {
     const root = find(r.id);
@@ -126,8 +134,25 @@ export function clauseFamilies(rows: FamilyTerm[]): ClauseFamilyIndex {
     else members.set(root, [r.id]);
   }
   for (const list of members.values()) list.sort();
+  return members;
+}
+
+export function clauseFamilies(rows: FamilyTerm[]): ClauseFamilyIndex {
+  const uf = unionFind(rows.map((r) => r.id));
+  const tokens = new Map(
+    rows.map((r) => [r.id, new Set(clauseSignature(r.text, r.card_name).split(" ").filter(Boolean))]),
+  );
+  const componentCards = new Map(
+    rows.map((r) => [r.id, new Set([r.card_id])]),
+  );
+  for (let i = 0; i < rows.length; i++) {
+    for (let j = i + 1; j < rows.length; j++) {
+      tryUnion(rows[i], rows[j], uf, tokens, componentCards);
+    }
+  }
+  const members = membersByRoot(rows, uf.find);
   return {
-    rootOf: (id) => (parent.has(id) ? find(id) : id),
+    rootOf: (id) => (uf.parent.has(id) ? uf.find(id) : id),
     membersOf: (root) => members.get(root) ?? [],
   };
 }
