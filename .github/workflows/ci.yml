@@ -15,6 +15,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Only dev may head a PR into main
+        if: github.base_ref == 'main'
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          # head_ref carries only the branch name — a fork's own "dev"
+          # branch must not satisfy the gate, so compare the repo too.
+          if [ "$HEAD_REF" != 'dev' ] || [ "$HEAD_REPO" != '${{ github.repository }}' ]; then
+            echo "::error::PRs into main must come from this repo's dev branch (got '$HEAD_REF' from '$HEAD_REPO')"
+            exit 1
+          fi
       - name: Head branch is type/slug
         run: |
           branch='${{ github.head_ref }}'
