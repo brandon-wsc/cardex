@@ -1,5 +1,6 @@
 import { ISSUER_ALIASES, NETWORK_ALIASES } from "./aliases";
-import { clauseSignature } from "./clause-family";
+import { clauseFamilies } from "./clause-family";
+import type { FamilyTerm } from "./clause-family";
 import { Dec } from "./decimal";
 import { ftsRankOrEmpty, fuseRankings } from "./term-fts";
 
@@ -622,37 +623,34 @@ async function groupByClauseFamily(
   representatives: HydratedTerm[];
   siblingIds: Map<string, string[]>;
 }> {
-  const signatureOf = (row: { id: string; text: string; card_name: string }) =>
-    clauseSignature(row.text, row.card_name) || row.id;
   const representatives: HydratedTerm[] = [];
-  const seenSignatures = new Set<string>();
-  for (const row of surviving) {
-    const sig = signatureOf(row);
-    if (seenSignatures.has(sig)) continue;
-    seenSignatures.add(sig);
-    representatives.push(row);
-  }
   const siblingIds = new Map<string, string[]>();
-  if (representatives.length === 0) return { representatives, siblingIds };
+  if (surviving.length === 0) return { representatives, siblingIds };
   const { results: familyRows } = await db
     .prepare(
-      `SELECT t.id, t.text, c.name AS card_name FROM terms t ` +
+      `SELECT t.id, t.card_id, t.kind, t.text, t.cap_hkd, ` +
+        `t.threshold_hkd, t.quota_n, t.register_by, t.post_within_days, ` +
+        `t.anchor, t.anchor_days, t.period, t.exclusion_key, t.ccy_scope, ` +
+        `c.name AS card_name FROM terms t ` +
         `JOIN cards c ON c.id = t.card_id ` +
         `WHERE ${windowContains("t.effective")} ORDER BY t.id`,
     )
     .bind(asOf, asOf)
-    .all<{ id: string; text: string; card_name: string }>();
-  const bySignature = new Map<string, string[]>();
-  for (const row of familyRows) {
-    const members = bySignature.get(signatureOf(row));
-    if (members) members.push(row.id);
-    else bySignature.set(signatureOf(row), [row.id]);
+    .all<FamilyTerm>();
+  const index = clauseFamilies(familyRows);
+  const seen = new Set<string>();
+  for (const row of surviving) {
+    const root = index.rootOf(row.id);
+    if (seen.has(root)) continue;
+    seen.add(root);
+    representatives.push(row);
   }
   for (const row of representatives) {
-    const members = bySignature.get(signatureOf(row)) ?? [];
     siblingIds.set(
       row.id,
-      members.filter((id) => id !== row.id),
+      index
+        .membersOf(index.rootOf(row.id))
+        .filter((id) => id !== row.id),
     );
   }
   return { representatives, siblingIds };
