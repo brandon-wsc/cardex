@@ -14,6 +14,7 @@ Read ADR 0014 (contract) and [ADR 0015](../../../docs/adr/0015-term-index-sync.m
 | Piece | Where |
 |-------|-------|
 | Manual eval | `scripts/term_search_eval.py` (+ `term-search-eval-cases.json`, `term-search-eval-stress-cases.json`) |
+| Grouped-pipeline eval | `scripts/term_search_grouping_eval.py` (+ `term-search-grouping-eval-cases.json` — `enum_ids` enumeration cases) — mirrors the shipped fused+grouped path (ADR 0020), reports enum coverage/slot metrics |
 | Index builder | `scripts/term_search_index.py` |
 | Offline tests | `python3 -m unittest discover -s scripts -p 'test_term_search*.py'` |
 | Worker reconcile | `packages/mcp-worker/src/term-index-sync.ts` (+ `.test.ts`) — cron every 15 min |
@@ -26,6 +27,7 @@ Read ADR 0014 (contract) and [ADR 0015](../../../docs/adr/0015-term-index-sync.m
 python3 scripts/term_search_eval.py                   # lexical baseline vs pinned local seed — fully offline
 python3 scripts/term_search_eval.py --provider ollama # add dense recall (needs ollama serve + pulled bge-m3:567m-fp16)
 python3 scripts/term_search_eval.py --help            # --remote, --card-id, --as-of, case-set options
+python3 scripts/term_search_grouping_eval.py          # shipped pipeline mirror: RRF -> gated clause families -> enum coverage (ollama serve required)
 ```
 
 ## Manual index rebuild
@@ -49,4 +51,4 @@ python3 scripts/term_search_index.py     # reads local D1, emits:
 - A `cards` rename re-embeds all of that card's terms (card_name is inside the document) — the approve hook marks them in `term_index_dirty`.
 - Coverage is layered: inserts/content-drift reconcile by the cron hash sweep; deletes only by dirty marks; orphan index ids only by `--check-stale`.
 - `search_terms` fails closed when the **dense** arm fails (`search_unavailable`); the **lexical** arm is fused augmentation, not fallback — its absence or failure degrades to dense-only with a logged error, and lexical-only hits return `similarity: null`. `similarity` is a raw retrieval signal — never a fact and never a relevance guarantee.
-- After hydration, surviving terms group into **clause families** (ADR 0019): identical `text` modulo card name, digits, and punctuation. One fused-best representative per family is returned; the rest list as `sibling_term_ids` — corpus-wide active members, so a `card_id` scope or retrieval miss does not hide them. `total` counts families, not rows.
+- After hydration, surviving terms group into **clause families** ([ADR 0020](../../../docs/adr/0020-search-terms-gated-clause-family.md), superseding ADR 0019's exact signatures): signature-token Jaccard ≥ 0.45 proposes a merge; the gate requires a different card (component-level, so transitivity can't smuggle a same-card pair) plus identical `GATE_FIELDS` values and identical text number tokens. One fused-best representative per family is returned; the rest list as `sibling_term_ids` — corpus-wide active members, so a `card_id` scope or retrieval miss does not hide them. `total` counts families, not rows.

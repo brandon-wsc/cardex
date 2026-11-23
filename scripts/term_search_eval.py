@@ -85,6 +85,11 @@ def validate_cases(cases, terms):
             raise ValueError(f"invalid labels: {case_id}")
         if set(labels) - available:
             raise ValueError(f"inactive, missing or wrong-card label: {case_id}")
+        enum = case.get("enum_ids", [])
+        if not isinstance(enum, list) or len(enum) != len(set(enum)):
+            raise ValueError(f"invalid enum_ids: {case_id}")
+        if set(enum) - available:
+            raise ValueError(f"inactive, missing or wrong-card enum: {case_id}")
     return cases
 
 
@@ -239,7 +244,9 @@ def embed_ollama(texts):
     return vectors
 
 
-def score_results(cases, predictions):
+def score_results(cases, predictions, found=None):
+    if found is None:
+        found = lambda cid: set(predictions[cid][:5])
     positive = [case for case in cases if case["relevant_ids"]]
     negative = [case for case in cases if not case["relevant_ids"]]
     missed = {}
@@ -247,12 +254,12 @@ def score_results(cases, predictions):
     hits = 0
     for case in positive:
         expected = set(case["relevant_ids"])
-        found = set(predictions[case["id"]][:5])
-        missing = sorted(expected - found)
+        hit_ids = found(case["id"])
+        missing = sorted(expected - hit_ids)
         if missing:
             missed[case["id"]] = missing
-        recalls.append(len(expected & found) / len(expected))
-        hits += bool(expected & found)
+        recalls.append(len(expected & hit_ids) / len(expected))
+        hits += bool(expected & hit_ids)
     return {
         "positive_cases": len(positive),
         "negative_cases": len(negative),
