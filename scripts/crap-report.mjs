@@ -14,6 +14,10 @@ const arg = (name, dflt) => {
 };
 const MAX = arg("--max", 30);
 const TOP = arg("--top", 15);
+if (!Number.isFinite(MAX) || !Number.isFinite(TOP)) {
+  console.error("--max and --top must be numbers");
+  process.exit(2);
+}
 
 if (!existsSync(COV_PATH)) {
   console.error(`missing ${COV_PATH} — run \`pnpm --dir packages/mcp-worker coverage\` first`);
@@ -59,7 +63,7 @@ const funcCoverage = ({ fns, stmts }, line, col) => {
 const eslint = new ESLint({
   overrideConfigFile: true,
   overrideConfig: [
-    { ignores: ["**/*.test.ts", "**/dist/**"] },
+    { ignores: ["**/*.test.ts", "**/dist/**", "**/demo.ts", "**/smoke.ts"] },
     {
       files: ["**/*.ts"],
       languageOptions: { parser: tseslint.parser },
@@ -72,7 +76,14 @@ const rows = [];
 let unmatched = 0;
 for (const result of await eslint.lintFiles([`${SRC}/**/*.ts`])) {
   const fc = fileCov.get(resolve(result.filePath));
-  for (const m of result.messages) {
+  // eslint-disable'd complexity lands in suppressedMessages — those are
+  // exactly the functions worth scoring, so merge both lists.
+  const msgs = [
+    ...(result.messages ?? []),
+    ...(result.suppressedMessages ?? []),
+  ];
+  for (const m of msgs) {
+    // scraped from the rule's message text — breaks if eslint rewords it
     const comp = Number(m.message.match(/has a complexity of (\d+)/)?.[1]);
     if (!Number.isFinite(comp)) continue;
     const hit = fc ? funcCoverage(fc, m.line, m.column - 1) : null;
@@ -80,6 +91,11 @@ for (const result of await eslint.lintFiles([`${SRC}/**/*.ts`])) {
     const crap = comp * comp * (1 - hit.cov) ** 3 + comp;
     rows.push({ file: result.filePath, line: m.line, name: hit.name, comp, cov: hit.cov, crap });
   }
+}
+
+if (rows.length === 0) {
+  console.error("no functions analyzed — the complexity/coverage join produced nothing");
+  process.exit(2);
 }
 
 rows.sort((a, b) => b.crap - a.crap);
