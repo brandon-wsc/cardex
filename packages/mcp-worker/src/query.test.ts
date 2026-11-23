@@ -1,5 +1,5 @@
 import { applyD1Migrations, env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { D1Migration } from "@cloudflare/vitest-plugin";
 import fc from "fast-check";
 import { ISSUER_ALIASES, NETWORK_ALIASES } from "./aliases";
@@ -686,6 +686,106 @@ describe("search_terms", () => {
     if (!res.ok || !("records" in res)) return;
     expect(res.records).toHaveLength(2);
     expect(res.total).toBe(3);
+  });
+
+  it("reranks hydrated survivors into reranked order before grouping", async () => {
+    const res = await searchTerms(
+      tenv.DB,
+      denseDeps(
+        [
+          { id: "term_citi_super_cap", score: 0.9 },
+          { id: "term_hsbc_dining_cap", score: 0.8 },
+        ],
+        {
+          rerank: (_query, docs) =>
+            Promise.resolve(docs.map((_doc, i) => i)),
+        },
+      ),
+      { query: "rebate cap", as_of: "2026-11-01" },
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok || !("records" in res)) return;
+    expect(res.records.map((r) => r.id)).toEqual([
+      "term_hsbc_dining_cap",
+      "term_citi_super_cap",
+    ]);
+    // similarity stays the dense score — rerank only moves rows.
+    expect(res.records[0].similarity).toBe(0.8);
+    expect(res.records[1].similarity).toBe(0.9);
+  });
+
+  it("shows the reranker only rows that survived hydration", async () => {
+    const seenDocs: string[] = [];
+    const res = await searchTerms(
+      tenv.DB,
+      denseDeps(
+        [
+          { id: "term_ghost", score: 0.95 },
+          { id: "term_hsbc_octopus", score: 0.9 },
+          { id: "term_citi_super_cap", score: 0.8 },
+        ],
+        {
+          rerank: (_query, docs) => {
+            seenDocs.push(...docs);
+            return Promise.resolve(docs.map(() => 1));
+          },
+        },
+      ),
+      { query: "octopus top-up", as_of: "2026-11-01" },
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    // The stale pointer never reaches the reranker — reorder, not membership.
+    expect(seenDocs).toHaveLength(2);
+    expect(res.dropped_ids).toEqual(["term_ghost"]);
+  });
+
+  it("degrades to fused order with a logged error when rerank fails", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await searchTerms(
+      tenv.DB,
+      denseDeps(
+        [
+          { id: "term_citi_super_cap", score: 0.9 },
+          { id: "term_hsbc_dining_cap", score: 0.8 },
+        ],
+        { rerank: () => Promise.reject(new Error("reranker down")) },
+      ),
+      { query: "rebate cap", as_of: "2026-11-01" },
+    );
+    expect(res.ok).toBe(true);
+    expect(spy).toHaveBeenCalledWith(
+      "search_terms: rerank arm failed",
+      expect.any(Error),
+    );
+    spy.mockRestore();
+    if (!res.ok || !("records" in res)) return;
+    expect(res.records.map((r) => r.id)).toEqual([
+      "term_citi_super_cap",
+      "term_hsbc_dining_cap",
+    ]);
+  });
+
+  it("degrades to fused order with a logged error when rerank is unconfigured", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await searchTerms(
+      tenv.DB,
+      denseDeps([
+        { id: "term_citi_super_cap", score: 0.9 },
+        { id: "term_hsbc_dining_cap", score: 0.8 },
+      ]),
+      { query: "rebate cap", as_of: "2026-11-01" },
+    );
+    expect(res.ok).toBe(true);
+    expect(spy).toHaveBeenCalledWith(
+      "search_terms: rerank arm not configured — fused order",
+    );
+    spy.mockRestore();
+    if (!res.ok || !("records" in res)) return;
+    expect(res.records.map((r) => r.id)).toEqual([
+      "term_citi_super_cap",
+      "term_hsbc_dining_cap",
+    ]);
   });
 });
 
