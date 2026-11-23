@@ -413,10 +413,9 @@ async function readSseBuffer(
   let buffer = "";
   try {
     while (buffer.length <= 64 * 1024) {
-      const { done, value } = await reader.read();
+      const { done, value: chunk } = await reader.read();
       if (done) break;
-      // eslint-disable-next-line cardex/money-math -- SSE byte chunk, not money
-      buffer += decoder.decode(value, { stream: true });
+      buffer += decoder.decode(chunk, { stream: true });
       const end = buffer.search(/\r?\n\r?\n/);
       if (end >= 0) {
         buffer = buffer.slice(0, Math.min(end, 64 * 1024));
@@ -550,9 +549,6 @@ function writeToolCall(
   });
 }
 
-// Wraps one tool handler: writes a "tool_call" row with the outcome, arg
-// key names, latency, and result size. Errors still propagate — the row is
-// written first so a thrown handler still counts.
 export async function trackTool<T>(
   usage: ToolUsage | undefined,
   name: string,

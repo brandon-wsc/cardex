@@ -134,8 +134,6 @@ const insertPkValue = (
 ): Scalar | undefined =>
   patch.set?.[col] ?? (spec.pk.length === 1 ? patch.id : undefined);
 
-// The row an insert will write: pk columns come from `set`, falling back to
-// the patch id on single-pk tables. Returns null when a pk value is absent.
 function insertTargetKey(
   patch: Patch,
   spec: TableSpec,
@@ -360,8 +358,6 @@ function proposalBoundsError(input: ProposalInput): string | null {
   return proposalSizeError(input.summary, input.evidence_url, input.excerpt);
 }
 
-// Pending-queue cap: a leaked maintainer token can spam proposals, so the
-// queue stops growing once the owner has a full inbox. Reviewing drains it.
 async function pendingQueueFull(db: D1Database): Promise<boolean> {
   const row = await db
     .prepare(`SELECT COUNT(*) AS n FROM proposals WHERE status = 'pending'`)

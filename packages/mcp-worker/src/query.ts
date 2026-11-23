@@ -1429,8 +1429,6 @@ interface ReportInput {
   note?: string;
 }
 
-// Intake cap: unauthenticated writes to quarantine are rate-limited by
-// volume, not caller. Old rows age out of the window, so triage drains it.
 async function reportQueueFull(db: D1Database): Promise<boolean> {
   const recent = await db
     .prepare(`SELECT COUNT(*) AS n FROM reports WHERE reported_at > ?`)
