@@ -1,17 +1,4 @@
 #!/usr/bin/env node
-// CRAP (Change Risk Anti-Patterns) per function:
-//   crap = comp^2 * (1 - cov)^3 + comp
-// comp = cyclomatic complexity measured by ESLint's `complexity` rule with
-// max:0 so every function reports; cov = statement coverage inside the
-// function body from vitest's istanbul coverage-final.json.
-//
-// This is NOT a repo-wide coverage gate — TESTING.md rejects that. It is a
-// ranked list of where complex code is under-tested; --max sets the
-// per-function fail threshold (30 is the customary CRAP line).
-//
-// usage: node scripts/crap-report.mjs [--max 30] [--top 15]
-// needs: packages/mcp-worker/coverage/coverage-final.json
-//        (run `pnpm --dir packages/mcp-worker coverage` first — `pnpm crap` does both)
 
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -34,7 +21,6 @@ if (!existsSync(COV_PATH)) {
 }
 const cov = JSON.parse(readFileSync(COV_PATH, "utf8"));
 
-// coverage lookups keyed by absolute file path
 const inside = (pos, range) =>
   (pos.line > range.start.line ||
     (pos.line === range.start.line && pos.col >= range.start.col)) &&
@@ -55,8 +41,6 @@ for (const [path, data] of Object.entries(cov)) {
   fileCov.set(resolve(path), { fns, stmts });
 }
 
-// per-function statement coverage: fraction of statements inside the
-// function body with hits > 0; empty bodies count as covered.
 const funcCoverage = ({ fns, stmts }, line, col) => {
   // eslint reports the `function`/`async` keyword, istanbul decl reports
   // the name — same line, so take the nearest declaration column.
