@@ -7,7 +7,7 @@ description: "Open a PR for the current branch — the pr-gate hook blocks gh pr
 
 `.agents/hooks/pr-gate.sh` blocks `gh pr create` until two stamps in
 `git rev-parse --git-dir` each equal HEAD: `comment-sicko-stamp` and
-`review-stamp`. This skill walks the sequence that produces them, then
+`code-review-stamp`. This skill walks the sequence that produces them, then
 creates the PR.
 
 ## Sequence
@@ -27,7 +27,7 @@ deleted, not stamped over.
 
 ### 3. Review
 
-Run `.agents/skills/review` on the default scope (`origin/dev...HEAD`).
+Run `.agents/skills/code-review` on the default scope (`origin/dev...HEAD`).
 When the report is clean or every finding is accepted it stamps HEAD.
 Blocking findings → fix, commit, re-run.
 
@@ -36,7 +36,7 @@ Blocking findings → fix, commit, re-run.
 The hook compares each stamp to HEAD exactly — a new commit, an amend,
 or a rebase invalidates both. Re-run whichever pass went stale; the
 sweep only re-stamps by running the comment-sicko subagent again, and
-the review only by re-running `review`.
+the review only by re-running `code-review`.
 
 ### 5. Create
 
@@ -59,4 +59,4 @@ this skill does not duplicate them.
 
 The denial reason names the missing or stale stamp and points at the
 skill that produces it — `no-comments` for `comment-sicko-stamp`,
-`review` for `review-stamp`. Run that pass, then retry `gh pr create`.
+`code-review` for `code-review-stamp`. Run that pass, then retry `gh pr create`.

@@ -1,9 +1,9 @@
 ---
-name: review
+name: code-review
 description: "Review a diff on two axes — Standards and Spec — via two parallel sub-agents. Default scope is the branch diff (origin/dev...HEAD), which is what the pr-gate hook requires stamped before gh pr create; pass another fixed point for an ad-hoc 'review since X'."
 ---
 
-# Review
+# Code review
 
 Review a diff on two axes — **Standards** and **Spec** — as two parallel
 sub-agents so they don't pollute each other's context, aggregate their
@@ -96,7 +96,7 @@ Only when the reviewed range was `origin/dev...HEAD` and the report is
 clean or every finding is accepted:
 
 ```bash
-git rev-parse HEAD > "$(git rev-parse --git-dir)/review-stamp"
+git rev-parse HEAD > "$(git rev-parse --git-dir)/code-review-stamp"
 ```
 
 The stamp is a ran-it receipt, not a quality gate — same trust model as the

@@ -26,12 +26,12 @@ stamp_head() {
 }
 
 gate_reason() {
-  for name in comment-sicko review; do
+  for name in comment-sicko code-review; do
     stamp="$GIT_DIR/$name-stamp"
     if [ "$name" = comment-sicko ]; then
       hint="Sweep the diff first via .agents/skills/no-comments (spawn the comment-sicko subagent), then retry."
     else
-      hint="Review the diff first via .agents/skills/review, then retry."
+      hint="Review the diff first via .agents/skills/code-review, then retry."
     fi
     if [ ! -f "$stamp" ]; then
       echo "$name has not run on this branch. $hint"
@@ -66,7 +66,7 @@ else
     printf '%s' "$cmd" | grep -qE "$GATED_RE" || exit 0
     reason=$(gate_reason)
     if [ -n "$reason" ]; then
-      jq -n --arg r "$reason" '{permission: "deny", agent_message: $r, user_message: "Blocked: run the comment-sicko sweep and the review pass on the diff before creating the PR — see .agents/skills/open-pr."}'
+      jq -n --arg r "$reason" '{permission: "deny", agent_message: $r, user_message: "Blocked: run the comment-sicko sweep and the code-review pass on the diff before creating the PR — see .agents/skills/open-pr."}'
     else
       echo '{"permission": "allow"}'
     fi
