@@ -29,7 +29,8 @@ async function fetchJwks(
     () => null,
   );
   if (!res || !res.ok) return null;
-  const jwks = (await res.json()) as AccessJwks;
+  const jwks = (await res.json().catch(() => null)) as AccessJwks | null;
+  if (!jwks) return null;
   jwksCache = { jwks, at: Date.now() };
   return jwks;
 }

@@ -17,8 +17,8 @@ const b64 = (b: ArrayBuffer | Uint8Array) =>
 let privateKey: CryptoKey;
 let jwks: { keys: (JsonWebKey & { kid?: string })[] };
 
-beforeAll(async () => {
-  const pair = await crypto.subtle.generateKey(
+const rsaPair = () =>
+  crypto.subtle.generateKey(
     {
       name: "RSASSA-PKCS1-v1_5",
       modulusLength: 2048,
@@ -28,6 +28,9 @@ beforeAll(async () => {
     true,
     ["sign", "verify"],
   );
+
+beforeAll(async () => {
+  const pair = await rsaPair();
   privateKey = pair.privateKey;
   const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
   jwks = { keys: [{ ...jwk, kid: "k1" }] };
@@ -85,16 +88,7 @@ describe("verifyAccessJwt", () => {
   });
 
   it("rejects a token signed by a different key", async () => {
-    const pair = await crypto.subtle.generateKey(
-      {
-        name: "RSASSA-PKCS1-v1_5",
-        modulusLength: 2048,
-        publicExponent: new Uint8Array([1, 0, 1]),
-        hash: "SHA-256",
-      },
-      true,
-      ["sign", "verify"],
-    );
+    const pair = await rsaPair();
     const jwt = await makeJwt(goodPayload(), pair.privateKey);
     expect(
       await verifyAccessJwt(jwt, jwks, { aud: AUD, team: TEAM }),
@@ -167,16 +161,7 @@ describe("accessIdentity JWKS fetch and cache", () => {
   });
 
   it("retries with a fresh JWKS when the token fails against cached keys", async () => {
-    const rotated = await crypto.subtle.generateKey(
-      {
-        name: "RSASSA-PKCS1-v1_5",
-        modulusLength: 2048,
-        publicExponent: new Uint8Array([1, 0, 1]),
-        hash: "SHA-256",
-      },
-      true,
-      ["sign", "verify"],
-    );
+    const rotated = await rsaPair();
     const staleJwk = await crypto.subtle.exportKey("jwk", rotated.publicKey);
     const fetchSpy = vi
       .fn()
@@ -189,10 +174,11 @@ describe("accessIdentity JWKS fetch and cache", () => {
     expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 
-  it("returns null when the JWKS endpoint is down or not ok", async () => {
+  it("returns null when the JWKS endpoint is down, not ok, or not JSON", async () => {
     for (const impl of [
       () => Promise.reject(new TypeError("connection reset")),
       () => Promise.resolve(new Response("bad gateway", { status: 502 })),
+      () => Promise.resolve(new Response("not json", { status: 200 })),
     ]) {
       vi.stubGlobal("fetch", vi.fn().mockImplementation(impl));
       const jwt = await makeJwt(goodPayload());
