@@ -1,26 +1,30 @@
 ---
-name: pr-review
-description: "Review the branch diff before opening a PR — standards and spec axes via two parallel sub-agents — then stamp HEAD. The pr-gate hook blocks gh pr create until this has stamped."
+name: review
+description: "Review a diff on two axes — Standards and Spec — via two parallel sub-agents. Default scope is the branch diff (origin/dev...HEAD), which is what the pr-gate hook requires stamped before gh pr create; pass another fixed point for an ad-hoc 'review since X'."
 ---
 
-# PR review
+# Review
 
-Review the current branch diff on two axes — **Standards** and **Spec** —
-as two parallel sub-agents so they don't pollute each other's context,
-aggregate their findings, then stamp HEAD so `.agents/hooks/pr-gate.sh`
-lets `gh pr create` through.
+Review a diff on two axes — **Standards** and **Spec** — as two parallel
+sub-agents so they don't pollute each other's context, aggregate their
+findings, and — when the reviewed range is the branch diff — stamp HEAD so
+`.agents/hooks/pr-gate.sh` lets `gh pr create` through.
 
 ## Scope
 
-`git diff origin/dev...HEAD` (three-dot: merge-base to HEAD). One PR = one review;
-a new commit invalidates the stamp, so review the final diff.
+Default: `git diff origin/dev...HEAD` (three-dot: merge-base to HEAD). A
+caller may pass another fixed point — commit, branch, tag — for an ad-hoc
+review (`git diff <point>...HEAD`); that mode reports findings but does not
+stamp, since the gate only accepts a review of the full branch diff.
 
 ## Steps
 
 ### 1. Pin the diff
 
-`git fetch origin dev`, then `git log origin/dev..HEAD --oneline` and
-`git diff origin/dev...HEAD`. Empty diff → stop, nothing to review.
+`git fetch origin dev`, then `git log <point>..HEAD --oneline` and
+`git diff <point>...HEAD`. Confirm `<point>` resolves
+(`git rev-parse <point>`) and the diff is non-empty — a bad ref or empty
+diff fails here, not inside two sub-agents.
 
 ### 2. Find the spec
 
@@ -86,13 +90,15 @@ findings per axis and the worst issue within each axis. A change that
 weakens a hard boundary or misses the spec is blocking — fix before
 stamping.
 
-### 6. Stamp
+### 6. Stamp — branch-diff mode only
 
-Only when the report is clean or every finding is accepted:
+Only when the reviewed range was `origin/dev...HEAD` and the report is
+clean or every finding is accepted:
 
 ```bash
-git rev-parse HEAD > "$(git rev-parse --git-dir)/code-review-stamp"
+git rev-parse HEAD > "$(git rev-parse --git-dir)/review-stamp"
 ```
 
 The stamp is a ran-it receipt, not a quality gate — same trust model as the
-comment-sicko stamp. Re-stamp after every new commit.
+comment-sicko stamp. The hook compares the stamp to HEAD exactly, so any
+new commit — including an amend — requires re-running the review.
