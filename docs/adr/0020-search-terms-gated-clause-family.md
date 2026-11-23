@@ -16,7 +16,7 @@ What unlocks it: every dangerous pair in the sweep disagrees on a **curated stru
 ## Decision
 
 1. **Similarity proposes; the schema disposes.** Two terms may share a family only when all of these hold:
-   - they belong to **different cards** — two rows on one card are two facts, never a clause family;
+   - they belong to **different cards**, enforced at the component level — no family may contain two rows of one card, so transitivity cannot smuggle a same-card pair in through a third card's bridge clause;
    - their signature token sets (the 0019 normalization: case, card name, digits, punctuation removed) have **Jaccard overlap ≥ 0.45**; and
    - they agree on **every fact-bearing column** — `kind`, `cap_hkd`, `threshold_hkd`, `quota_n`, `register_by`, `post_within_days`, `anchor`, `anchor_days`, `period`, `exclusion_key`, `ccy_scope` — and on the **set of number tokens in `text`** (so "1%" can never merge with "1.95%" or "2%").
    Exact template clones still merge — identical signatures score 1.0 — but only when the gate passes too, which closes a latent over-merge in the old definition where digit-stripping made "cap of HK$300" and "cap of HK$500" share a signature.

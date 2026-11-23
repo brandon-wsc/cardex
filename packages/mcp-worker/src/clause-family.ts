@@ -25,7 +25,7 @@ export function clauseSignature(text: string, cardName: string): string {
 
 const FAMILY_JACCARD = 0.45;
 
-const GATE_FIELDS = [
+export const GATE_FIELDS = [
   "kind",
   "cap_hkd",
   "threshold_hkd",
@@ -39,23 +39,12 @@ const GATE_FIELDS = [
   "ccy_scope",
 ] as const;
 
-export interface FamilyTerm {
+export type FamilyTerm = {
   id: string;
   card_id: string;
   card_name: string;
   text: string;
-  kind: string;
-  cap_hkd: number | null;
-  threshold_hkd: number | null;
-  quota_n: number | null;
-  register_by: string | null;
-  post_within_days: number | null;
-  anchor: string | null;
-  anchor_days: number | null;
-  period: string | null;
-  exclusion_key: string | null;
-  ccy_scope: string | null;
-}
+} & Record<(typeof GATE_FIELDS)[number], string | number | null>;
 
 export interface ClauseFamilyIndex {
   rootOf(id: string): string;
@@ -101,18 +90,31 @@ export function clauseFamilies(rows: FamilyTerm[]): ClauseFamilyIndex {
   const tokens = new Map(
     rows.map((r) => [r.id, new Set(clauseSignature(r.text, r.card_name).split(" ").filter(Boolean))]),
   );
+  const cards = new Map(
+    rows.map((r) => [r.id, new Set([r.card_id])]),
+  );
   for (let i = 0; i < rows.length; i++) {
     for (let j = i + 1; j < rows.length; j++) {
       const a = rows[i];
       const b = rows[j];
       if (
-        jaccard(tokens.get(a.id)!, tokens.get(b.id)!) >= FAMILY_JACCARD &&
-        gatePasses(a, b)
+        jaccard(tokens.get(a.id)!, tokens.get(b.id)!) < FAMILY_JACCARD ||
+        !gatePasses(a, b)
       ) {
-        const ra = find(a.id);
-        const rb = find(b.id);
-        if (ra !== rb) parent.set(ra > rb ? ra : rb, ra > rb ? rb : ra);
+        continue;
       }
+      const ra = find(a.id);
+      const rb = find(b.id);
+      if (ra === rb) continue;
+      const ca = cards.get(ra)!;
+      const cb = cards.get(rb)!;
+      const merged = new Set([...ca, ...cb]);
+      if (merged.size !== ca.size + cb.size) continue;
+      const root = ra < rb ? ra : rb;
+      const gone = ra < rb ? rb : ra;
+      parent.set(gone, root);
+      cards.set(root, merged);
+      cards.delete(gone);
     }
   }
   const members = new Map<string, string[]>();

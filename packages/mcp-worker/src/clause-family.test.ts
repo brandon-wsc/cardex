@@ -112,6 +112,16 @@ describe("clauseFamilies", () => {
     expect(memberIds(index, "b")).toEqual(["b"]);
   });
 
+  it("never merges same-card terms through a transitive bridge", () => {
+    const index = clauseFamilies([
+      famTerm("a", "card_x", "Card X", ALPHA),
+      famTerm("b", "card_y", "Card Y", BETA),
+      famTerm("c", "card_x", "Card X", GAMMA),
+    ]);
+    expect(memberIds(index, "a")).toEqual(["a", "b"]);
+    expect(memberIds(index, "c")).toEqual(["c"]);
+  });
+
   it("keeps dissimilar clauses separate even when fields agree", () => {
     const index = clauseFamilies([
       famTerm("a", "card_x", "Card X",

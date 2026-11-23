@@ -1,5 +1,5 @@
 import { ISSUER_ALIASES, NETWORK_ALIASES } from "./aliases";
-import { clauseFamilies } from "./clause-family";
+import { clauseFamilies, GATE_FIELDS } from "./clause-family";
 import type { FamilyTerm } from "./clause-family";
 import { Dec } from "./decimal";
 import { ftsRankOrEmpty, fuseRankings } from "./term-fts";
@@ -628,9 +628,8 @@ async function groupByClauseFamily(
   if (surviving.length === 0) return { representatives, siblingIds };
   const { results: familyRows } = await db
     .prepare(
-      `SELECT t.id, t.card_id, t.kind, t.text, t.cap_hkd, ` +
-        `t.threshold_hkd, t.quota_n, t.register_by, t.post_within_days, ` +
-        `t.anchor, t.anchor_days, t.period, t.exclusion_key, t.ccy_scope, ` +
+      `SELECT t.id, t.card_id, t.text, ` +
+        `t.${GATE_FIELDS.join(", t.")}, ` +
         `c.name AS card_name FROM terms t ` +
         `JOIN cards c ON c.id = t.card_id ` +
         `WHERE ${windowContains("t.effective")} ORDER BY t.id`,
