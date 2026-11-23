@@ -71,8 +71,8 @@ sequenceDiagram
     S->>DB: SELECT * FROM terms WHERE id IN (order)<br/>AND effective window ∋ as_of AND card_id = ?
     DB-->>S: surviving rows (fused order preserved)
     Note over S: ids with no surviving row → dropped_ids<br/>revalidation can only shrink, never grow
-    Note over S: clause-family grouping (ADR 0019) —<br/>one representative per family, fused-best member
-    S->>DB: active terms' text → sibling_term_ids<br/>(corpus-wide, same signature)
+    Note over S: clause-family grouping (ADR 0019/0020) —<br/>one representative per family, fused-best member;<br/>families need signature-token overlap AND<br/>identical fact columns + text numbers
+    S->>DB: active terms' fields → sibling_term_ids<br/>(corpus-wide, gated families)
     S-->>Q: detail "terms" → full term rows + similarity + sibling_term_ids<br/>detail "candidates" → {term_id, card_id, kind, similarity,<br/>sibling_term_ids}<br/>always: total (family count), dropped_ids, provenance
 ```
 
