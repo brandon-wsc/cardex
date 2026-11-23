@@ -1,6 +1,6 @@
 ---
 name: open-pr
-description: "Open a PR for the current branch — the pr-gate hook blocks gh pr create until a no-comments sweep and a review pass have each stamped HEAD, so this walks the sequence: sweep, review, create."
+description: "Open a PR for the current branch — the pr-gate hook blocks gh pr create until a no-comments sweep and a review pass have each stamped HEAD, so this walks the sequence: sweep, review, create, then autopilot to merge-ready."
 ---
 
 # Open a PR
@@ -57,6 +57,13 @@ EOF
 Title and body conventions, `Closes #N` linking, live-surface evidence,
 and the contract gate all live in `docs/EXECUTION.md` §Pull requests —
 this skill does not duplicate them.
+
+### 6. Follow to merge-ready
+
+Creating the PR is not the end — hand off to the `autopilot` skill, which
+loops on conflicts → comments → CI until the PR is merge-ready, and
+reports that state instead of merging. Merging is the owner's job;
+autopilot never does it.
 
 ## When the gate blocks
 
