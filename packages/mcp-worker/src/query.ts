@@ -621,6 +621,58 @@ async function hydrateTerms(
 // ADR 0021: the cross-encoder reorders already-validated rows, never the
 // set itself. Same posture as the lexical arm (ADR 0018) — a failed or
 // missing arm degrades to the fused order with a logged error.
+// ADR 0023: curated surfaces contained in the caller's query contribute
+// English retrieval tokens to both arms — a Cantonese query meets English
+// term text. Three sources: search_glosses rows, card aliases (resolve to
+// the card's name), and tag aliases (resolve to the tag id + label). Same
+// optional-augmentation posture as the lexical arm (ADR 0018 §5): a failed
+// lookup degrades to the raw query with a logged error, never an error.
+async function expandQueryOrOriginal(
+  db: D1Database,
+  query: string,
+): Promise<string> {
+  try {
+    const [glosses, cardAliases, tagAliases] = await db.batch([
+      db.prepare("SELECT surface, gloss FROM search_glosses"),
+      db.prepare(
+        "SELECT ac.alias_text AS surface, c.name AS en " +
+          "FROM alias_cards ac JOIN cards c ON c.id = ac.card_id",
+      ),
+      db.prepare(
+        "SELECT at.alias_text AS surface, t.id AS tid, t.label AS lbl " +
+          "FROM alias_tags at JOIN tags t ON t.id = at.tag_id",
+      ),
+    ]);
+    const haystack = query.toLowerCase().replace(/\s+/g, " ");
+    const extra = new Set<string>();
+    const add = (surface: string, en: string) => {
+      const s = surface.trim().toLowerCase();
+      if (s.length < 2 || !haystack.includes(s)) return;
+      for (const tok of en.toLowerCase().split(/\s+/)) {
+        if (tok) extra.add(tok);
+      }
+    };
+    for (const row of glosses.results as { surface: string; gloss: string }[]) {
+      add(row.surface, row.gloss);
+    }
+    for (const row of cardAliases.results as { surface: string; en: string }[]) {
+      add(row.surface, row.en);
+    }
+    for (const row of tagAliases.results as {
+      surface: string;
+      tid: string;
+      lbl: string;
+    }[]) {
+      add(row.surface, `${row.tid} ${row.lbl}`);
+    }
+    if (extra.size === 0) return query;
+    return `${query} ${[...extra].join(" ")}`;
+  } catch (e) {
+    console.error("search_terms: query expansion failed", e);
+    return query;
+  }
+}
+
 async function rerankOrOriginal(
   deps: TermSearchDeps,
   query: string,
@@ -766,12 +818,15 @@ export async function searchTerms(
     }
   }
 
+  // ADR 0023: the expanded query feeds both retrieval arms and the
+  // reranker; expansion itself only adds retrieval tokens, never facts.
+  const expanded = await expandQueryOrOriginal(db, query);
   let ranked: { order: string[]; scoreById: Map<string, number> };
   try {
     // eslint-disable-next-line cardex/money-math -- topK is a result count, not a money value
     const topK = Math.min(Math.max(page.limit * 4, 32), SEARCH_TOPK_CAP);
-    const dense = await rankedCandidates(deps, query, topK);
-    const ftsOrder = await ftsRankOrEmpty(db, query, topK);
+    const dense = await rankedCandidates(deps, expanded, topK);
+    const ftsOrder = await ftsRankOrEmpty(db, expanded, topK);
     ranked = {
       // The fused union can exceed topK; hydration binds it into one
       // IN (...) clause under D1's 100-parameter limit.
@@ -799,7 +854,7 @@ export async function searchTerms(
 
   const { representatives, siblingIds } = await groupByClauseFamily(
     db,
-    await rerankOrOriginal(deps, query, surviving),
+    await rerankOrOriginal(deps, expanded, surviving),
     asOf,
   );
   const pageRows = representatives.slice(0, page.limit);

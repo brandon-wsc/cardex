@@ -19,6 +19,7 @@ DELETE FROM reports;
 DELETE FROM proposals;
 DELETE FROM meta;
 DELETE FROM term_index_dirty;
+DELETE FROM search_glosses;
 
 INSERT INTO meta (key, value) VALUES ('seed_as_of', '2026-11-01');
 

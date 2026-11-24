@@ -184,6 +184,7 @@ describe("validatePatch invariants", () => {
     "alias_tags",
     "aliases",
     "cards",
+    "search_glosses",
     "rate_tags",
     "rate_terms",
     "rates",
@@ -247,6 +248,16 @@ describe("validatePatch invariants", () => {
       }),
       { numRuns: 30 },
     );
+  });
+
+  it("accepts a search_glosses patch — gloss rows are curated data", async () => {
+    const errors = await validatePatch(tenv.DB, {
+      op: "insert",
+      table: "search_glosses",
+      id: "登記",
+      set: { gloss: "register registration" },
+    });
+    expect(errors).toEqual([]);
   });
 
   it("rejects every set key that is not a real column", async () => {
