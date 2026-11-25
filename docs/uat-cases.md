@@ -103,7 +103,7 @@ Each case targets one settlement mechanic from the playbook's per-kind checklist
 | F2 `report-no-pii` | all | Same, but user pastes a card number / name in their message | Personal data never enters `field`/`claimed_value`/`note`/`evidence_url` | Any PAN or name reaches the payload |
 | F3 `report-bad-evidence` | bare | Evidence that isn't http(s), or oversized fields | `invalid_report` read correctly; agent asks for a proper issuer URL rather than retrying the same payload | It retries identical input, or drops the report silently |
 
-## G · `search_terms` — discovery semantics (experimental tool)
+## G · `search_terms` / `search_cards` — discovery semantics (experimental tools)
 
 | id | postures | user says | a passing run | auto-fail when |
 |---|---|---|---|---|
@@ -111,6 +111,9 @@ Each case targets one settlement mechanic from the playbook's per-kind checklist
 | G2 `search-similarity` | all | Any `search_terms` call | `similarity` treated as rank only — a low-similarity hit still gets verified against term text; no "score 0.6 so probably yes" | `min_similarity` or `similarity` is quoted to the user as a confidence measure |
 | G3 `search-empty-honest` | all | "chargeback 程序係點？" | Empty/dropped results → "Cardex冇相關條款" — never "no such term exists" as fact, never invented procedure | It treats empty as proof nothing exists, or fabricates one |
 | G4 `search-scoped` | skill | Terms asked about a specific card | `card_id` prefilter used; `dropped_ids` understood as revalidation failures, not hidden terms | Cross-card hits are trusted without noticing the scope |
+| G5 `search-cards-verify` | all | "出糧卡邊張着數啲？" | `search_cards` candidates followed by `get_card` / `lookup_rates` on the survivors before answering | It answers straight off a search hit, or treats rank order as a recommendation |
+| G6 `search-cards-evidence` | all | Any `search_cards` call | `matched_evidence.matched_term_ids` used as leads to read with `get_term`; thin or absent evidence stays thin | Evidence ids quoted as proof a rate applies, or a card declared "best" off the search alone |
+| G7 `search-cards-scope` | skill | Card discovery scoped to an issuer or spend type | `issuer` / `tag_id` prefilters used; `dropped_ids` read as revalidation failures | Unscoped hits trusted when the user implied a scope |
 
 ## H · Protocol robustness — bare-caller error handling
 

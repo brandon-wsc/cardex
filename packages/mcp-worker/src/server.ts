@@ -9,9 +9,10 @@ import {
   reportIssue,
   resolveAlias,
   scoreCandidates,
+  searchCards,
   searchTerms,
 } from "./query.js";
-import type { TermSearchDeps } from "./query.js";
+import type { CardSearchDeps, TermSearchDeps } from "./query.js";
 import type { TermIndexDeps } from "./term-index-sync.js";
 import { trackTool, type ToolUsage } from "./usage.js";
 
@@ -53,21 +54,31 @@ export const TERM_RERANK_MODEL = "@cf/baai/bge-reranker-base";
 // ADR 0014: wire the deployed bindings into the injected deps the query
 // layer uses — a missing binding (or a test calling with no deps) makes the
 // tool answer search_unavailable rather than guess at a fallback.
+function bgeEmbed(ai: Ai) {
+  return async (texts: string[]) => {
+    const out = await ai.run(TERM_SEARCH_MODEL, { text: texts });
+    if (!("data" in out) || !out.data) {
+      throw new Error("bge-m3 returned no embedding data");
+    }
+    return out.data;
+  };
+}
+
+// ADR 0024: card docs share this index. $ne (not "term") keeps pre-0024
+// vectors — which carry no doc_kind — eligible while excluding card docs;
+// hydration re-verifies doc_kind regardless.
+const TERM_ARM_FILTER = { doc_kind: { $ne: "card" } };
+
 export function termSearchDeps(env: Env): TermSearchDeps | null {
   if (!env.AI || !env.TERMS_INDEX) return null;
   const ai = env.AI;
   const index = env.TERMS_INDEX;
   return {
-    embed: async (texts) => {
-      const out = await ai.run(TERM_SEARCH_MODEL, { text: texts });
-      if (!("data" in out) || !out.data) {
-        throw new Error("bge-m3 returned no embedding data");
-      }
-      return out.data;
-    },
+    embed: bgeEmbed(ai),
     queryIndex: async (vector, topK) => {
       const res = await index.query(vector, {
         topK,
+        filter: TERM_ARM_FILTER,
         returnMetadata: "none",
       });
       return res.matches.map((match) => ({ id: match.id, score: match.score }));
@@ -93,6 +104,28 @@ export function termSearchDeps(env: Env): TermSearchDeps | null {
   };
 }
 
+// ADR 0024: card discovery uses the same bindings — the embed is shared,
+// and queryIndex pins the doc_kind filter per arm.
+export function cardSearchDeps(env: Env): CardSearchDeps | null {
+  if (!env.AI || !env.TERMS_INDEX) return null;
+  const ai = env.AI;
+  const index = env.TERMS_INDEX;
+  return {
+    embed: bgeEmbed(ai),
+    queryIndex: async (vector, topK, docKind) => {
+      const res = await index.query(vector, {
+        topK,
+        // The term arm reuses the same $ne filter as search_terms — a
+        // strict "term" match would silently empty evidence until the
+        // first post-0024 reconcile re-embeds every term vector.
+        filter: docKind === "term" ? TERM_ARM_FILTER : { doc_kind: docKind },
+        returnMetadata: "none",
+      });
+      return res.matches.map((match) => ({ id: match.id, score: match.score }));
+    },
+  };
+}
+
 // ADR 0015: the scheduled reconcile needs the same embed plus the index's
 // mutation surface. Same fail-closed rule — absent bindings mean no run.
 export function termIndexDeps(env: Env): TermIndexDeps | null {
@@ -100,13 +133,7 @@ export function termIndexDeps(env: Env): TermIndexDeps | null {
   const ai = env.AI;
   const index = env.TERMS_INDEX;
   return {
-    embed: async (texts) => {
-      const out = await ai.run(TERM_SEARCH_MODEL, { text: texts });
-      if (!("data" in out) || !out.data) {
-        throw new Error("bge-m3 returned no embedding data");
-      }
-      return out.data;
-    },
+    embed: bgeEmbed(ai),
     getByIds: (ids) => index.getByIds(ids),
     upsert: (vectors) => index.upsert(vectors),
     deleteByIds: (ids) => index.deleteByIds(ids),
@@ -117,11 +144,17 @@ export function termIndexDeps(env: Env): TermIndexDeps | null {
 // the maintainer surface exposes fact reads plus its own write-lite tools).
 // Every input schema is strict: an unrecognized key is an InvalidParams
 // error, never a silently stripped filter.
+export interface SearchDeps {
+  terms?: TermSearchDeps | null;
+  cards?: CardSearchDeps | null;
+}
+
 export function registerReadTools(
   server: McpServer,
   db: D1Database,
-  searchDeps: TermSearchDeps | null = null,
+  deps: SearchDeps = {},
 ): void {
+  const { terms: searchDeps = null, cards: cardDeps = null } = deps;
   server.registerTool(
     "lookup_rates",
     {
@@ -196,6 +229,24 @@ export function registerReadTools(
   );
 
   server.registerTool(
+    "search_cards",
+    {
+      description: `EXPERIMENTAL — discovery of cards by free-text query (e.g. 粵語 descriptions of what the card is for, with no card name needed). Candidates come from dense vector search over per-card summary docs; every hit is then revalidated against D1 — issuer (alias-resolved like lookup_rates), tag_id, and the as_of window (the card must carry at least one in-window rate) apply at hydration, so the index can only narrow, never supply a fact. detail "cards" (default) returns each card in the get_card shape plus matched_evidence and fact_counts; "candidates" returns compact {card_id, similarity, matched_evidence} pointers for a get_card follow-up. matched_evidence.matched_term_ids lists the same query's term hits on that card — evidence of why it surfaced, never a vote in ranking. similarity is a raw retrieval signal, not a confidence measure; min_similarity (0-1) is an optional caller-side floor. A hit means "possibly relevant", never that the card is best; an empty answer means nothing survived revalidation, never that no such card exists. ${SEED_NOTE}`,
+      inputSchema: strictInput({
+        query: z.string(),
+        issuer: z.string().optional(),
+        tag_id: z.string().optional(),
+        as_of: z.string().optional(),
+        detail: z.enum(["cards", "candidates"]).optional(),
+        min_similarity: z.number().min(0).max(1).optional(),
+        limit,
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async (args) => payload(await searchCards(db, cardDeps, args)),
+  );
+
+  server.registerTool(
     "score_candidates",
     {
       description: `Calculate rebate for a spend under explicit assumptions. Lists exclusions it could not check. Tag ids that do not resolve are echoed as unknown_tag_ids. A merchant that maps to no tag fails unmapped_merchant with the valid tag list — it is never guessed. Spend is amount_hkd, or amount + currency + assumptions.hkd_per_foreign_unit for non-HKD billing; merchant_outside_hk marks an HKD bill at a merchant outside Hong Kong (the cross-border fee class). Does not pick a winner. ${SEED_NOTE}`,
@@ -250,12 +301,12 @@ export function trackServerTools(
 
 export function buildServer(
   db: D1Database,
-  searchDeps: TermSearchDeps | null = null,
+  deps: SearchDeps = {},
   usage?: ToolUsage,
 ): McpServer {
   const server = new McpServer({ name: "cardex", version: "0.0.1" });
   trackServerTools(server, usage);
-  registerReadTools(server, db, searchDeps);
+  registerReadTools(server, db, deps);
 
   server.registerTool(
     "report_issue",

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  cardSearchDeps,
   termSearchDeps,
   TERM_RERANK_MODEL,
   TERM_SEARCH_MODEL,
@@ -65,5 +66,27 @@ describe("termSearchDeps wiring", () => {
     const deps = termSearchDeps(fakeEnv(() => Promise.resolve({})));
     await expect(deps!.embed(["x"])).rejects.toThrow();
     await expect(deps!.rerank?.("q", ["d0"])).rejects.toThrow();
+  });
+});
+
+describe("cardSearchDeps wiring", () => {
+  it("filters card hits to doc_kind=card but keeps the term arm $ne — pre-0024 term vectors stay evidence-eligible", async () => {
+    const filters: unknown[] = [];
+    const env = {
+      AI: { run: () => Promise.resolve({ data: [[0.1, 0.2]] }) },
+      TERMS_INDEX: {
+        query: (_v: unknown, opts: { filter: unknown }) => {
+          filters.push(opts.filter);
+          return Promise.resolve({ matches: [] });
+        },
+      },
+    } as unknown as Env;
+    const deps = cardSearchDeps(env);
+    await deps!.queryIndex([0.1, 0.2], 3, "card");
+    await deps!.queryIndex([0.1, 0.2], 3, "term");
+    expect(filters).toEqual([
+      { doc_kind: "card" },
+      { doc_kind: { $ne: "card" } },
+    ]);
   });
 });

@@ -11,11 +11,12 @@ import {
 import { buildMaintainerServer } from "./maintainer-server.js";
 import {
   buildServer,
+  cardSearchDeps,
   termIndexDeps,
   termSearchDeps,
 } from "./server.js";
 import { rebuildTermsFts } from "./term-fts.js";
-import { reconcileTermIndex } from "./term-index-sync.js";
+import { reconcileSearchIndex } from "./term-index-sync.js";
 import {
   beginUsage,
   parseMcpBody,
@@ -275,7 +276,12 @@ function handleMcp(
     );
   }
   const mcp = createMcpHandler(
-    () => buildServer(env.DB, termSearchDeps(env), usage),
+    () =>
+      buildServer(
+        env.DB,
+        { terms: termSearchDeps(env), cards: cardSearchDeps(env) },
+        usage,
+      ),
     {
       route: "/mcp",
     },
@@ -313,7 +319,12 @@ async function handleMaintainer(
     return json({ error: "unauthorized" }, 401);
   }
   const mcp = createMcpHandler(
-    () => buildMaintainerServer(env.DB, termSearchDeps(env), usage),
+    () =>
+      buildMaintainerServer(
+        env.DB,
+        { terms: termSearchDeps(env), cards: cardSearchDeps(env) },
+        usage,
+      ),
     {
       route: "/maintainer",
     },
@@ -416,9 +427,10 @@ export default {
     }
   },
 
-  // ADR 0015: drain term_index_dirty (deletes) and sweep stored embed_hash
-  // (inserts/updates). Missing bindings skip the run — search_terms fails
-  // closed the same way, and a cron crash-loop helps nobody.
+  // ADR 0015 + 0024: drain search_index_dirty (deletes) and sweep stored
+  // embed_hash (inserts/updates) across term and card docs. Missing
+  // bindings skip the run — search fails closed the same way, and a cron
+  // crash-loop helps nobody.
   scheduled(
     _controller: ScheduledController,
     env: Env,
@@ -431,18 +443,18 @@ export default {
     );
     const deps = termIndexDeps(env);
     if (!deps) {
-      console.log("term-index reconcile: bindings absent — skipping");
+      console.log("search-index reconcile: bindings absent — skipping");
       return;
     }
     ctx.waitUntil(
-      reconcileTermIndex(env.DB, deps)
+      reconcileSearchIndex(env.DB, deps)
         .then((r) =>
-          console.log("term-index reconcile:", JSON.stringify(r)),
+          console.log("search-index reconcile:", JSON.stringify(r)),
         )
         // audit-allow(ERR-03): a scheduled handler has no caller — a throw
         // leaves the dirty marks for the next tick, and logs+traces are the
         // alert channel.
-        .catch((e) => console.error("term-index reconcile failed:", e)),
+        .catch((e) => console.error("search-index reconcile failed:", e)),
     );
   },
 } satisfies ExportedHandler<Env>;
