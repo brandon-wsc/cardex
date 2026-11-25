@@ -8,7 +8,7 @@
 
 Card discovery today is alias-gated: `resolve_alias` matches curated surfaces, `lookup_rates` needs a `tag_id`/`issuer`/`card_ids` hook, and `score_candidates` is a scoring tool, not a finder. There is no `list_cards`. A caller whose query carries no curated anchor — "嗰張紅色嘅滙豐卡", "出糧", "唱K", "交稅" — has no path to a card id. Worse, curated coverage is unverifiable: aliases are maintained against imagined phrasings, and ADR 0016's privacy gate means production never tells us which surfaces callers actually use.
 
-An eval spike (`scripts/card_search_eval.py`, 26 hand-labelled unanchored cases + 6 negatives, results in `scripts/out/card-search-eval-translate.json`) measured retrieval over per-card summary docs on the pinned prod corpus:
+An eval spike (`scripts/card_search_eval.py`, 26 hand-labelled cases — 20 unanchored positives + 6 negatives, results in `scripts/out/card-search-eval-translate.json`) measured retrieval over per-card summary docs on the pinned prod corpus:
 
 - lexical over card docs (the curated-vocabulary proxy): recall@5 **0.283**, Cantonese **0.125** — the alias gap is real, not a test artifact
 - dense bge-m3 over the same docs: recall@5 **0.835**, Cantonese **0.815**, hit@5 0.9 — cross-lingual embedding covers the gap with zero curated vocabulary

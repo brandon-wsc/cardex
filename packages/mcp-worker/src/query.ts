@@ -1221,7 +1221,7 @@ export async function searchCards(
         detail,
         input.tag_id,
         asOf,
-        input.issuer ?? null,
+        input.issuer || null,
         issuer?.canonical ?? null,
       );
     }
@@ -1284,7 +1284,7 @@ export async function searchCards(
       query,
       detail,
       filters: {
-        issuer: input.issuer ?? null,
+        issuer: input.issuer || null,
         issuer_canonical: issuer?.canonical ?? null,
         tag_id: input.tag_id ?? null,
         as_of: asOf,
