@@ -27,6 +27,7 @@ Product and architecture decisions. STATUS may point here; **ADRs are the record
 | [0021](./0021-search-terms-rerank.md) | Cross-encoder rerank for search_terms | Experimental — extends 0014 |
 | [0022](./0022-crap-gate.md) | Per-function CRAP risk gates merges | Accepted |
 | [0023](./0023-search-terms-query-expansion.md) | Query-side expansion for search_terms | Experimental — extends 0014 |
+| [0024](./0024-card-discovery.md) | Semantic card discovery over card summary docs | Experimental — extends 0014 |
 
 ## Format
 
