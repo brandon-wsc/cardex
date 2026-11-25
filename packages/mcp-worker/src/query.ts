@@ -618,6 +618,66 @@ async function hydrateTerms(
   };
 }
 
+function expansionTokens(
+  sources: readonly (readonly [string, string])[],
+  normalizedQuery: string,
+): string[] {
+  const extra = new Set<string>();
+  const sorted = [...sources].sort((a, b) =>
+    a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0,
+  );
+  for (const [surface, english] of sorted) {
+    const s = normalizeText(surface);
+    if ([...s].length < 2 || !normalizedQuery.includes(s)) continue;
+    for (const tok of english.toLowerCase().split(/\s+/)) {
+      if (tok) extra.add(tok);
+    }
+  }
+  return [...extra];
+}
+
+// ADR 0023: curated surfaces in the caller's query contribute English
+// retrieval tokens. Same posture as the lexical arm (ADR 0018 §5) — a
+// failed lookup degrades to the raw query with a logged error.
+async function expandQueryOrOriginal(
+  db: D1Database,
+  query: string,
+): Promise<string> {
+  try {
+    const [glosses, cardAliases, tagAliases] = await db.batch([
+      db.prepare("SELECT surface, gloss FROM search_glosses"),
+      db.prepare(
+        "SELECT ac.alias_text AS surface, c.name AS card_name " +
+          "FROM alias_cards ac JOIN cards c ON c.id = ac.card_id",
+      ),
+      db.prepare(
+        "SELECT at.alias_text AS surface, t.id AS tag_id, t.label " +
+          "FROM alias_tags at JOIN tags t ON t.id = at.tag_id",
+      ),
+    ]);
+    const sources = [
+      ...(glosses.results as { surface: string; gloss: string }[]).map(
+        (r) => [r.surface, r.gloss] as const,
+      ),
+      ...(cardAliases.results as { surface: string; card_name: string }[]).map(
+        (r) => [r.surface, r.card_name] as const,
+      ),
+      ...(tagAliases.results as {
+        surface: string;
+        tag_id: string;
+        label: string;
+      }[]).map((r) => [r.surface, `${r.tag_id} ${r.label}`] as const),
+    ];
+    const extra = expansionTokens(sources, normalizeText(query));
+    return extra.length === 0 ? query : `${query} ${extra.join(" ")}`;
+  } catch (e) {
+    console.error("search_terms: query expansion failed", e);
+    // audit-allow(ERR-01): expansion is optional augmentation — the raw
+    // query is still a valid pre-0023 request (ADR 0023 §4).
+    return query;
+  }
+}
+
 // ADR 0021: the cross-encoder reorders already-validated rows, never the
 // set itself. Same posture as the lexical arm (ADR 0018) — a failed or
 // missing arm degrades to the fused order with a logged error.
@@ -766,12 +826,13 @@ export async function searchTerms(
     }
   }
 
+  const expanded = await expandQueryOrOriginal(db, query);
   let ranked: { order: string[]; scoreById: Map<string, number> };
   try {
     // eslint-disable-next-line cardex/money-math -- topK is a result count, not a money value
     const topK = Math.min(Math.max(page.limit * 4, 32), SEARCH_TOPK_CAP);
-    const dense = await rankedCandidates(deps, query, topK);
-    const ftsOrder = await ftsRankOrEmpty(db, query, topK);
+    const dense = await rankedCandidates(deps, expanded, topK);
+    const ftsOrder = await ftsRankOrEmpty(db, expanded, topK);
     ranked = {
       // The fused union can exceed topK; hydration binds it into one
       // IN (...) clause under D1's 100-parameter limit.
@@ -799,7 +860,7 @@ export async function searchTerms(
 
   const { representatives, siblingIds } = await groupByClauseFamily(
     db,
-    await rerankOrOriginal(deps, query, surviving),
+    await rerankOrOriginal(deps, expanded, surviving),
     asOf,
   );
   const pageRows = representatives.slice(0, page.limit);

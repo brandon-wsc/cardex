@@ -26,6 +26,7 @@ Product and architecture decisions. STATUS may point here; **ADRs are the record
 | [0020](./0020-search-terms-gated-clause-family.md) | Gated similarity clustering for clause families | Experimental — supersedes 0019 §1 |
 | [0021](./0021-search-terms-rerank.md) | Cross-encoder rerank for search_terms | Experimental — extends 0014 |
 | [0022](./0022-crap-gate.md) | Per-function CRAP risk gates merges | Accepted |
+| [0023](./0023-search-terms-query-expansion.md) | Query-side expansion for search_terms | Experimental — extends 0014 |
 
 ## Format
 

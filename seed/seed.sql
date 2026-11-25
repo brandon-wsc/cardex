@@ -17,6 +17,7 @@ DELETE FROM reports;
 DELETE FROM proposals;
 DELETE FROM meta;
 DELETE FROM term_index_dirty;
+DELETE FROM search_glosses;
 
 PRAGMA defer_foreign_keys=TRUE;
 INSERT INTO "cards" ("id","name","issuer","network") VALUES('card_hsbc_red','HSBC Red Credit Card','HSBC','visa');

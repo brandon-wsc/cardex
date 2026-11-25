@@ -37,6 +37,7 @@ const FACT_TABLES = new Set([
   "aliases",
   "alias_tags",
   "alias_cards",
+  "search_glosses",
 ]);
 
 interface PragmaRow {

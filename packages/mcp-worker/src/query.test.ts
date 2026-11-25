@@ -461,14 +461,21 @@ describe("search_terms", () => {
 
   it("answers from the dense arm alone when the FTS table is missing", async () => {
     await tenv.DB.exec("DROP TABLE terms_fts");
-    const res = await searchTerms(
-      tenv.DB,
-      denseDeps([{ id: "term_hsbc_octopus", score: 0.8 }]),
-      { query: "octopus", as_of: "2026-11-01" },
-    );
-    expect(res.ok).toBe(true);
-    if (!res.ok || !("records" in res)) return;
-    expect(res.records.map((r) => r.id)).toEqual(["term_hsbc_octopus"]);
+    try {
+      const res = await searchTerms(
+        tenv.DB,
+        denseDeps([{ id: "term_hsbc_octopus", score: 0.8 }]),
+        { query: "octopus", as_of: "2026-11-01" },
+      );
+      expect(res.ok).toBe(true);
+      if (!res.ok || !("records" in res)) return;
+      expect(res.records.map((r) => r.id)).toEqual(["term_hsbc_octopus"]);
+    } finally {
+      await tenv.DB.exec(
+        "CREATE VIRTUAL TABLE terms_fts USING fts5 " +
+          "(term_id UNINDEXED, doc, tokenize = 'unicode61')",
+      );
+    }
   });
 
   const insertFamilyTerm = (
@@ -786,6 +793,129 @@ describe("search_terms", () => {
       "term_citi_super_cap",
       "term_hsbc_dining_cap",
     ]);
+  });
+
+  it("bridges a Cantonese-only query to English term text via curated glosses", async () => {
+    await tenv.DB.prepare(
+      "INSERT INTO search_glosses (surface, gloss) " +
+        "VALUES ('登記', 'register registration')",
+    ).run();
+    await rebuildTermsFts(tenv.DB);
+    const res = await searchTerms(tenv.DB, denseDeps([]), {
+      query: "要唔要事先登記先有回贈",
+      as_of: "2026-11-01",
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok || !("records" in res)) return;
+    const row = res.records.find((r) => r.id === "term_hsbc_register");
+    expect(row).toBeDefined();
+    expect(row?.similarity).toBeNull();
+  });
+
+  it("appends gloss tokens to the embedded query text", async () => {
+    await tenv.DB.prepare(
+      "INSERT INTO search_glosses (surface, gloss) " +
+        "VALUES ('登記', 'register registration')",
+    ).run();
+    const embed = vi.fn((_texts: string[]) => Promise.resolve([[0.5, 0.5]]));
+    await searchTerms(tenv.DB, denseDeps([], { embed }), {
+      query: "要唔要事先登記",
+      as_of: "2026-11-01",
+    });
+    const texts = embed.mock.calls[0][0];
+    expect(texts).toHaveLength(1);
+    expect(texts[0]).toContain("要唔要事先登記");
+    expect(texts[0]).toContain("register");
+  });
+
+  it("expands the query from existing card and tag aliases", async () => {
+    const embed = vi.fn((_texts: string[]) => Promise.resolve([[0.5, 0.5]]));
+    await searchTerms(tenv.DB, denseDeps([], { embed }), {
+      query: "滙豐Red 淘寶",
+      as_of: "2026-11-01",
+    });
+    const texts = embed.mock.calls[0][0];
+    expect(texts[0]).toContain("hsbc red");
+    expect(texts[0]).toContain("online");
+  });
+
+  it("leaves the embedded query alone when no curated surface matches", async () => {
+    const embed = vi.fn(() => Promise.resolve([[0.5, 0.5]]));
+    await searchTerms(tenv.DB, denseDeps([], { embed }), { query: "cap" });
+    expect(embed).toHaveBeenCalledWith(["cap"]);
+  });
+
+  it("degrades to the raw query with a logged error when the gloss lookup fails", async () => {
+    await tenv.DB.exec("DROP TABLE search_glosses");
+    try {
+      const embed = vi.fn(() => Promise.resolve([[0.5, 0.5]]));
+      const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const res = await searchTerms(
+        tenv.DB,
+        denseDeps([{ id: "term_hsbc_octopus", score: 0.8 }], { embed }),
+        { query: "octopus", as_of: "2026-11-01" },
+      );
+      expect(res.ok).toBe(true);
+      expect(spy).toHaveBeenCalledWith(
+        "search_terms: query expansion failed",
+        expect.any(Error),
+      );
+      spy.mockRestore();
+      expect(embed).toHaveBeenCalledWith(["octopus"]);
+      if (!res.ok || !("records" in res)) return;
+      expect(res.records.map((r) => r.id)).toEqual(["term_hsbc_octopus"]);
+    } finally {
+      await tenv.DB.exec(
+        "CREATE TABLE IF NOT EXISTS search_glosses " +
+          "(surface TEXT PRIMARY KEY, gloss TEXT NOT NULL)",
+      );
+    }
+  });
+
+  it("passes the expanded query to the reranker", async () => {
+    await tenv.DB.prepare(
+      "INSERT INTO search_glosses (surface, gloss) " +
+        "VALUES ('登記', 'register registration')",
+    ).run();
+    const rerank = vi.fn(() => Promise.resolve([0.5, 0.4]));
+    await searchTerms(
+      tenv.DB,
+      denseDeps(
+        [
+          { id: "term_hsbc_octopus", score: 0.8 },
+          { id: "term_citi_fx_fee", score: 0.7 },
+        ],
+        { rerank },
+      ),
+      { query: "要唔要事先登記", as_of: "2026-11-01" },
+    );
+    expect(rerank).toHaveBeenCalledWith(
+      expect.stringContaining("register"),
+      expect.any(Array),
+    );
+  });
+
+  it("ignores a curated surface shorter than two characters", async () => {
+    await tenv.DB.prepare(
+      "INSERT INTO search_glosses (surface, gloss) VALUES ('費', 'fee')",
+    ).run();
+    const embed = vi.fn(() => Promise.resolve([[0.5, 0.5]]));
+    await searchTerms(tenv.DB, denseDeps([], { embed }), { query: "年費" });
+    expect(embed).toHaveBeenCalledWith(["年費"]);
+  });
+
+  it("echoes the raw query, never the expanded text", async () => {
+    await tenv.DB.prepare(
+      "INSERT INTO search_glosses (surface, gloss) " +
+        "VALUES ('登記', 'register registration')",
+    ).run();
+    const res = await searchTerms(tenv.DB, denseDeps([]), {
+      query: "要唔要事先登記",
+      as_of: "2026-11-01",
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.query).toBe("要唔要事先登記");
   });
 });
 
