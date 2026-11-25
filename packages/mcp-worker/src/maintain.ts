@@ -184,7 +184,7 @@ function dirtyMarkStatements(
       statements.push(
         db
           .prepare(
-            "INSERT OR REPLACE INTO doc_index_dirty (doc_kind, doc_id, queued_at) " +
+            "INSERT OR REPLACE INTO search_index_dirty (doc_kind, doc_id, queued_at) " +
               "VALUES (?, ?, ?)",
           )
           .bind(kind, docId, `${now}#${crypto.randomUUID()}`),

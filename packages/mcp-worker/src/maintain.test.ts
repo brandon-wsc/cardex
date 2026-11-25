@@ -1258,14 +1258,14 @@ describe("decideProposal", () => {
 
 // ADR 0015 + 0024: an approved patch that can change an embedded document
 // — a term's "card_name kind text" or a card's summary doc — lands a
-// doc_index_dirty row (doc_kind, doc_id) in the same atomic batch as the
+// search_index_dirty row (doc_kind, doc_id) in the same atomic batch as the
 // facts write; the scheduled reconcile drains them. Marks form a set
 // (primary-key dedupe), and a failed apply leaves none behind.
 describe("decideProposal index dirty marks", () => {
   const dirtyIds = async (kind: "term" | "card" = "term") => {
     const { results } = await tenv.DB
       .prepare(
-        "SELECT doc_id FROM doc_index_dirty WHERE doc_kind = ? ORDER BY doc_id",
+        "SELECT doc_id FROM search_index_dirty WHERE doc_kind = ? ORDER BY doc_id",
       )
       .bind(kind)
       .all<{ doc_id: string }>();
@@ -1275,7 +1275,7 @@ describe("decideProposal index dirty marks", () => {
   const dirtyRow = async (id: string) => {
     const { results } = await tenv.DB
       .prepare(
-        "SELECT doc_id, queued_at FROM doc_index_dirty " +
+        "SELECT doc_id, queued_at FROM search_index_dirty " +
           "WHERE doc_kind = 'term' AND doc_id = ?",
       )
       .bind(id)
@@ -1283,7 +1283,7 @@ describe("decideProposal index dirty marks", () => {
     return results[0];
   };
 
-  it("queues the touched term ids into doc_index_dirty in the same atomic batch", async () => {
+  it("queues the touched term ids into search_index_dirty in the same atomic batch", async () => {
     const res = await decideProposal(tenv.DB, "prop_seed_001", {
       decision: "approve",
       decided_by: "owner@cardex.dev",
@@ -1357,14 +1357,14 @@ describe("decideProposal index dirty marks", () => {
     expect(results[0].n).toBe(0);
   });
 
-  it("refuses a proposal that tries to patch doc_index_dirty itself", async () => {
+  it("refuses a proposal that tries to patch search_index_dirty itself", async () => {
     const proposed = await proposeChange(tenv.DB, {
       summary: "ops state is not a facts table",
       evidence_url: "https://example.invalid/evidence",
       patches: [
         {
           op: "update" as const,
-          table: "doc_index_dirty",
+          table: "search_index_dirty",
           id: "term_dbs_quota",
           set: { queued_at: "backdated" },
         },
@@ -1374,11 +1374,11 @@ describe("decideProposal index dirty marks", () => {
     if (proposed.ok) return;
     expect(proposed.error).toBe("invalid_patch");
     expect(proposed.detail).toContain(
-      "'doc_index_dirty' is outside the patchable facts whitelist",
+      "'search_index_dirty' is outside the patchable facts whitelist",
     );
   });
 
-  it("leaves doc_index_dirty empty when no patch touches an embedded doc", async () => {
+  it("leaves search_index_dirty empty when no patch touches an embedded doc", async () => {
     const proposed = await proposeChange(tenv.DB, {
       summary: "add a retrieval gloss",
       evidence_url: "https://example.invalid/evidence",

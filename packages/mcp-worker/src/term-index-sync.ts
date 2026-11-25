@@ -1,5 +1,5 @@
 // ADR 0015: the cardex-terms index is kept fresh by a scheduled reconcile,
-// not by request-path writes. decideProposal lands one doc_index_dirty row
+// not by request-path writes. decideProposal lands one search_index_dirty row
 // per touched doc id in the same atomic batch as the facts; the cron
 // handler drains them and then sweeps every live doc's stored embed_hash
 // against the document D1 would produce, so a missed mark can never leave a
@@ -295,7 +295,7 @@ export async function reconcileSearchIndex(
   unchanged: number;
 }> {
   const { results: dirtyRows } = await db
-    .prepare("SELECT doc_kind, doc_id, queued_at FROM doc_index_dirty")
+    .prepare("SELECT doc_kind, doc_id, queued_at FROM search_index_dirty")
     .all<{ doc_kind: string; doc_id: string; queued_at: string }>();
 
   const [{ results: terms }, cards] = await Promise.all([
@@ -392,7 +392,7 @@ export async function reconcileSearchIndex(
       batch.map((r) =>
         db
           .prepare(
-            "DELETE FROM doc_index_dirty " +
+            "DELETE FROM search_index_dirty " +
               "WHERE doc_kind = ? AND doc_id = ? AND queued_at = ?",
           )
           .bind(r.doc_kind, r.doc_id, r.queued_at),

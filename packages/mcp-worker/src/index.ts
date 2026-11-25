@@ -424,7 +424,7 @@ export default {
     }
   },
 
-  // ADR 0015 + 0024: drain doc_index_dirty (deletes) and sweep stored
+  // ADR 0015 + 0024: drain search_index_dirty (deletes) and sweep stored
   // embed_hash (inserts/updates) across term and card docs. Missing
   // bindings skip the run — search fails closed the same way, and a cron
   // crash-loop helps nobody.

@@ -88,7 +88,7 @@ const markDirty = async (
       typeof entry === "string" ? { kind: "term" as const, id: entry } : entry;
     await tenv.DB
       .prepare(
-        "INSERT OR REPLACE INTO doc_index_dirty (doc_kind, doc_id, queued_at) " +
+        "INSERT OR REPLACE INTO search_index_dirty (doc_kind, doc_id, queued_at) " +
           "VALUES (?, ?, ?)",
       )
       .bind(kind, id, "2026-11-16T00:00:00.000Z")
@@ -98,7 +98,7 @@ const markDirty = async (
 
 const dirtyIds = async () => {
   const { results } = await tenv.DB
-    .prepare("SELECT doc_id FROM doc_index_dirty ORDER BY doc_id")
+    .prepare("SELECT doc_id FROM search_index_dirty ORDER BY doc_id")
     .all<{ doc_id: string }>();
   return results.map((r) => r.doc_id);
 };
@@ -319,10 +319,10 @@ describe("reconcileSearchIndex", () => {
       if (!bumped) {
         bumped = true;
         // Simulate an in-flight proposal deleting the term after reconcile
-        // snapshotted doc_index_dirty and terms.
+        // snapshotted search_index_dirty and terms.
         await tenv.DB
           .prepare(
-            "INSERT OR REPLACE INTO doc_index_dirty (doc_kind, doc_id, queued_at) " +
+            "INSERT OR REPLACE INTO search_index_dirty (doc_kind, doc_id, queued_at) " +
               "VALUES ('term', ?, ?)",
           )
           .bind("term_hsbc_dining_cap", "2026-11-16T00:05:00.000Z")
