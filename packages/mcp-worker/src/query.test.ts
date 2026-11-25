@@ -461,18 +461,21 @@ describe("search_terms", () => {
 
   it("answers from the dense arm alone when the FTS table is missing", async () => {
     await tenv.DB.exec("DROP TABLE terms_fts");
-    const res = await searchTerms(
-      tenv.DB,
-      denseDeps([{ id: "term_hsbc_octopus", score: 0.8 }]),
-      { query: "octopus", as_of: "2026-11-01" },
-    );
-    expect(res.ok).toBe(true);
-    await tenv.DB.exec(
-      "CREATE VIRTUAL TABLE terms_fts USING fts5 " +
-        "(term_id UNINDEXED, doc, tokenize = 'unicode61')",
-    );
-    if (!res.ok || !("records" in res)) return;
-    expect(res.records.map((r) => r.id)).toEqual(["term_hsbc_octopus"]);
+    try {
+      const res = await searchTerms(
+        tenv.DB,
+        denseDeps([{ id: "term_hsbc_octopus", score: 0.8 }]),
+        { query: "octopus", as_of: "2026-11-01" },
+      );
+      expect(res.ok).toBe(true);
+      if (!res.ok || !("records" in res)) return;
+      expect(res.records.map((r) => r.id)).toEqual(["term_hsbc_octopus"]);
+    } finally {
+      await tenv.DB.exec(
+        "CREATE VIRTUAL TABLE terms_fts USING fts5 " +
+          "(term_id UNINDEXED, doc, tokenize = 'unicode61')",
+      );
+    }
   });
 
   const insertFamilyTerm = (
@@ -806,7 +809,6 @@ describe("search_terms", () => {
     if (!res.ok || !("records" in res)) return;
     const row = res.records.find((r) => r.id === "term_hsbc_register");
     expect(row).toBeDefined();
-    // A gloss-carried hit arrives via the lexical arm — similarity null.
     expect(row?.similarity).toBeNull();
   });
 
@@ -833,7 +835,6 @@ describe("search_terms", () => {
       as_of: "2026-11-01",
     });
     const texts = embed.mock.calls[0][0];
-    // alias_cards: 滙豐Red -> the card's name; alias_tags: 淘寶 -> tag.
     expect(texts[0]).toContain("hsbc red");
     expect(texts[0]).toContain("online");
   });
@@ -846,26 +847,29 @@ describe("search_terms", () => {
 
   it("degrades to the raw query with a logged error when the gloss lookup fails", async () => {
     await tenv.DB.exec("DROP TABLE search_glosses");
-    const embed = vi.fn(() => Promise.resolve([[0.5, 0.5]]));
-    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-    const res = await searchTerms(
-      tenv.DB,
-      denseDeps([{ id: "term_hsbc_octopus", score: 0.8 }], { embed }),
-      { query: "octopus", as_of: "2026-11-01" },
-    );
-    expect(res.ok).toBe(true);
-    expect(spy).toHaveBeenCalledWith(
-      "search_terms: query expansion failed",
-      expect.any(Error),
-    );
-    spy.mockRestore();
-    expect(embed).toHaveBeenCalledWith(["octopus"]);
-    await tenv.DB.exec(
-      "CREATE TABLE IF NOT EXISTS search_glosses " +
-        "(surface TEXT PRIMARY KEY, gloss TEXT NOT NULL)",
-    );
-    if (!res.ok || !("records" in res)) return;
-    expect(res.records.map((r) => r.id)).toEqual(["term_hsbc_octopus"]);
+    try {
+      const embed = vi.fn(() => Promise.resolve([[0.5, 0.5]]));
+      const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const res = await searchTerms(
+        tenv.DB,
+        denseDeps([{ id: "term_hsbc_octopus", score: 0.8 }], { embed }),
+        { query: "octopus", as_of: "2026-11-01" },
+      );
+      expect(res.ok).toBe(true);
+      expect(spy).toHaveBeenCalledWith(
+        "search_terms: query expansion failed",
+        expect.any(Error),
+      );
+      spy.mockRestore();
+      expect(embed).toHaveBeenCalledWith(["octopus"]);
+      if (!res.ok || !("records" in res)) return;
+      expect(res.records.map((r) => r.id)).toEqual(["term_hsbc_octopus"]);
+    } finally {
+      await tenv.DB.exec(
+        "CREATE TABLE IF NOT EXISTS search_glosses " +
+          "(surface TEXT PRIMARY KEY, gloss TEXT NOT NULL)",
+      );
+    }
   });
 
   it("passes the expanded query to the reranker", async () => {
@@ -889,6 +893,29 @@ describe("search_terms", () => {
       expect.stringContaining("register"),
       expect.any(Array),
     );
+  });
+
+  it("ignores a curated surface shorter than two characters", async () => {
+    await tenv.DB.prepare(
+      "INSERT INTO search_glosses (surface, gloss) VALUES ('費', 'fee')",
+    ).run();
+    const embed = vi.fn(() => Promise.resolve([[0.5, 0.5]]));
+    await searchTerms(tenv.DB, denseDeps([], { embed }), { query: "年費" });
+    expect(embed).toHaveBeenCalledWith(["年費"]);
+  });
+
+  it("echoes the raw query, never the expanded text", async () => {
+    await tenv.DB.prepare(
+      "INSERT INTO search_glosses (surface, gloss) " +
+        "VALUES ('登記', 'register registration')",
+    ).run();
+    const res = await searchTerms(tenv.DB, denseDeps([]), {
+      query: "要唔要事先登記",
+      as_of: "2026-11-01",
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.query).toBe("要唔要事先登記");
   });
 });
 

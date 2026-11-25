@@ -618,15 +618,27 @@ async function hydrateTerms(
   };
 }
 
-// ADR 0021: the cross-encoder reorders already-validated rows, never the
-// set itself. Same posture as the lexical arm (ADR 0018) — a failed or
-// missing arm degrades to the fused order with a logged error.
-// ADR 0023: curated surfaces contained in the caller's query contribute
-// English retrieval tokens to both arms — a Cantonese query meets English
-// term text. Three sources: search_glosses rows, card aliases (resolve to
-// the card's name), and tag aliases (resolve to the tag id + label). Same
-// optional-augmentation posture as the lexical arm (ADR 0018 §5): a failed
-// lookup degrades to the raw query with a logged error, never an error.
+function expansionTokens(
+  sources: readonly (readonly [string, string])[],
+  normalizedQuery: string,
+): string[] {
+  const extra = new Set<string>();
+  const sorted = [...sources].sort((a, b) =>
+    a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0,
+  );
+  for (const [surface, english] of sorted) {
+    const s = normalizeText(surface);
+    if ([...s].length < 2 || !normalizedQuery.includes(s)) continue;
+    for (const tok of english.toLowerCase().split(/\s+/)) {
+      if (tok) extra.add(tok);
+    }
+  }
+  return [...extra];
+}
+
+// ADR 0023: curated surfaces in the caller's query contribute English
+// retrieval tokens. Same posture as the lexical arm (ADR 0018 §5) — a
+// failed lookup degrades to the raw query with a logged error.
 async function expandQueryOrOriginal(
   db: D1Database,
   query: string,
@@ -635,44 +647,40 @@ async function expandQueryOrOriginal(
     const [glosses, cardAliases, tagAliases] = await db.batch([
       db.prepare("SELECT surface, gloss FROM search_glosses"),
       db.prepare(
-        "SELECT ac.alias_text AS surface, c.name AS en " +
+        "SELECT ac.alias_text AS surface, c.name AS card_name " +
           "FROM alias_cards ac JOIN cards c ON c.id = ac.card_id",
       ),
       db.prepare(
-        "SELECT at.alias_text AS surface, t.id AS tid, t.label AS lbl " +
+        "SELECT at.alias_text AS surface, t.id AS tag_id, t.label " +
           "FROM alias_tags at JOIN tags t ON t.id = at.tag_id",
       ),
     ]);
-    const haystack = query.toLowerCase().replace(/\s+/g, " ");
-    const extra = new Set<string>();
-    const add = (surface: string, en: string) => {
-      const s = surface.trim().toLowerCase();
-      if (s.length < 2 || !haystack.includes(s)) return;
-      for (const tok of en.toLowerCase().split(/\s+/)) {
-        if (tok) extra.add(tok);
-      }
-    };
-    for (const row of glosses.results as { surface: string; gloss: string }[]) {
-      add(row.surface, row.gloss);
-    }
-    for (const row of cardAliases.results as { surface: string; en: string }[]) {
-      add(row.surface, row.en);
-    }
-    for (const row of tagAliases.results as {
-      surface: string;
-      tid: string;
-      lbl: string;
-    }[]) {
-      add(row.surface, `${row.tid} ${row.lbl}`);
-    }
-    if (extra.size === 0) return query;
-    return `${query} ${[...extra].join(" ")}`;
+    const sources = [
+      ...(glosses.results as { surface: string; gloss: string }[]).map(
+        (r) => [r.surface, r.gloss] as const,
+      ),
+      ...(cardAliases.results as { surface: string; card_name: string }[]).map(
+        (r) => [r.surface, r.card_name] as const,
+      ),
+      ...(tagAliases.results as {
+        surface: string;
+        tag_id: string;
+        label: string;
+      }[]).map((r) => [r.surface, `${r.tag_id} ${r.label}`] as const),
+    ];
+    const extra = expansionTokens(sources, normalizeText(query));
+    return extra.length === 0 ? query : `${query} ${extra.join(" ")}`;
   } catch (e) {
     console.error("search_terms: query expansion failed", e);
+    // audit-allow(ERR-01): expansion is optional augmentation — the raw
+    // query is still a valid pre-0023 request (ADR 0023 §4).
     return query;
   }
 }
 
+// ADR 0021: the cross-encoder reorders already-validated rows, never the
+// set itself. Same posture as the lexical arm (ADR 0018) — a failed or
+// missing arm degrades to the fused order with a logged error.
 async function rerankOrOriginal(
   deps: TermSearchDeps,
   query: string,
@@ -818,8 +826,6 @@ export async function searchTerms(
     }
   }
 
-  // ADR 0023: the expanded query feeds both retrieval arms and the
-  // reranker; expansion itself only adds retrieval tokens, never facts.
   const expanded = await expandQueryOrOriginal(db, query);
   let ranked: { order: string[]; scoreById: Map<string, number> };
   try {

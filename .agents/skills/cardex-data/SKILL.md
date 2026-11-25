@@ -18,7 +18,7 @@ pnpm export-seed   # rebuild seed/seed.sql from prod D1 — needs owner-authenti
 
 ## The snapshot
 
-`pnpm export-seed` runs `scripts/export-seed.sh`: `wrangler d1 export --remote --no-schema` restricted to the 12 facts tables, then prepends `DELETE FROM` for every table (children before parents) and appends `seed/fixtures.sql` — local-dev rows for `reports`/`proposals`, which are never exported (quarantined submissions + audit trail). Idempotent: clears and re-inserts. `term_index_dirty` is ops state — never dumped, cleared on reload ([ADR 0015](../../../docs/adr/0015-term-index-sync.md)). The committed file carries no date stamp, so diff noise means real drift.
+`pnpm export-seed` runs `scripts/export-seed.sh`: `wrangler d1 export --remote --no-schema` restricted to the 13 facts tables, then prepends `DELETE FROM` for every table (children before parents) and appends `seed/fixtures.sql` — local-dev rows for `reports`/`proposals`, which are never exported (quarantined submissions + audit trail). Idempotent: clears and re-inserts. `term_index_dirty` is ops state — never dumped, cleared on reload ([ADR 0015](../../../docs/adr/0015-term-index-sync.md)). The committed file carries no date stamp, so diff noise means real drift.
 
 ## Facts-integrity gate
 

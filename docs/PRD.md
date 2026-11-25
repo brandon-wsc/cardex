@@ -1,6 +1,6 @@
 # Cardex — PRD
 
-Status: Draft v0.6 · Owner: Brandon · Last updated: 2026-11-23
+Status: Draft v0.6 · Owner: Brandon · Last updated: 2026-11-25
 
 Cardex is a pair: a **playbook** that teaches a personal agent how to reason about Hong Kong credit cards, and a **facts backend** — a Cloudflare Worker in `packages/mcp-worker`, a public remote MCP endpoint backed by D1. The playbook ships in `skills/cardex` ([ADR 0001](adr/0001-product-shape.md)); this document specifies the backend and its contract. Query data is a generated export of the prod D1 facts in `seed/seed.sql` — verified rows carry a real `source_url` and `last_verified_at`; rows still being researched are flagged `illustrative` and must not be cited as issuer terms.
 
@@ -64,7 +64,7 @@ Language is in [`CONTEXT.md`](../CONTEXT.md). This section is the v1 data model;
 
 ### 3.4 Language of facts
 
-Fact fields are English-canonical ([ADR 0003](adr/0003-facts-language.md)). Non-English coverage lives in the lookup layer: `aliases` maps zh merchant, nickname, and spend-word text to tags and cards; `ISSUER_ALIASES`/`NETWORK_ALIASES` map zh issuer and network names; `term_merchants` holds one row per known name form of a whitelist member. The caller renders the end-user's language — payloads stay English.
+Fact fields are English-canonical ([ADR 0003](adr/0003-facts-language.md)). Non-English coverage lives in the lookup layer: `aliases` maps zh merchant, nickname, and spend-word text to tags and cards; `ISSUER_ALIASES`/`NETWORK_ALIASES` map zh issuer and network names; `term_merchants` holds one row per known name form of a whitelist member; `search_glosses` maps zh surfaces to English retrieval tokens for `search_terms` ([ADR 0023](adr/0023-search-terms-query-expansion.md)). The caller renders the end-user's language — payloads stay English.
 
 ### 3.2 What a rate does not include
 
