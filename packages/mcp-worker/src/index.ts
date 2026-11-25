@@ -277,7 +277,11 @@ function handleMcp(
   }
   const mcp = createMcpHandler(
     () =>
-      buildServer(env.DB, termSearchDeps(env), cardSearchDeps(env), usage),
+      buildServer(
+        env.DB,
+        { terms: termSearchDeps(env), cards: cardSearchDeps(env) },
+        usage,
+      ),
     {
       route: "/mcp",
     },
@@ -318,8 +322,7 @@ async function handleMaintainer(
     () =>
       buildMaintainerServer(
         env.DB,
-        termSearchDeps(env),
-        cardSearchDeps(env),
+        { terms: termSearchDeps(env), cards: cardSearchDeps(env) },
         usage,
       ),
     {

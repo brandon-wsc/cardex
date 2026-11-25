@@ -182,6 +182,31 @@ describe("search_cards", () => {
     expect(res.dropped_ids).toEqual(["card_scb_simply"]);
   });
 
+  it("scopes tag_id through the as_of window — an expired tagged rate does not count", async () => {
+    // card_scb_simply's only dining rate ended before the window; its live
+    // overseas rate must not rescue it — scope and window AND on the same
+    // rate row, same as lookup_rates.
+    await tenv.DB.prepare(
+      "INSERT INTO rates (id, card_id, kind, value, unit, source_url, " +
+        "last_verified_at, effective_from, effective_to) VALUES " +
+        "('rate_scb_dead_dining', 'card_scb_simply', 'rebate_percent', 9, " +
+        "'percent', 'https://example.invalid/cardex-seed/dead', " +
+        "'2026-10-01', '2026-01-01', '2026-03-31')",
+    ).run();
+    await tenv.DB.prepare(
+      "INSERT INTO rate_tags (rate_id, tag_id) VALUES " +
+        "('rate_scb_dead_dining', 'dining')",
+    ).run();
+    const res = await searchCards(
+      tenv.DB,
+      cardDeps([{ id: "card_scb_simply", score: 0.9 }]),
+      { query: "食飯卡", tag_id: "dining", as_of: "2026-11-01" },
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.dropped_ids).toEqual(["card_scb_simply"]);
+  });
+
   it("drops a card whose rates are all out-of-window under as_of", async () => {
     await tenv.DB.prepare(
       "INSERT INTO cards (id, name, issuer, network) VALUES " +

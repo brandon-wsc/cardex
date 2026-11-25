@@ -8,7 +8,7 @@ import {
   strictInput,
   trackServerTools,
 } from "./server.js";
-import type { CardSearchDeps, TermSearchDeps } from "./query.js";
+import type { SearchDeps } from "./server.js";
 import type { ToolUsage } from "./usage.js";
 
 const patch = strictInput({
@@ -27,8 +27,7 @@ const patch = strictInput({
 // reviewed through /admin, never exposed to the maintenance agent.
 export function buildMaintainerServer(
   db: D1Database,
-  searchDeps: TermSearchDeps | null = null,
-  cardDeps: CardSearchDeps | null = null,
+  deps: SearchDeps = {},
   usage?: ToolUsage,
 ): McpServer {
   const server = new McpServer({
@@ -36,7 +35,7 @@ export function buildMaintainerServer(
     version: "0.0.1",
   });
   trackServerTools(server, usage);
-  registerReadTools(server, db, searchDeps, cardDeps);
+  registerReadTools(server, db, deps);
 
   server.registerTool(
     "propose_change",

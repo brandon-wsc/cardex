@@ -54,25 +54,31 @@ export const TERM_RERANK_MODEL = "@cf/baai/bge-reranker-base";
 // ADR 0014: wire the deployed bindings into the injected deps the query
 // layer uses — a missing binding (or a test calling with no deps) makes the
 // tool answer search_unavailable rather than guess at a fallback.
+function bgeEmbed(ai: Ai) {
+  return async (texts: string[]) => {
+    const out = await ai.run(TERM_SEARCH_MODEL, { text: texts });
+    if (!("data" in out) || !out.data) {
+      throw new Error("bge-m3 returned no embedding data");
+    }
+    return out.data;
+  };
+}
+
+// ADR 0024: card docs share this index. $ne (not "term") keeps pre-0024
+// vectors — which carry no doc_kind — eligible while excluding card docs;
+// hydration re-verifies doc_kind regardless.
+const TERM_ARM_FILTER = { doc_kind: { $ne: "card" } };
+
 export function termSearchDeps(env: Env): TermSearchDeps | null {
   if (!env.AI || !env.TERMS_INDEX) return null;
   const ai = env.AI;
   const index = env.TERMS_INDEX;
   return {
-    embed: async (texts) => {
-      const out = await ai.run(TERM_SEARCH_MODEL, { text: texts });
-      if (!("data" in out) || !out.data) {
-        throw new Error("bge-m3 returned no embedding data");
-      }
-      return out.data;
-    },
+    embed: bgeEmbed(ai),
     queryIndex: async (vector, topK) => {
       const res = await index.query(vector, {
         topK,
-        // ADR 0024: card docs share this index. $ne (not "term") keeps
-        // pre-0024 vectors — which carry no doc_kind — eligible while
-        // excluding card docs from the term top-k; hydration re-verifies.
-        filter: { doc_kind: { $ne: "card" } },
+        filter: TERM_ARM_FILTER,
         returnMetadata: "none",
       });
       return res.matches.map((match) => ({ id: match.id, score: match.score }));
@@ -105,17 +111,14 @@ export function cardSearchDeps(env: Env): CardSearchDeps | null {
   const ai = env.AI;
   const index = env.TERMS_INDEX;
   return {
-    embed: async (texts) => {
-      const out = await ai.run(TERM_SEARCH_MODEL, { text: texts });
-      if (!("data" in out) || !out.data) {
-        throw new Error("bge-m3 returned no embedding data");
-      }
-      return out.data;
-    },
+    embed: bgeEmbed(ai),
     queryIndex: async (vector, topK, docKind) => {
       const res = await index.query(vector, {
         topK,
-        filter: { doc_kind: docKind },
+        // The term arm reuses the same $ne filter as search_terms — a
+        // strict "term" match would silently empty evidence until the
+        // first post-0024 reconcile re-embeds every term vector.
+        filter: docKind === "term" ? TERM_ARM_FILTER : { doc_kind: docKind },
         returnMetadata: "none",
       });
       return res.matches.map((match) => ({ id: match.id, score: match.score }));
@@ -130,13 +133,7 @@ export function termIndexDeps(env: Env): TermIndexDeps | null {
   const ai = env.AI;
   const index = env.TERMS_INDEX;
   return {
-    embed: async (texts) => {
-      const out = await ai.run(TERM_SEARCH_MODEL, { text: texts });
-      if (!("data" in out) || !out.data) {
-        throw new Error("bge-m3 returned no embedding data");
-      }
-      return out.data;
-    },
+    embed: bgeEmbed(ai),
     getByIds: (ids) => index.getByIds(ids),
     upsert: (vectors) => index.upsert(vectors),
     deleteByIds: (ids) => index.deleteByIds(ids),
@@ -147,12 +144,17 @@ export function termIndexDeps(env: Env): TermIndexDeps | null {
 // the maintainer surface exposes fact reads plus its own write-lite tools).
 // Every input schema is strict: an unrecognized key is an InvalidParams
 // error, never a silently stripped filter.
+export interface SearchDeps {
+  terms?: TermSearchDeps | null;
+  cards?: CardSearchDeps | null;
+}
+
 export function registerReadTools(
   server: McpServer,
   db: D1Database,
-  searchDeps: TermSearchDeps | null = null,
-  cardDeps: CardSearchDeps | null = null,
+  deps: SearchDeps = {},
 ): void {
+  const { terms: searchDeps = null, cards: cardDeps = null } = deps;
   server.registerTool(
     "lookup_rates",
     {
@@ -299,13 +301,12 @@ export function trackServerTools(
 
 export function buildServer(
   db: D1Database,
-  searchDeps: TermSearchDeps | null = null,
-  cardDeps: CardSearchDeps | null = null,
+  deps: SearchDeps = {},
   usage?: ToolUsage,
 ): McpServer {
   const server = new McpServer({ name: "cardex", version: "0.0.1" });
   trackServerTools(server, usage);
-  registerReadTools(server, db, searchDeps, cardDeps);
+  registerReadTools(server, db, deps);
 
   server.registerTool(
     "report_issue",

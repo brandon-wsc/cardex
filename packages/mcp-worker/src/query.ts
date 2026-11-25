@@ -579,16 +579,11 @@ async function rankedCandidates(
   if (!Array.isArray(vector) || vector.length === 0) {
     throw new Error("empty embedding");
   }
-  const seen = new Set<string>();
-  const order: string[] = [];
-  const scoreById = new Map<string, number>();
-  for (const hit of await deps.queryIndex(vector, topK)) {
-    if (seen.has(hit.id)) continue;
-    seen.add(hit.id);
-    order.push(hit.id);
-    scoreById.set(hit.id, hit.score);
-  }
-  return { order, scoreById };
+  const hits = dedupeHits(await deps.queryIndex(vector, topK));
+  return {
+    order: hits.map((h) => h.id),
+    scoreById: new Map(hits.map((h) => [h.id, h.score])),
+  };
 }
 
 type HydratedTerm = TermRow & { card_name: string };
@@ -616,15 +611,7 @@ async function hydrateTerms(
     )
     .bind(...params)
     .all<HydratedTerm>();
-  const byId = new Map(results.map((row) => [row.id, row]));
-  const surviving = order.flatMap((id) => {
-    const row = byId.get(id);
-    return row ? [row] : [];
-  });
-  return {
-    surviving,
-    droppedIds: order.filter((id) => !byId.has(id)),
-  };
+  return partitionHits(order, results);
 }
 
 function expansionTokens(
@@ -762,6 +749,29 @@ async function groupByClauseFamily(
   return { representatives, siblingIds };
 }
 
+function emptyPage(
+  seed: string | null,
+  page: LimitApplied,
+  query: string,
+  detail: string,
+  filters: Record<string, unknown>,
+) {
+  return {
+    ok: true as const,
+    provenance: PROVENANCE,
+    seed_as_of: seed,
+    ...page,
+    query,
+    detail,
+    filters,
+    total: 0,
+    dropped_ids: [] as string[],
+    ...(detail === "candidates"
+      ? { candidates: [] as never[] }
+      : { records: [] as never[] }),
+  };
+}
+
 function emptyTermPage(
   seed: string | null,
   page: LimitApplied,
@@ -771,19 +781,11 @@ function emptyTermPage(
   asOf: string,
 ) {
   return {
-    ok: true as const,
-    provenance: PROVENANCE,
-    seed_as_of: seed,
-    ...page,
-    query,
-    detail,
-    filters: { card_id: cardId, as_of: asOf },
-    total: 0,
+    ...emptyPage(seed, page, query, detail, {
+      card_id: cardId,
+      as_of: asOf,
+    }),
     unknown_card_id: cardId,
-    dropped_ids: [] as string[],
-    ...(detail === "candidates"
-      ? { candidates: [] as never[] }
-      : { records: [] as never[] }),
   };
 }
 
@@ -959,11 +961,14 @@ async function hydrateCards(
     params.push(...scope.issuerParams);
   }
   if (scope.tagId) {
+    // The tag must be proven by an in-window rate on it — same conjunctive
+    // scope+window as lookup_rates, so an expired tagged rate can't be
+    // rescued by an unrelated live one.
     where.push(
       "EXISTS (SELECT 1 FROM rates r JOIN rate_tags rt ON rt.rate_id = r.id " +
-        "WHERE r.card_id = c.id AND rt.tag_id = ?)",
+        `WHERE r.card_id = c.id AND rt.tag_id = ? AND ${windowContains("r.effective")})`,
     );
-    params.push(scope.tagId);
+    params.push(scope.tagId, scope.asOf, scope.asOf);
   }
   const { results } = await db
     .prepare(
@@ -972,12 +977,7 @@ async function hydrateCards(
     )
     .bind(...params)
     .all<CardRow>();
-  const byId = new Map(results.map((row) => [row.id, row]));
-  const surviving = order.flatMap((id) => {
-    const row = byId.get(id);
-    return row ? [row] : [];
-  });
-  return { surviving, droppedIds: order.filter((id) => !byId.has(id)) };
+  return partitionHits(order, results);
 }
 
 // Evidence hydration: term hits keep rank order per card; stale pointers
@@ -1019,25 +1019,14 @@ function emptyCardPage(
   issuerCanonical: string[] | null,
 ) {
   return {
-    ok: true as const,
-    provenance: PROVENANCE,
-    seed_as_of: seed,
-    ...page,
-    query,
-    detail,
-    filters: {
+    ...emptyPage(seed, page, query, detail, {
       issuer,
       issuer_canonical: issuerCanonical,
       tag_id: tagId,
       as_of: asOf,
-    },
-    total: 0,
+    }),
     unknown_tag_id: tagId,
-    dropped_ids: [] as string[],
     degraded_arms: [] as string[],
-    ...(detail === "candidates"
-      ? { candidates: [] as never[] }
-      : { records: [] as never[] }),
   };
 }
 
@@ -1070,6 +1059,19 @@ interface CardAnnResult {
 function dedupeHits<T extends { id: string }>(hits: T[]): T[] {
   const seen = new Set<string>();
   return hits.filter((h) => !seen.has(h.id) && !!seen.add(h.id));
+}
+
+// Shared hydration tail: survivors keep index rank order; any id D1
+// doesn't hand back is a dropped pointer, echoed in dropped_ids.
+function partitionHits<T extends { id: string }>(
+  order: string[],
+  rows: T[],
+): { surviving: T[]; droppedIds: string[] } {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return {
+    surviving: order.flatMap((id) => byId.get(id) ?? []),
+    droppedIds: order.filter((id) => !byId.has(id)),
+  };
 }
 
 // One embed, two ANN calls: the card arm is the hard dep (its failure

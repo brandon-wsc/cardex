@@ -135,33 +135,34 @@ const CARD_DOC_MARKS: Record<
   tags: cardIdsOnTag,
 };
 
-async function cardIdsForPatch(
+// A terms patch marks its own term doc; a cards patch can rename the
+// card_name every one of its terms embeds, so it marks them all.
+async function termIdsForPatch(
   db: D1Database,
   patch: Patch,
 ): Promise<string[]> {
-  return (await CARD_DOC_MARKS[patch.table]?.(db, patch)) ?? [];
+  if (patch.table === "terms") return [patch.id];
+  if (patch.table !== "cards") return [];
+  const { results } = await db
+    .prepare("SELECT id FROM terms WHERE card_id = ?")
+    .bind(patch.id)
+    .all<{ id: string }>();
+  return results.map((r) => r.id);
 }
 
-// ADR 0015 + 0024: a terms patch marks its own term doc; a cards patch
-// can rename the card_name every one of its terms embeds, so it marks
-// them all; and anything entering the card summary doc marks the card doc
-// via CARD_DOC_MARKS.
+// ADR 0015 + 0024: one patch can dirty both doc kinds — its own term(s)
+// and whatever card docs embed the changed row.
 async function markDirtyDocs(
   db: D1Database,
   patch: Patch,
   termIds: Set<string>,
   cardIds: Set<string>,
 ): Promise<void> {
-  if (patch.table === "terms") {
-    termIds.add(patch.id);
-  } else if (patch.table === "cards") {
-    const { results } = await db
-      .prepare("SELECT id FROM terms WHERE card_id = ?")
-      .bind(patch.id)
-      .all<{ id: string }>();
-    for (const row of results) termIds.add(row.id);
+  for (const termId of await termIdsForPatch(db, patch)) {
+    termIds.add(termId);
   }
-  for (const cardId of await cardIdsForPatch(db, patch)) {
+  for (const cardId of (await CARD_DOC_MARKS[patch.table]?.(db, patch)) ??
+    []) {
     cardIds.add(cardId);
   }
 }
