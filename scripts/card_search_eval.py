@@ -36,6 +36,7 @@ WAIVER_TEXT = {
     "conditional": "conditional annual fee waiver",
     "none_known": "no known annual fee waiver",
     "unknown": "annual fee waiver not researched",
+    "on_request": "annual fee waived on request",
 }
 TRANSLATE_PROMPT = (
     "Translate the following Hong Kong credit-card query into English. "
@@ -101,12 +102,24 @@ def load_corpus(seed_path):
 
 def card_doc(card, fee, rates, rate_tags, tags, tag_aliases, aliases):
     parts = [f'{card["name"]} {card["issuer"]} {card["network"]} credit card']
-    if fee is not None:
+    if fee is not None and not (
+        fee["fee_hkd"] is None and fee["waiver_policy"] is None
+    ):
         if fee["fee_hkd"] == 0 or fee["waiver_policy"] == "not_applicable":
             parts.append("no annual fee")
         else:
-            parts.append(f'annual fee HK${fee["fee_hkd"]:g}')
-            parts.append(WAIVER_TEXT[fee["waiver_policy"]])
+            parts.append(
+                "annual fee amount not researched"
+                if fee["fee_hkd"] is None
+                else f'annual fee HK${fee["fee_hkd"]:g}'
+            )
+            if fee["waiver_policy"] is not None:
+                parts.append(
+                    WAIVER_TEXT.get(
+                        fee["waiver_policy"],
+                        f'annual fee waiver {fee["waiver_policy"]}',
+                    )
+                )
     for rate in rates:
         label_list = [
             tags[tag_id] for tag_id in sorted(rate_tags.get(rate["id"], []))

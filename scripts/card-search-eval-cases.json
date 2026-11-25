@@ -1,4 +1,4 @@
-{"corpus_sha256":"dceaeafef178404702cb0a080eb97543dfbb523751f704a556ff0ec82d8f3b22","cases":[
+{"corpus_sha256":"6484cc1e06774a6cb0236712d71adeb2ac2f3f95b290f899ef3206575c7d8d47","cases":[
   {"id":"card-japan-trip","language":"yue","query":"去日本旅行嗰陣碌邊張卡回贈最抵？","as_of":"2026-11-25","relevant_ids":["card_hs_travel_plus","card_aeon"]},
   {"id":"card-transport","language":"yue","query":"邊張卡搭車交通費有高啲嘅回贈？","as_of":"2026-11-25","relevant_ids":["card_bea_goal","card_hsbc_everymile"]},
   {"id":"card-entertainment","language":"yue","query":"睇戲同埋唱K嗰啲娛樂使費邊張卡賺得多？","as_of":"2026-11-25","relevant_ids":["card_bea_goal","card_hs_mmpower"]},
