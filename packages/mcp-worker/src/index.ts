@@ -440,18 +440,18 @@ export default {
     );
     const deps = termIndexDeps(env);
     if (!deps) {
-      console.log("term-index reconcile: bindings absent — skipping");
+      console.log("search-index reconcile: bindings absent — skipping");
       return;
     }
     ctx.waitUntil(
       reconcileSearchIndex(env.DB, deps)
         .then((r) =>
-          console.log("term-index reconcile:", JSON.stringify(r)),
+          console.log("search-index reconcile:", JSON.stringify(r)),
         )
         // audit-allow(ERR-03): a scheduled handler has no caller — a throw
         // leaves the dirty marks for the next tick, and logs+traces are the
         // alert channel.
-        .catch((e) => console.error("term-index reconcile failed:", e)),
+        .catch((e) => console.error("search-index reconcile failed:", e)),
     );
   },
 } satisfies ExportedHandler<Env>;

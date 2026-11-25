@@ -16,7 +16,7 @@ import {
 } from "./term-index-sync";
 import type { TermIndexDeps } from "./term-index-sync";
 
-// Specs for the scheduled term-index reconcile (ADR 0015): dirty marks are
+// Specs for the scheduled search-index reconcile (ADR 0015 + 0024): dirty marks are
 // the delete record, the embed_hash sweep is the insert/update reconciler,
 // and a failed run keeps its marks for the next cron tick. Deps are injected
 // fakes — no billable AI or Vectorize calls in tests.

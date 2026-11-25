@@ -37,13 +37,13 @@ flowchart LR
     SC -->|NDJSON upsert / delete list| VX
     SC -->|read terms| D1
     SCHED -->|embed + upsert / deleteByIds| VX
-    AP -->|term_index_dirty<br/>same atomic batch| D1
+    AP -->|search_index_dirty<br/>same atomic batch| D1
     SCHED -->|drain marks +<br/>embed_hash sweep| D1
 ```
 
 Two write paths exist; they never meet in a request:
 
-- **Facts** — maintainer proposes → owner approves in `/admin` → `decideProposal` applies patches to D1 (and marks `term_index_dirty` in the same batch). The only path that changes truth.
+- **Facts** — maintainer proposes → owner approves in `/admin` → `decideProposal` applies patches to D1 (and marks `search_index_dirty` in the same batch). The only path that changes truth.
 - **Index** — `scheduled()` reconciles every 15 min from D1; owner can also run `term_search_index.py` → `wrangler vectorize upsert` / `delete-vectors`. Derived, rebuildable, pointers only.
 
 ## 2. Read path — `search_terms` request
@@ -139,7 +139,7 @@ sequenceDiagram
     participant VX as cardex-terms
 
     O->>AP: approve proposal (×10 back-to-back)
-    AP->>DB: apply patches + INSERT OR REPLACE into term_index_dirty<br/>(same atomic batch — marks exist iff facts do)
+    AP->>DB: apply patches + INSERT OR REPLACE into search_index_dirty<br/>(same atomic batch — marks exist iff facts do)
     Note over CRON: fires on interval —<br/>10 approvals coalesce into one run
     CRON->>VX: deleteByIds for dirty ids absent from D1
     CRON->>VX: getByIds(all live ids) → compare embed_hash
