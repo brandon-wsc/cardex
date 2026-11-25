@@ -16,7 +16,7 @@ import {
   termSearchDeps,
 } from "./server.js";
 import { rebuildTermsFts } from "./term-fts.js";
-import { reconcileTermIndex } from "./term-index-sync.js";
+import { reconcileSearchIndex } from "./term-index-sync.js";
 import {
   beginUsage,
   parseMcpBody,
@@ -424,9 +424,10 @@ export default {
     }
   },
 
-  // ADR 0015: drain term_index_dirty (deletes) and sweep stored embed_hash
-  // (inserts/updates). Missing bindings skip the run — search_terms fails
-  // closed the same way, and a cron crash-loop helps nobody.
+  // ADR 0015 + 0024: drain doc_index_dirty (deletes) and sweep stored
+  // embed_hash (inserts/updates) across term and card docs. Missing
+  // bindings skip the run — search fails closed the same way, and a cron
+  // crash-loop helps nobody.
   scheduled(
     _controller: ScheduledController,
     env: Env,
@@ -443,7 +444,7 @@ export default {
       return;
     }
     ctx.waitUntil(
-      reconcileTermIndex(env.DB, deps)
+      reconcileSearchIndex(env.DB, deps)
         .then((r) =>
           console.log("term-index reconcile:", JSON.stringify(r)),
         )

@@ -69,6 +69,68 @@ async function specForTable(
   };
 }
 
+const patchStr = (v: Scalar | undefined): string | null =>
+  typeof v === "string" ? v : null;
+
+async function cardIdFromOwnedRow(
+  db: D1Database,
+  patch: Patch,
+): Promise<string[]> {
+  const fromSet = patchStr(patch.set?.card_id);
+  if (fromSet) return [fromSet];
+  const row = await db
+    .prepare(`SELECT card_id FROM ${patch.table} WHERE id = ?`)
+    .bind(patch.id)
+    .first<{ card_id: string }>();
+  return row ? [row.card_id] : [];
+}
+
+// ADR 0024: which cards does a patch's doc text touch? The card summary
+// doc embeds the card row itself, its fee and waiver, its rate values on
+// tag labels, and its alias_cards surfaces — so a patch on any of those
+// tables marks the owning card(s). Lookups run while the patch batch is
+// still unapplied, so deletes see their rows before they vanish.
+const CARD_DOC_MARKS: Record<
+  string,
+  (db: D1Database, patch: Patch) => Promise<string[]>
+> = {
+  cards: (_db, patch) => Promise.resolve([patch.id]),
+  card_fees: cardIdFromOwnedRow,
+  rates: cardIdFromOwnedRow,
+  rate_tags: async (db, patch) => {
+    const rateId = patchStr(patch.key?.rate_id) ?? patchStr(patch.set?.rate_id);
+    if (!rateId) return [];
+    const row = await db
+      .prepare("SELECT card_id FROM rates WHERE id = ?")
+      .bind(rateId)
+      .first<{ card_id: string }>();
+    return row ? [row.card_id] : [];
+  },
+  alias_cards: (_db, patch) => {
+    const cardId =
+      patchStr(patch.key?.card_id) ?? patchStr(patch.set?.card_id);
+    return Promise.resolve(cardId ? [cardId] : []);
+  },
+  // A tag's label is embedded in every card doc carrying a rate on it.
+  tags: async (db, patch) => {
+    const { results } = await db
+      .prepare(
+        "SELECT DISTINCT r.card_id FROM rates r " +
+          "JOIN rate_tags rt ON rt.rate_id = r.id WHERE rt.tag_id = ?",
+      )
+      .bind(patch.id)
+      .all<{ card_id: string }>();
+    return results.map((r) => r.card_id);
+  },
+};
+
+async function cardIdsForPatch(
+  db: D1Database,
+  patch: Patch,
+): Promise<string[]> {
+  return (await CARD_DOC_MARKS[patch.table]?.(db, patch)) ?? [];
+}
+
 type Failure = { ok: false; error: string; detail?: string };
 
 const fail = (error: string, detail?: string): Failure => ({
@@ -691,11 +753,15 @@ export async function decideProposal(
   const statements: { sql: string; params: Scalar[] }[] = [];
   const inserted = new Set<string>();
   const deleted = new Set<string>();
-  // ADR 0015: patches that can change an embedded term document queue the
-  // affected term ids — a terms patch marks its own id; a cards patch can
-  // rename the card_name every one of its terms embeds, so it marks them
-  // all. Marks land in the same batch, so they exist iff the facts do.
+  // ADR 0015 + 0024: patches that can change an embedded document queue
+  // the affected doc ids — a terms patch marks its own term; a cards
+  // patch can rename the card_name every one of its terms embeds, so it
+  // marks them all; and anything entering the card summary doc (the card
+  // itself, its fees, rates, rate-tag links, card aliases, or a tag's
+  // label) marks the card doc. Marks land in the same batch, so they
+  // exist iff the facts do.
   const dirtyTermIds = new Set<string>();
+  const dirtyCardIds = new Set<string>();
   const prepared: D1PreparedStatement[] = [];
   try {
     for (const [i, raw] of rawPatches.entries()) {
@@ -741,6 +807,9 @@ export async function decideProposal(
           .all<{ id: string }>();
         for (const row of results) dirtyTermIds.add(row.id);
       }
+      for (const cardId of await cardIdsForPatch(db, patch)) {
+        dirtyCardIds.add(cardId);
+      }
       statements.push(...patchStatements(patch, spec));
     }
 
@@ -750,18 +819,23 @@ export async function decideProposal(
         return params.length ? stmt.bind(...params) : stmt;
       }),
     );
-    for (const termId of dirtyTermIds) {
-      prepared.push(
-        db
-          .prepare(
-            "INSERT OR REPLACE INTO term_index_dirty (term_id, queued_at) " +
-              "VALUES (?, ?)",
-          )
-          // queued_at carries `iso#uuid`: two approvals of the same term can
-          // share a millisecond timestamp, and the reconcile drains marks by
-          // exact value — a unique token keeps an in-flight re-mark safe.
-          .bind(termId, `${now}#${crypto.randomUUID()}`),
-      );
+    for (const [kind, ids] of [
+      ["term", dirtyTermIds],
+      ["card", dirtyCardIds],
+    ] as const) {
+      for (const docId of ids) {
+        prepared.push(
+          db
+            .prepare(
+              "INSERT OR REPLACE INTO doc_index_dirty (doc_kind, doc_id, queued_at) " +
+                "VALUES (?, ?, ?)",
+            )
+            // queued_at carries `iso#uuid`: two approvals of the same doc can
+            // share a millisecond timestamp, and the reconcile drains marks by
+            // exact value — a unique token keeps an in-flight re-mark safe.
+            .bind(kind, docId, `${now}#${crypto.randomUUID()}`),
+        );
+      }
     }
     prepared.push(
       db

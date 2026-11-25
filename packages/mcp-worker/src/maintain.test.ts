@@ -1256,30 +1256,34 @@ describe("decideProposal", () => {
   });
 });
 
-// ADR 0015: an approved patch that can change an embedded term document
-// ("card_name kind text") — or delete the term — lands a term_index_dirty
-// row in the same atomic batch as the facts write; the scheduled reconcile
-// drains them. Marks form a set (primary-key dedupe), and a failed apply
-// leaves none behind.
-describe("decideProposal term-index dirty marks", () => {
-  const dirtyIds = async () => {
+// ADR 0015 + 0024: an approved patch that can change an embedded document
+// — a term's "card_name kind text" or a card's summary doc — lands a
+// doc_index_dirty row (doc_kind, doc_id) in the same atomic batch as the
+// facts write; the scheduled reconcile drains them. Marks form a set
+// (primary-key dedupe), and a failed apply leaves none behind.
+describe("decideProposal index dirty marks", () => {
+  const dirtyIds = async (kind: "term" | "card" = "term") => {
     const { results } = await tenv.DB
-      .prepare("SELECT term_id FROM term_index_dirty ORDER BY term_id")
-      .all<{ term_id: string }>();
-    return results.map((r) => r.term_id);
+      .prepare(
+        "SELECT doc_id FROM doc_index_dirty WHERE doc_kind = ? ORDER BY doc_id",
+      )
+      .bind(kind)
+      .all<{ doc_id: string }>();
+    return results.map((r) => r.doc_id);
   };
 
   const dirtyRow = async (id: string) => {
     const { results } = await tenv.DB
       .prepare(
-        "SELECT term_id, queued_at FROM term_index_dirty WHERE term_id = ?",
+        "SELECT doc_id, queued_at FROM doc_index_dirty " +
+          "WHERE doc_kind = 'term' AND doc_id = ?",
       )
       .bind(id)
-      .all<{ term_id: string; queued_at: string }>();
+      .all<{ doc_id: string; queued_at: string }>();
     return results[0];
   };
 
-  it("queues the touched term ids into term_index_dirty in the same atomic batch", async () => {
+  it("queues the touched term ids into doc_index_dirty in the same atomic batch", async () => {
     const res = await decideProposal(tenv.DB, "prop_seed_001", {
       decision: "approve",
       decided_by: "owner@cardex.dev",
@@ -1288,7 +1292,7 @@ describe("decideProposal term-index dirty marks", () => {
     expect(await dirtyIds()).toEqual(["term_dbs_quota"]);
   });
 
-  it("queues every term of a card whose row was patched", async () => {
+  it("queues every term of a card whose row was patched, plus the card doc itself", async () => {
     const proposed = await proposeChange(tenv.DB, {
       summary: "rename HSBC Red",
       evidence_url: "https://example.invalid/evidence",
@@ -1309,12 +1313,14 @@ describe("decideProposal term-index dirty marks", () => {
       decided_by: "owner@cardex.dev",
     });
     expect(res.ok).toBe(true);
-    expect(await dirtyIds()).toEqual([
+    expect(await dirtyIds("term")).toEqual([
       "term_hsbc_dining_cap",
       "term_hsbc_merchant_list",
       "term_hsbc_octopus",
       "term_hsbc_register",
     ]);
+    // The card doc embeds the card's own name — it goes stale too.
+    expect(await dirtyIds("card")).toEqual(["card_hsbc_red"]);
   });
 
   it("marks a term whose patch deletes it — the reconcile reads that as deleteByIds", async () => {
@@ -1351,14 +1357,14 @@ describe("decideProposal term-index dirty marks", () => {
     expect(results[0].n).toBe(0);
   });
 
-  it("refuses a proposal that tries to patch term_index_dirty itself", async () => {
+  it("refuses a proposal that tries to patch doc_index_dirty itself", async () => {
     const proposed = await proposeChange(tenv.DB, {
       summary: "ops state is not a facts table",
       evidence_url: "https://example.invalid/evidence",
       patches: [
         {
           op: "update" as const,
-          table: "term_index_dirty",
+          table: "doc_index_dirty",
           id: "term_dbs_quota",
           set: { queued_at: "backdated" },
         },
@@ -1368,11 +1374,115 @@ describe("decideProposal term-index dirty marks", () => {
     if (proposed.ok) return;
     expect(proposed.error).toBe("invalid_patch");
     expect(proposed.detail).toContain(
-      "'term_index_dirty' is outside the patchable facts whitelist",
+      "'doc_index_dirty' is outside the patchable facts whitelist",
     );
   });
 
-  it("leaves term_index_dirty empty when no patch touches terms or cards", async () => {
+  it("leaves doc_index_dirty empty when no patch touches an embedded doc", async () => {
+    const proposed = await proposeChange(tenv.DB, {
+      summary: "add a retrieval gloss",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "insert" as const,
+          table: "search_glosses",
+          id: "登記",
+          set: { surface: "登記", gloss: "register registration" },
+        },
+      ],
+    });
+    expect(proposed.ok).toBe(true);
+    if (!proposed.ok) return;
+
+    const res = await decideProposal(tenv.DB, proposed.proposal_id, {
+      decision: "approve",
+      decided_by: "owner@cardex.dev",
+    });
+    expect(res.ok).toBe(true);
+    expect(await dirtyIds("term")).toEqual([]);
+    expect(await dirtyIds("card")).toEqual([]);
+  });
+
+  it("marks the card doc when a rate row is patched — its text embeds the rate", async () => {
+    const proposed = await proposeChange(tenv.DB, {
+      summary: "bump the HSBC dining rate",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "update" as const,
+          table: "rates",
+          id: "rate_hsbc_dining",
+          set: { value: 9 },
+        },
+      ],
+    });
+    expect(proposed.ok).toBe(true);
+    if (!proposed.ok) return;
+
+    const res = await decideProposal(tenv.DB, proposed.proposal_id, {
+      decision: "approve",
+      decided_by: "owner@cardex.dev",
+    });
+    expect(res.ok).toBe(true);
+    expect(await dirtyIds("card")).toEqual(["card_hsbc_red"]);
+    expect(await dirtyIds("term")).toEqual([]);
+  });
+
+  it("marks the card doc when a fee row is patched", async () => {
+    const proposed = await proposeChange(tenv.DB, {
+      summary: "update the HSBC annual fee",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "update" as const,
+          table: "card_fees",
+          id: "fee_hsbc_red_annual",
+          set: { fee_hkd: 1500 },
+        },
+      ],
+    });
+    expect(proposed.ok).toBe(true);
+    if (!proposed.ok) return;
+
+    const res = await decideProposal(tenv.DB, proposed.proposal_id, {
+      decision: "approve",
+      decided_by: "owner@cardex.dev",
+    });
+    expect(res.ok).toBe(true);
+    expect(await dirtyIds("card")).toEqual(["card_hsbc_red"]);
+  });
+
+  it("marks the card doc when a card alias is added", async () => {
+    const proposed = await proposeChange(tenv.DB, {
+      summary: "add a Red card nickname",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "insert" as const,
+          table: "aliases",
+          id: "紅卡",
+          set: { text: "紅卡" },
+        },
+        {
+          op: "insert" as const,
+          table: "alias_cards",
+          id: "紅卡",
+          set: { alias_text: "紅卡", card_id: "card_hsbc_red" },
+        },
+      ],
+    });
+    expect(proposed.ok).toBe(true);
+    if (!proposed.ok) return;
+
+    const res = await decideProposal(tenv.DB, proposed.proposal_id, {
+      decision: "approve",
+      decided_by: "owner@cardex.dev",
+    });
+    expect(res.ok).toBe(true);
+    expect(await dirtyIds("card")).toEqual(["card_hsbc_red"]);
+  });
+
+  it("marks every card with a rate on a relabelled tag — the label is embedded", async () => {
     const proposed = await proposeChange(tenv.DB, {
       summary: "relabel the dining tag",
       evidence_url: "https://example.invalid/evidence",
@@ -1393,7 +1503,11 @@ describe("decideProposal term-index dirty marks", () => {
       decided_by: "owner@cardex.dev",
     });
     expect(res.ok).toBe(true);
-    expect(await dirtyIds()).toEqual([]);
+    expect(await dirtyIds("card")).toEqual([
+      "card_aeon",
+      "card_dbs",
+      "card_hsbc_red",
+    ]);
   });
 
   it("dedupes repeated marks for the same term id in one proposal", async () => {

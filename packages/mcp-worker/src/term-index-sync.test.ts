@@ -8,8 +8,10 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { D1Migration } from "@cloudflare/vitest-plugin";
 import worker from "./index";
 import {
+  cardDocument,
   embedHash,
-  reconcileTermIndex,
+  loadCardDocs,
+  reconcileSearchIndex,
   termDocument,
 } from "./term-index-sync";
 import type { TermIndexDeps } from "./term-index-sync";
@@ -34,7 +36,7 @@ beforeEach(async () => {
 
 interface StoredVector {
   id: string;
-  metadata: { embed_hash?: string };
+  metadata: { embed_hash?: string; doc_kind?: string };
 }
 
 function fakeIndexDeps(stored: StoredVector[] = []) {
@@ -78,22 +80,27 @@ function fakeIndexDeps(stored: StoredVector[] = []) {
   return { deps, calls, vectors };
 }
 
-const markDirty = async (...ids: string[]) => {
-  for (const id of ids) {
+const markDirty = async (
+  ...ids: (string | { kind: "term" | "card"; id: string })[]
+) => {
+  for (const entry of ids) {
+    const { kind, id } =
+      typeof entry === "string" ? { kind: "term" as const, id: entry } : entry;
     await tenv.DB
       .prepare(
-        "INSERT OR REPLACE INTO term_index_dirty (term_id, queued_at) VALUES (?, ?)",
+        "INSERT OR REPLACE INTO doc_index_dirty (doc_kind, doc_id, queued_at) " +
+          "VALUES (?, ?, ?)",
       )
-      .bind(id, "2026-11-16T00:00:00.000Z")
+      .bind(kind, id, "2026-11-16T00:00:00.000Z")
       .run();
   }
 };
 
 const dirtyIds = async () => {
   const { results } = await tenv.DB
-    .prepare("SELECT term_id FROM term_index_dirty ORDER BY term_id")
-    .all<{ term_id: string }>();
-  return results.map((r) => r.term_id);
+    .prepare("SELECT doc_id FROM doc_index_dirty ORDER BY doc_id")
+    .all<{ doc_id: string }>();
+  return results.map((r) => r.doc_id);
 };
 
 // The document and its hash must stay byte-identical with
@@ -118,14 +125,47 @@ describe("termDocument / embedHash", () => {
   });
 });
 
-describe("reconcileTermIndex", () => {
+// ADR 0024: the card document is derived text built from the card's own
+// facts — name/issuer/network, fee and waiver, rate units on tag labels,
+// and alias_cards surfaces. Byte-parity matters for the same reason as
+// termDocument: a drifted format re-embeds every card every run.
+describe("cardDocument", () => {
+  it("builds the derived summary doc for a card", async () => {
+    const cardDocs = await loadCardDocs(tenv.DB);
+    const hsbc = cardDocs.find((c) => c.id === "card_hsbc_red");
+    expect(hsbc).toBeDefined();
+    expect(cardDocument(hsbc!)).toBe(
+      "HSBC Red Credit Card HSBC visa credit card; " +
+        "annual fee HK$2000; " +
+        "annual fee waived on request; " +
+        "8% cash back on Dining; " +
+        "4% cash back on Online; " +
+        "also known as hsbc red, 滙豐Red",
+    );
+  });
+
+  it("says 'no annual fee' for a waived or zero fee", async () => {
+    const cardDocs = await loadCardDocs(tenv.DB);
+    const scb = cardDocs.find((c) => c.id === "card_scb_simply");
+    expect(cardDocument(scb!)).toContain("no annual fee");
+  });
+
+  it("keeps an unresearched fee amount honest", async () => {
+    const cardDocs = await loadCardDocs(tenv.DB);
+    const dbs = cardDocs.find((c) => c.id === "card_dbs");
+    expect(cardDocument(dbs!)).toContain("annual fee amount not researched");
+  });
+});
+
+describe("reconcileSearchIndex", () => {
   it("upserts a fresh vector for a dirty term still live in D1", async () => {
     await markDirty("term_hsbc_dining_cap");
     const { deps, calls } = fakeIndexDeps();
-    await reconcileTermIndex(tenv.DB, deps);
+    await reconcileSearchIndex(tenv.DB, deps);
     const hit = calls.upserted.find((v) => v.id === "term_hsbc_dining_cap");
     expect(hit).toBeDefined();
     expect(hit?.metadata).toMatchObject({
+      doc_kind: "term",
       card_id: "card_hsbc_red",
       kind: "cap",
       embed_hash:
@@ -137,7 +177,7 @@ describe("reconcileTermIndex", () => {
   it("deletes the vector for a dirty term gone from D1", async () => {
     await markDirty("term_ghost");
     const { deps, calls } = fakeIndexDeps();
-    await reconcileTermIndex(tenv.DB, deps);
+    await reconcileSearchIndex(tenv.DB, deps);
     expect(calls.deleted).toContain("term_ghost");
     expect(await dirtyIds()).toEqual([]);
   });
@@ -146,7 +186,7 @@ describe("reconcileTermIndex", () => {
     const { deps, calls } = fakeIndexDeps([
       { id: "term_hsbc_dining_cap", metadata: { embed_hash: "stale-hash" } },
     ]);
-    await reconcileTermIndex(tenv.DB, deps);
+    await reconcileSearchIndex(tenv.DB, deps);
     expect(calls.embedded.flat()).toContain(
       "HSBC Red Credit Card cap " +
         "Illustrative dining rebate cap of HK$300 per statement month.",
@@ -159,15 +199,18 @@ describe("reconcileTermIndex", () => {
 
   it("upserts a term the index has never seen", async () => {
     const { deps, calls } = fakeIndexDeps();
-    await reconcileTermIndex(tenv.DB, deps);
+    await reconcileSearchIndex(tenv.DB, deps);
     const { results } = await tenv.DB
       .prepare("SELECT COUNT(*) AS n FROM terms")
       .all<{ n: number }>();
-    expect(calls.upserted.map((v) => v.id)).toContain("term_hsbc_dining_cap");
-    expect(calls.upserted.length).toBe(results[0].n);
+    const termUpserts = calls.upserted.filter(
+      (v) => v.metadata.doc_kind === "term",
+    );
+    expect(termUpserts.map((v) => v.id)).toContain("term_hsbc_dining_cap");
+    expect(termUpserts.length).toBe(results[0].n);
   });
 
-  it("embeds nothing when every live term's stored hash still matches", async () => {
+  it("embeds nothing when every live doc's stored hash and doc_kind still match", async () => {
     const stored: StoredVector[] = [];
     const { results: terms } = await tenv.DB
       .prepare(
@@ -178,21 +221,34 @@ describe("reconcileTermIndex", () => {
     for (const term of terms) {
       stored.push({
         id: term.id,
-        metadata: { embed_hash: await embedHash(termDocument(term)) },
+        metadata: {
+          doc_kind: "term",
+          embed_hash: await embedHash(termDocument(term)),
+        },
+      });
+    }
+    const cardDocs = await loadCardDocs(tenv.DB);
+    for (const card of cardDocs) {
+      stored.push({
+        id: card.id,
+        metadata: {
+          doc_kind: "card",
+          embed_hash: await embedHash(cardDocument(card)),
+        },
       });
     }
     const { deps, calls } = fakeIndexDeps(stored);
-    const res = await reconcileTermIndex(tenv.DB, deps);
+    const res = await reconcileSearchIndex(tenv.DB, deps);
     expect(calls.embedded).toEqual([]);
     expect(calls.upserted).toEqual([]);
-    expect(res.unchanged).toBe(terms.length);
+    expect(res.unchanged).toBe(terms.length + cardDocs.length);
   });
 
   it("keeps the dirty rows for the next run when the embed call fails", async () => {
     await markDirty("term_hsbc_dining_cap");
     const { deps } = fakeIndexDeps();
     deps.embed = () => Promise.reject(new Error("ai down"));
-    await expect(reconcileTermIndex(tenv.DB, deps)).rejects.toThrow("ai down");
+    await expect(reconcileSearchIndex(tenv.DB, deps)).rejects.toThrow("ai down");
     expect(await dirtyIds()).toEqual(["term_hsbc_dining_cap"]);
   });
 
@@ -201,7 +257,7 @@ describe("reconcileTermIndex", () => {
     const { deps } = fakeIndexDeps();
     deps.embed = (texts) =>
       Promise.resolve(texts.slice(1).map(() => [0.1, 0.2]));
-    await expect(reconcileTermIndex(tenv.DB, deps)).rejects.toThrow(
+    await expect(reconcileSearchIndex(tenv.DB, deps)).rejects.toThrow(
       /returned \d+ vectors for \d+ texts/,
     );
     expect(await dirtyIds()).toEqual(["term_hsbc_dining_cap"]);
@@ -211,7 +267,7 @@ describe("reconcileTermIndex", () => {
     const { deps } = fakeIndexDeps();
     deps.embed = (texts) =>
       Promise.resolve(texts.map((_, i) => (i === 0 ? [0.1] : [0.1, 0.2])));
-    await expect(reconcileTermIndex(tenv.DB, deps)).rejects.toThrow(
+    await expect(reconcileSearchIndex(tenv.DB, deps)).rejects.toThrow(
       "inconsistent embedding dimensions",
     );
   });
@@ -219,7 +275,7 @@ describe("reconcileTermIndex", () => {
   it("reports what it changed", async () => {
     await markDirty("term_ghost", "term_hsbc_dining_cap");
     const { deps } = fakeIndexDeps();
-    const res = await reconcileTermIndex(tenv.DB, deps);
+    const res = await reconcileSearchIndex(tenv.DB, deps);
     expect(res.drained).toBe(2);
     expect(res.deleted).toEqual(["term_ghost"]);
     expect(res.upserted.length).toBeGreaterThan(0);
@@ -237,7 +293,7 @@ describe("reconcileTermIndex", () => {
     );
     await tenv.DB.batch(extraStmts);
     const { deps, calls } = fakeIndexDeps();
-    await reconcileTermIndex(tenv.DB, deps);
+    await reconcileSearchIndex(tenv.DB, deps);
     expect(calls.getByIdsBatches.length).toBeGreaterThan(1);
     expect(
       Math.max(...calls.getByIdsBatches.map((b) => b.length)),
@@ -248,7 +304,7 @@ describe("reconcileTermIndex", () => {
     const ghostIds = Array.from({ length: 120 }, (_, i) => `term_ghost_${i}`);
     await markDirty(...ghostIds);
     const { deps, calls } = fakeIndexDeps();
-    const res = await reconcileTermIndex(tenv.DB, deps);
+    const res = await reconcileSearchIndex(tenv.DB, deps);
     expect(res.drained).toBe(120);
     expect(calls.deleted).toHaveLength(120);
     expect(await dirtyIds()).toEqual([]);
@@ -263,18 +319,86 @@ describe("reconcileTermIndex", () => {
       if (!bumped) {
         bumped = true;
         // Simulate an in-flight proposal deleting the term after reconcile
-        // snapshotted term_index_dirty and terms.
+        // snapshotted doc_index_dirty and terms.
         await tenv.DB
           .prepare(
-            "INSERT OR REPLACE INTO term_index_dirty (term_id, queued_at) VALUES (?, ?)",
+            "INSERT OR REPLACE INTO doc_index_dirty (doc_kind, doc_id, queued_at) " +
+              "VALUES ('term', ?, ?)",
           )
           .bind("term_hsbc_dining_cap", "2026-11-16T00:05:00.000Z")
           .run();
       }
       return baseEmbed(texts);
     };
-    await reconcileTermIndex(tenv.DB, deps);
+    await reconcileSearchIndex(tenv.DB, deps);
     expect(await dirtyIds()).toEqual(["term_hsbc_dining_cap"]);
+  });
+
+  // ADR 0024: card docs bootstrap through the same sweep — a reconcile
+  // that finds no doc_kind=card vectors builds them all, no backfill
+  // procedure needed.
+  it("upserts card docs with doc_kind=card on cold start", async () => {
+    const { deps, calls } = fakeIndexDeps();
+    await reconcileSearchIndex(tenv.DB, deps);
+    const cardUpserts = calls.upserted.filter(
+      (v) => v.metadata.doc_kind === "card",
+    );
+    const cardDocs = await loadCardDocs(tenv.DB);
+    expect(cardUpserts.length).toBe(cardDocs.length);
+    const hsbc = cardUpserts.find((v) => v.id === "card_hsbc_red");
+    expect(hsbc?.metadata.card_id).toBe("card_hsbc_red");
+    expect(typeof hsbc?.metadata.embed_hash).toBe("string");
+    expect(calls.embedded.flat()).toContain(
+      "HSBC Red Credit Card HSBC visa credit card; " +
+        "annual fee HK$2000; " +
+        "annual fee waived on request; " +
+        "8% cash back on Dining; " +
+        "4% cash back on Online; " +
+        "also known as hsbc red, 滙豐Red",
+    );
+  });
+
+  it("deletes the vector for a dirty card gone from D1", async () => {
+    await markDirty({ kind: "card", id: "card_ghost" });
+    const { deps, calls } = fakeIndexDeps();
+    await reconcileSearchIndex(tenv.DB, deps);
+    expect(calls.deleted).toContain("card_ghost");
+    expect(await dirtyIds()).toEqual([]);
+  });
+
+  it("re-embeds a stored vector missing doc_kind metadata", async () => {
+    // Pre-0024 term vectors carry embed_hash but no doc_kind — the sweep
+    // treats them as stale so the first reconcile migrates them.
+    const storedHash = await embedHash(
+      "HSBC Red Credit Card cap " +
+        "Illustrative dining rebate cap of HK$300 per statement month.",
+    );
+    const { deps, calls } = fakeIndexDeps([
+      { id: "term_hsbc_dining_cap", metadata: { embed_hash: storedHash } },
+    ]);
+    await reconcileSearchIndex(tenv.DB, deps);
+    const hit = calls.upserted.find((v) => v.id === "term_hsbc_dining_cap");
+    expect(hit?.metadata.doc_kind).toBe("term");
+  });
+
+  it("re-embeds a live card whose stored embed_hash no longer matches its document", async () => {
+    const { deps, calls } = fakeIndexDeps([
+      {
+        id: "card_hsbc_red",
+        metadata: { doc_kind: "card", embed_hash: "stale-hash" },
+      },
+    ]);
+    await reconcileSearchIndex(tenv.DB, deps);
+    const hit = calls.upserted.find((v) => v.id === "card_hsbc_red");
+    expect(hit?.metadata.doc_kind).toBe("card");
+    expect(hit?.metadata.embed_hash).not.toBe("stale-hash");
+    expect(
+      calls.embedded
+        .flat()
+        .some((doc) =>
+          doc.includes("HSBC Red Credit Card HSBC visa credit card"),
+        ),
+    ).toBe(true);
   });
 });
 

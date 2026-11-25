@@ -16,7 +16,7 @@ DELETE FROM cards;
 DELETE FROM reports;
 DELETE FROM proposals;
 DELETE FROM meta;
-DELETE FROM term_index_dirty;
+DELETE FROM doc_index_dirty;
 DELETE FROM search_glosses;
 
 PRAGMA defer_foreign_keys=TRUE;
