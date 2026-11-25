@@ -817,17 +817,8 @@ export async function searchTerms(
     return fail("invalid_query", "query must be non-empty text", seed);
   }
   const detail = input.detail ?? "terms";
-  const minSimilarity = input.min_similarity;
-  if (
-    minSimilarity !== undefined &&
-    (!Number.isFinite(minSimilarity) || minSimilarity < 0 || minSimilarity > 1)
-  ) {
-    return fail(
-      "invalid_query",
-      "min_similarity must be a number between 0 and 1",
-      seed,
-    );
-  }
+  const minSimilarity = minSimilarityOrFail(input.min_similarity, seed);
+  if (typeof minSimilarity === "object") return minSimilarity;
 
   if (input.card_id !== undefined) {
     const card = await db
@@ -1050,6 +1041,134 @@ function emptyCardPage(
   };
 }
 
+type MinSimilarity = number | undefined;
+
+function minSimilarityOrFail(
+  value: number | undefined,
+  seed: string | null,
+): MinSimilarity | ReturnType<typeof fail> {
+  if (
+    value !== undefined &&
+    (!Number.isFinite(value) || value < 0 || value > 1)
+  ) {
+    return fail(
+      "invalid_query",
+      "min_similarity must be a number between 0 and 1",
+      seed,
+    );
+  }
+  return value;
+}
+
+interface CardAnnResult {
+  order: string[];
+  termOrder: string[];
+  scoreById: Map<string, number>;
+  evidenceFailed: boolean;
+}
+
+function dedupeHits<T extends { id: string }>(hits: T[]): T[] {
+  const seen = new Set<string>();
+  return hits.filter((h) => !seen.has(h.id) && !!seen.add(h.id));
+}
+
+// One embed, two ANN calls: the card arm is the hard dep (its failure
+// throws to the caller), the term arm only gathers evidence and degrades
+// to none.
+async function cardAnnHits(
+  deps: CardSearchDeps,
+  expanded: string,
+  topK: number,
+): Promise<CardAnnResult> {
+  const [vector] = await deps.embed([expanded]);
+  if (!Array.isArray(vector) || vector.length === 0) {
+    throw new Error("empty embedding");
+  }
+  const cardHitsP = deps.queryIndex(vector, topK, "card");
+  const termResultP = deps.queryIndex(vector, topK, "term").then(
+    (hits) => ({ ok: true as const, hits }),
+    (err: unknown) => ({ ok: false as const, err }),
+  );
+  const cardHits = dedupeHits(await cardHitsP);
+  const termResult = await termResultP;
+
+  const order = cardHits.map((h) => h.id);
+  const scoreById = new Map(cardHits.map((h) => [h.id, h.score]));
+  if (!termResult.ok) {
+    console.error("search_cards: evidence term-query failed", termResult.err);
+    return { order, termOrder: [], scoreById, evidenceFailed: true };
+  }
+  const termOrder = dedupeHits(termResult.hits).map((h) => h.id);
+  return { order, termOrder, scoreById, evidenceFailed: false };
+}
+
+async function shapeCardPage<E extends Record<string, unknown>>(
+  db: D1Database,
+  args: {
+    envelope: E;
+    detail: "cards" | "candidates";
+    pageCards: CardRow[];
+    scoreById: Map<string, number>;
+    evidence: Map<string, string[]>;
+  },
+) {
+  const { envelope, detail, pageCards, scoreById, evidence } = args;
+  if (detail === "candidates") {
+    return {
+      ...envelope,
+      provenance: PROVENANCE,
+      candidates: pageCards.map((card) => ({
+        card_id: card.id,
+        similarity: scoreById.get(card.id) ?? null,
+        matched_evidence: {
+          matched_term_ids: evidence.get(card.id) ?? [],
+        },
+      })),
+    };
+  }
+  const records = [];
+  for (const card of pageCards) {
+    records.push(
+      await cardRecord(
+        db,
+        card,
+        scoreById.get(card.id) ?? null,
+        evidence.get(card.id) ?? [],
+      ),
+    );
+  }
+  return {
+    ...envelope,
+    provenance: provenanceFor(
+      records.flatMap((r) => [...r.rates, ...r.fees]),
+    ),
+    records,
+  };
+}
+
+async function cardRecord(
+  db: D1Database,
+  card: CardRow,
+  similarity: number | null,
+  matchedTermIds: string[],
+) {
+  const bundle = await cardBundle(db, card);
+  const termCount = await db
+    .prepare("SELECT count(*) AS n FROM terms WHERE card_id = ?")
+    .bind(card.id)
+    .first<{ n: number }>();
+  return {
+    ...bundle,
+    similarity,
+    matched_evidence: { matched_term_ids: matchedTermIds },
+    fact_counts: {
+      rates: bundle.rates.length,
+      terms: termCount?.n ?? 0,
+      fees: bundle.fees.length,
+    },
+  };
+}
+
 // eslint-disable-next-line complexity -- request pipeline: validate → retrieve → hydrate → shape, each step linear
 export async function searchCards(
   db: D1Database,
@@ -1081,17 +1200,8 @@ export async function searchCards(
     return fail("invalid_query", "query must be non-empty text", seed);
   }
   const detail = input.detail ?? "cards";
-  const minSimilarity = input.min_similarity;
-  if (
-    minSimilarity !== undefined &&
-    (!Number.isFinite(minSimilarity) || minSimilarity < 0 || minSimilarity > 1)
-  ) {
-    return fail(
-      "invalid_query",
-      "min_similarity must be a number between 0 and 1",
-      seed,
-    );
-  }
+  const minSimilarity = minSimilarityOrFail(input.min_similarity, seed);
+  if (typeof minSimilarity === "object") return minSimilarity;
   const issuerQuery =
     input.issuer === undefined ? null : normalizeText(input.issuer);
   const issuer = issuerQuery ? resolveIssuers(issuerQuery) : null;
@@ -1126,53 +1236,16 @@ export async function searchCards(
     degraded.push("expand");
   }
 
-  const scoreById = new Map<string, number>();
-  let order: string[];
-  let termOrder: string[];
+  let ann: CardAnnResult;
   try {
-    const [vector] = await deps.embed([expanded]);
-    if (!Array.isArray(vector) || vector.length === 0) {
-      throw new Error("empty embedding");
-    }
     // eslint-disable-next-line cardex/money-math -- topK is a result count, not a money value
     const topK = Math.min(Math.max(page.limit * 4, 32), SEARCH_TOPK_CAP);
-    // One embed, two ANN calls: the card arm is the hard dep, the term
-    // arm only gathers evidence and degrades to none.
-    const cardHitsP = deps.queryIndex(vector, topK, "card");
-    const termHitsP = deps.queryIndex(vector, topK, "term").then(
-      (hits) => ({ ok: true as const, hits }),
-      (e: unknown) => ({ ok: false as const, err: e }),
-    );
-    const cardHits = await cardHitsP;
-    const termResult = await termHitsP;
-
-    const seen = new Set<string>();
-    order = [];
-    for (const hit of cardHits) {
-      if (seen.has(hit.id)) continue;
-      seen.add(hit.id);
-      order.push(hit.id);
-      scoreById.set(hit.id, hit.score);
-    }
-
-    termOrder = [];
-    if (termResult.ok) {
-      const seenTerm = new Set<string>();
-      for (const hit of termResult.hits) {
-        if (seenTerm.has(hit.id)) continue;
-        seenTerm.add(hit.id);
-        termOrder.push(hit.id);
-      }
-    } else {
-      console.error(
-        "search_cards: evidence term-query failed",
-        termResult.err,
-      );
-      degraded.push("evidence");
-    }
+    ann = await cardAnnHits(deps, expanded, topK);
   } catch {
     return fail("search_unavailable", "embed or index query failed", seed);
   }
+  if (ann.evidenceFailed) degraded.push("evidence");
+  const { order, termOrder, scoreById } = ann;
 
   // Caller-set floor: sub-threshold ids are removed before hydration, so
   // they never reach D1 and are not echoed in dropped_ids.
@@ -1201,62 +1274,28 @@ export async function searchCards(
   }
 
   const pageCards = surviving.slice(0, page.limit);
-  const envelope = {
-    ok: true as const,
-    seed_as_of: seed,
-    ...page,
-    query,
-    detail,
-    filters: {
-      issuer: input.issuer ?? null,
-      issuer_canonical: issuer?.canonical ?? null,
-      tag_id: input.tag_id ?? null,
-      as_of: asOf,
+  return shapeCardPage(db, {
+    envelope: {
+      ok: true as const,
+      seed_as_of: seed,
+      ...page,
+      query,
+      detail,
+      filters: {
+        issuer: input.issuer ?? null,
+        issuer_canonical: issuer?.canonical ?? null,
+        tag_id: input.tag_id ?? null,
+        as_of: asOf,
+      },
+      total: surviving.length,
+      dropped_ids: droppedIds,
+      degraded_arms: degraded,
     },
-    total: surviving.length,
-    dropped_ids: droppedIds,
-    degraded_arms: degraded,
-  };
-  if (detail === "candidates") {
-    return {
-      ...envelope,
-      provenance: PROVENANCE,
-      candidates: pageCards.map((card) => ({
-        card_id: card.id,
-        similarity: scoreById.get(card.id) ?? null,
-        matched_evidence: {
-          matched_term_ids: evidence.get(card.id) ?? [],
-        },
-      })),
-    };
-  }
-  const records = [];
-  for (const card of pageCards) {
-    const bundle = await cardBundle(db, card);
-    const termCount = await db
-      .prepare("SELECT count(*) AS n FROM terms WHERE card_id = ?")
-      .bind(card.id)
-      .first<{ n: number }>();
-    records.push({
-      ...bundle,
-      similarity: scoreById.get(card.id) ?? null,
-      matched_evidence: {
-        matched_term_ids: evidence.get(card.id) ?? [],
-      },
-      fact_counts: {
-        rates: bundle.rates.length,
-        terms: termCount?.n ?? 0,
-        fees: bundle.fees.length,
-      },
-    });
-  }
-  return {
-    ...envelope,
-    provenance: provenanceFor(
-      records.flatMap((r) => [...r.rates, ...r.fees]),
-    ),
-    records,
-  };
+    detail,
+    pageCards,
+    scoreById,
+    evidence,
+  });
 }
 
 export async function listTags(db: D1Database, input: { limit?: number } = {}) {

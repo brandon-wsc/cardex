@@ -1482,6 +1482,30 @@ describe("decideProposal index dirty marks", () => {
     expect(await dirtyIds("card")).toEqual(["card_hsbc_red"]);
   });
 
+  it("marks the card doc when a rate-tag link is deleted — the label is embedded", async () => {
+    const proposed = await proposeChange(tenv.DB, {
+      summary: "drop the dining tag from the HSBC dining rate",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "delete" as const,
+          table: "rate_tags",
+          id: "rate_hsbc_dining+dining",
+          key: { rate_id: "rate_hsbc_dining", tag_id: "dining" },
+        },
+      ],
+    });
+    expect(proposed.ok).toBe(true);
+    if (!proposed.ok) return;
+
+    const res = await decideProposal(tenv.DB, proposed.proposal_id, {
+      decision: "approve",
+      decided_by: "owner@cardex.dev",
+    });
+    expect(res.ok).toBe(true);
+    expect(await dirtyIds("card")).toEqual(["card_hsbc_red"]);
+  });
+
   it("marks every card with a rate on a relabelled tag — the label is embedded", async () => {
     const proposed = await proposeChange(tenv.DB, {
       summary: "relabel the dining tag",

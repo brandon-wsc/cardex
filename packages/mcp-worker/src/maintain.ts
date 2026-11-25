@@ -85,6 +85,39 @@ async function cardIdFromOwnedRow(
   return row ? [row.card_id] : [];
 }
 
+async function cardIdFromRateTag(
+  db: D1Database,
+  patch: Patch,
+): Promise<string[]> {
+  const rateId = patchStr(patch.key?.rate_id) ?? patchStr(patch.set?.rate_id);
+  if (!rateId) return [];
+  const row = await db
+    .prepare("SELECT card_id FROM rates WHERE id = ?")
+    .bind(rateId)
+    .first<{ card_id: string }>();
+  return row ? [row.card_id] : [];
+}
+
+function cardIdFromAliasCard(_db: D1Database, patch: Patch): Promise<string[]> {
+  const cardId = patchStr(patch.key?.card_id) ?? patchStr(patch.set?.card_id);
+  return Promise.resolve(cardId ? [cardId] : []);
+}
+
+// A tag's label is embedded in every card doc carrying a rate on it.
+async function cardIdsOnTag(
+  db: D1Database,
+  patch: Patch,
+): Promise<string[]> {
+  const { results } = await db
+    .prepare(
+      "SELECT DISTINCT r.card_id FROM rates r " +
+        "JOIN rate_tags rt ON rt.rate_id = r.id WHERE rt.tag_id = ?",
+    )
+    .bind(patch.id)
+    .all<{ card_id: string }>();
+  return results.map((r) => r.card_id);
+}
+
 // ADR 0024: which cards does a patch's doc text touch? The card summary
 // doc embeds the card row itself, its fee and waiver, its rate values on
 // tag labels, and its alias_cards surfaces — so a patch on any of those
@@ -97,31 +130,9 @@ const CARD_DOC_MARKS: Record<
   cards: (_db, patch) => Promise.resolve([patch.id]),
   card_fees: cardIdFromOwnedRow,
   rates: cardIdFromOwnedRow,
-  rate_tags: async (db, patch) => {
-    const rateId = patchStr(patch.key?.rate_id) ?? patchStr(patch.set?.rate_id);
-    if (!rateId) return [];
-    const row = await db
-      .prepare("SELECT card_id FROM rates WHERE id = ?")
-      .bind(rateId)
-      .first<{ card_id: string }>();
-    return row ? [row.card_id] : [];
-  },
-  alias_cards: (_db, patch) => {
-    const cardId =
-      patchStr(patch.key?.card_id) ?? patchStr(patch.set?.card_id);
-    return Promise.resolve(cardId ? [cardId] : []);
-  },
-  // A tag's label is embedded in every card doc carrying a rate on it.
-  tags: async (db, patch) => {
-    const { results } = await db
-      .prepare(
-        "SELECT DISTINCT r.card_id FROM rates r " +
-          "JOIN rate_tags rt ON rt.rate_id = r.id WHERE rt.tag_id = ?",
-      )
-      .bind(patch.id)
-      .all<{ card_id: string }>();
-    return results.map((r) => r.card_id);
-  },
+  rate_tags: cardIdFromRateTag,
+  alias_cards: cardIdFromAliasCard,
+  tags: cardIdsOnTag,
 };
 
 async function cardIdsForPatch(
@@ -129,6 +140,58 @@ async function cardIdsForPatch(
   patch: Patch,
 ): Promise<string[]> {
   return (await CARD_DOC_MARKS[patch.table]?.(db, patch)) ?? [];
+}
+
+// ADR 0015 + 0024: a terms patch marks its own term doc; a cards patch
+// can rename the card_name every one of its terms embeds, so it marks
+// them all; and anything entering the card summary doc marks the card doc
+// via CARD_DOC_MARKS.
+async function markDirtyDocs(
+  db: D1Database,
+  patch: Patch,
+  termIds: Set<string>,
+  cardIds: Set<string>,
+): Promise<void> {
+  if (patch.table === "terms") {
+    termIds.add(patch.id);
+  } else if (patch.table === "cards") {
+    const { results } = await db
+      .prepare("SELECT id FROM terms WHERE card_id = ?")
+      .bind(patch.id)
+      .all<{ id: string }>();
+    for (const row of results) termIds.add(row.id);
+  }
+  for (const cardId of await cardIdsForPatch(db, patch)) {
+    cardIds.add(cardId);
+  }
+}
+
+// queued_at carries `iso#uuid`: two approvals of the same doc can share a
+// millisecond timestamp, and the reconcile drains marks by exact value —
+// a unique token keeps an in-flight re-mark safe.
+function dirtyMarkStatements(
+  db: D1Database,
+  termIds: Set<string>,
+  cardIds: Set<string>,
+  now: string,
+): D1PreparedStatement[] {
+  const statements: D1PreparedStatement[] = [];
+  for (const [kind, ids] of [
+    ["term", termIds],
+    ["card", cardIds],
+  ] as const) {
+    for (const docId of ids) {
+      statements.push(
+        db
+          .prepare(
+            "INSERT OR REPLACE INTO doc_index_dirty (doc_kind, doc_id, queued_at) " +
+              "VALUES (?, ?, ?)",
+          )
+          .bind(kind, docId, `${now}#${crypto.randomUUID()}`),
+      );
+    }
+  }
+  return statements;
 }
 
 type Failure = { ok: false; error: string; detail?: string };
@@ -798,18 +861,7 @@ export async function decideProposal(
         deleted.add(token);
         inserted.delete(token);
       }
-      if (patch.table === "terms") {
-        dirtyTermIds.add(patch.id);
-      } else if (patch.table === "cards") {
-        const { results } = await db
-          .prepare("SELECT id FROM terms WHERE card_id = ?")
-          .bind(patch.id)
-          .all<{ id: string }>();
-        for (const row of results) dirtyTermIds.add(row.id);
-      }
-      for (const cardId of await cardIdsForPatch(db, patch)) {
-        dirtyCardIds.add(cardId);
-      }
+      await markDirtyDocs(db, patch, dirtyTermIds, dirtyCardIds);
       statements.push(...patchStatements(patch, spec));
     }
 
@@ -819,24 +871,9 @@ export async function decideProposal(
         return params.length ? stmt.bind(...params) : stmt;
       }),
     );
-    for (const [kind, ids] of [
-      ["term", dirtyTermIds],
-      ["card", dirtyCardIds],
-    ] as const) {
-      for (const docId of ids) {
-        prepared.push(
-          db
-            .prepare(
-              "INSERT OR REPLACE INTO doc_index_dirty (doc_kind, doc_id, queued_at) " +
-                "VALUES (?, ?, ?)",
-            )
-            // queued_at carries `iso#uuid`: two approvals of the same doc can
-            // share a millisecond timestamp, and the reconcile drains marks by
-            // exact value — a unique token keeps an in-flight re-mark safe.
-            .bind(kind, docId, `${now}#${crypto.randomUUID()}`),
-        );
-      }
-    }
+    prepared.push(
+      ...dirtyMarkStatements(db, dirtyTermIds, dirtyCardIds, now),
+    );
     prepared.push(
       db
         .prepare(`UPDATE proposals SET status = 'applied' WHERE id = ?`)
