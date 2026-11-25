@@ -11,6 +11,7 @@ import {
 import { buildMaintainerServer } from "./maintainer-server.js";
 import {
   buildServer,
+  cardSearchDeps,
   termIndexDeps,
   termSearchDeps,
 } from "./server.js";
@@ -275,7 +276,8 @@ function handleMcp(
     );
   }
   const mcp = createMcpHandler(
-    () => buildServer(env.DB, termSearchDeps(env), usage),
+    () =>
+      buildServer(env.DB, termSearchDeps(env), cardSearchDeps(env), usage),
     {
       route: "/mcp",
     },
@@ -313,7 +315,13 @@ async function handleMaintainer(
     return json({ error: "unauthorized" }, 401);
   }
   const mcp = createMcpHandler(
-    () => buildMaintainerServer(env.DB, termSearchDeps(env), usage),
+    () =>
+      buildMaintainerServer(
+        env.DB,
+        termSearchDeps(env),
+        cardSearchDeps(env),
+        usage,
+      ),
     {
       route: "/maintainer",
     },

@@ -459,7 +459,7 @@ describe("tool-level tracking", () => {
   ) {
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
-    const server = buildServer(tenv.DB, searchDeps, usage);
+    const server = buildServer(tenv.DB, searchDeps, null, usage);
     await server.connect(serverTransport);
     const client = new Client({ name: "cardex-test", version: "0" });
     await client.connect(clientTransport);
@@ -475,7 +475,7 @@ describe("tool-level tracking", () => {
     const { points, sink } = fakeSink();
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
-    const server = buildServer(tenv.DB, null, {
+    const server = buildServer(tenv.DB, null, null, {
       sink,
       surface: "mcp",
       reqId: "req-test",

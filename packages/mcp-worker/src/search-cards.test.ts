@@ -156,7 +156,7 @@ describe("search_cards", () => {
         { id: "card_hsbc_red", score: 0.9 },
         { id: "card_citi_cash", score: 0.85 },
       ]),
-      { query: "回贈卡", issuer: "滙豐", as_of: "2026-11-01" },
+      { query: "回贈卡", issuer: "匯豐", as_of: "2026-11-01" },
     );
     expect(res.ok).toBe(true);
     if (!res.ok || !("records" in res)) return;

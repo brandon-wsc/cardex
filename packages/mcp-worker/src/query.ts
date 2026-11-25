@@ -483,14 +483,9 @@ export async function lookupRates(
   };
 }
 
-export async function getCard(db: D1Database, id: string) {
-  const seed = await seedDate(db);
-  const card = await db
-    .prepare("SELECT id, name, issuer, network FROM cards WHERE id = ?")
-    .bind(id)
-    .first<CardRow>();
-  if (!card) return fail("not_found", id, seed);
-
+// The get_card payload minus its envelope — search_cards detail "cards"
+// returns the same shape per hit (ADR 0024).
+async function cardBundle(db: D1Database, card: CardRow) {
   const { results } = await db
     .prepare(
       `SELECT r.id, r.card_id, r.kind, r.value, r.unit, r.source_url, ` +
@@ -498,12 +493,12 @@ export async function getCard(db: D1Database, id: string) {
         `r.exclusive_group, r.priority, ? AS card_name, ? AS issuer ` +
         `FROM rates r WHERE r.card_id = ? ORDER BY r.id`,
     )
-    .bind(card.name, card.issuer, id)
+    .bind(card.name, card.issuer, card.id)
     .all<RateRow & { card_name: string; issuer: string }>();
 
   const { results: feeRows } = await db
     .prepare("SELECT * FROM card_fees WHERE card_id = ? ORDER BY id")
-    .bind(id)
+    .bind(card.id)
     .all<FeeRow>();
   // Like the rate rows, fees come back regardless of their effective
   // window — get_card is an audit fetch, and no row at all is the explicit
@@ -515,13 +510,27 @@ export async function getCard(db: D1Database, id: string) {
 
   const rates = await rateRowsWithRefs(db, results);
   return {
-    ok: true as const,
-    provenance: provenanceFor([...rates, ...fees]),
-    seed_as_of: seed,
     card,
     rates,
     fees,
     term_ids: [...new Set(rates.flatMap((rate) => rate.term_ids))],
+  };
+}
+
+export async function getCard(db: D1Database, id: string) {
+  const seed = await seedDate(db);
+  const card = await db
+    .prepare("SELECT id, name, issuer, network FROM cards WHERE id = ?")
+    .bind(id)
+    .first<CardRow>();
+  if (!card) return fail("not_found", id, seed);
+
+  const bundle = await cardBundle(db, card);
+  return {
+    ok: true as const,
+    provenance: provenanceFor([...bundle.rates, ...bundle.fees]),
+    seed_as_of: seed,
+    ...bundle,
   };
 }
 
@@ -639,37 +648,43 @@ function expansionTokens(
 // ADR 0023: curated surfaces in the caller's query contribute English
 // retrieval tokens. Same posture as the lexical arm (ADR 0018 §5) — a
 // failed lookup degrades to the raw query with a logged error.
+// The throwing core of expansion — search_terms wraps it as a silent
+// degrade; search_cards catches it itself so it can echo degraded_arms.
+async function expandQuery(db: D1Database, query: string): Promise<string> {
+  const [glosses, cardAliases, tagAliases] = await db.batch([
+    db.prepare("SELECT surface, gloss FROM search_glosses"),
+    db.prepare(
+      "SELECT ac.alias_text AS surface, c.name AS card_name " +
+        "FROM alias_cards ac JOIN cards c ON c.id = ac.card_id",
+    ),
+    db.prepare(
+      "SELECT at.alias_text AS surface, t.id AS tag_id, t.label " +
+        "FROM alias_tags at JOIN tags t ON t.id = at.tag_id",
+    ),
+  ]);
+  const sources = [
+    ...(glosses.results as { surface: string; gloss: string }[]).map(
+      (r) => [r.surface, r.gloss] as const,
+    ),
+    ...(cardAliases.results as { surface: string; card_name: string }[]).map(
+      (r) => [r.surface, r.card_name] as const,
+    ),
+    ...(tagAliases.results as {
+      surface: string;
+      tag_id: string;
+      label: string;
+    }[]).map((r) => [r.surface, `${r.tag_id} ${r.label}`] as const),
+  ];
+  const extra = expansionTokens(sources, normalizeText(query));
+  return extra.length === 0 ? query : `${query} ${extra.join(" ")}`;
+}
+
 async function expandQueryOrOriginal(
   db: D1Database,
   query: string,
 ): Promise<string> {
   try {
-    const [glosses, cardAliases, tagAliases] = await db.batch([
-      db.prepare("SELECT surface, gloss FROM search_glosses"),
-      db.prepare(
-        "SELECT ac.alias_text AS surface, c.name AS card_name " +
-          "FROM alias_cards ac JOIN cards c ON c.id = ac.card_id",
-      ),
-      db.prepare(
-        "SELECT at.alias_text AS surface, t.id AS tag_id, t.label " +
-          "FROM alias_tags at JOIN tags t ON t.id = at.tag_id",
-      ),
-    ]);
-    const sources = [
-      ...(glosses.results as { surface: string; gloss: string }[]).map(
-        (r) => [r.surface, r.gloss] as const,
-      ),
-      ...(cardAliases.results as { surface: string; card_name: string }[]).map(
-        (r) => [r.surface, r.card_name] as const,
-      ),
-      ...(tagAliases.results as {
-        surface: string;
-        tag_id: string;
-        label: string;
-      }[]).map((r) => [r.surface, `${r.tag_id} ${r.label}`] as const),
-    ];
-    const extra = expansionTokens(sources, normalizeText(query));
-    return extra.length === 0 ? query : `${query} ${extra.join(" ")}`;
+    return await expandQuery(db, query);
   } catch (e) {
     console.error("search_terms: query expansion failed", e);
     // audit-allow(ERR-01): expansion is optional augmentation — the raw
@@ -904,6 +919,342 @@ export async function searchTerms(
   return {
     ...envelope,
     provenance: provenanceFor(records),
+    records,
+  };
+}
+
+// ADR 0024 (experimental): semantic Card discovery. Same contract as
+// search_terms — the index only nominates ids; hydration enforces the
+// issuer / tag_id / as_of scopes against D1, so the index can shrink the
+// result set (stale or foreign pointers drop out as dropped_ids) but can
+// never widen it or supply a fact. Retrieval is a single dense arm —
+// no lexical arm, and expansion is a soft dep that can only append
+// tokens. matched_term_ids echoes the same query's term hits on the
+// card — evidence of why it surfaced, never a vote in ranking.
+export interface CardSearchDeps {
+  embed(texts: string[]): Promise<number[][]>;
+  // docKind selects which side of the shared cardex-terms index to query.
+  // The server wires it to a metadata filter; hydration re-verifies it —
+  // a term pointer under the card arm is a stale pointer, not a card.
+  queryIndex(
+    vector: number[],
+    topK: number,
+    docKind: "card" | "term",
+  ): Promise<{ id: string; score: number }[]>;
+}
+
+// as_of applies to the card's rates: a discovery must carry at least one
+// in-window rate. issuer is alias-resolved exactly as lookup_rates does —
+// index-side text is never trusted for scope.
+async function hydrateCards(
+  db: D1Database,
+  order: string[],
+  scope: {
+    issuerParams: string[] | null;
+    tagId: string | undefined;
+    asOf: string;
+  },
+): Promise<{ surviving: CardRow[]; droppedIds: string[] }> {
+  const params: unknown[] = [...order];
+  const where = [
+    order.length ? `c.id IN (${placeholders(order.length)})` : "0",
+    `EXISTS (SELECT 1 FROM rates r WHERE r.card_id = c.id AND ${windowContains("r.effective")})`,
+  ];
+  params.push(scope.asOf, scope.asOf);
+  if (scope.issuerParams) {
+    where.push(
+      `lower(c.issuer) IN (${placeholders(scope.issuerParams.length)})`,
+    );
+    params.push(...scope.issuerParams);
+  }
+  if (scope.tagId) {
+    where.push(
+      "EXISTS (SELECT 1 FROM rates r JOIN rate_tags rt ON rt.rate_id = r.id " +
+        "WHERE r.card_id = c.id AND rt.tag_id = ?)",
+    );
+    params.push(scope.tagId);
+  }
+  const { results } = await db
+    .prepare(
+      `SELECT c.id, c.name, c.issuer, c.network FROM cards c ` +
+        `WHERE ${where.join(" AND ")}`,
+    )
+    .bind(...params)
+    .all<CardRow>();
+  const byId = new Map(results.map((row) => [row.id, row]));
+  const surviving = order.flatMap((id) => {
+    const row = byId.get(id);
+    return row ? [row] : [];
+  });
+  return { surviving, droppedIds: order.filter((id) => !byId.has(id)) };
+}
+
+// Evidence hydration: term hits keep rank order per card; stale pointers
+// and out-of-window terms silently vanish — dropped_ids tracks only the
+// card arm, so a failed evidence pointer leaves no echo.
+async function hydrateEvidence(
+  db: D1Database,
+  termOrder: string[],
+  asOf: string,
+): Promise<Map<string, string[]>> {
+  const { results } = await db
+    .prepare(
+      `SELECT t.id, t.card_id FROM terms t ` +
+        `WHERE t.id IN (${placeholders(termOrder.length)}) AND ` +
+        windowContains("t.effective"),
+    )
+    .bind(...termOrder, asOf, asOf)
+    .all<{ id: string; card_id: string }>();
+  const cardByTerm = new Map(results.map((row) => [row.id, row.card_id]));
+  const evidence = new Map<string, string[]>();
+  for (const id of termOrder) {
+    const cardId = cardByTerm.get(id);
+    if (!cardId) continue;
+    const ids = evidence.get(cardId) ?? [];
+    ids.push(id);
+    evidence.set(cardId, ids);
+  }
+  return evidence;
+}
+
+function emptyCardPage(
+  seed: string | null,
+  page: LimitApplied,
+  query: string,
+  detail: "cards" | "candidates",
+  tagId: string,
+  asOf: string,
+  issuer: string | null,
+  issuerCanonical: string[] | null,
+) {
+  return {
+    ok: true as const,
+    provenance: PROVENANCE,
+    seed_as_of: seed,
+    ...page,
+    query,
+    detail,
+    filters: {
+      issuer,
+      issuer_canonical: issuerCanonical,
+      tag_id: tagId,
+      as_of: asOf,
+    },
+    total: 0,
+    unknown_tag_id: tagId,
+    dropped_ids: [] as string[],
+    degraded_arms: [] as string[],
+    ...(detail === "candidates"
+      ? { candidates: [] as never[] }
+      : { records: [] as never[] }),
+  };
+}
+
+// eslint-disable-next-line complexity -- request pipeline: validate → retrieve → hydrate → shape, each step linear
+export async function searchCards(
+  db: D1Database,
+  deps: CardSearchDeps | null,
+  input: {
+    query?: string;
+    as_of?: string;
+    issuer?: string;
+    tag_id?: string;
+    limit?: number;
+    detail?: "cards" | "candidates";
+    min_similarity?: number;
+  },
+) {
+  const seed = await seedDate(db);
+  if (!deps) {
+    return fail(
+      "search_unavailable",
+      "card search is not configured on this deployment",
+      seed,
+    );
+  }
+  const page = applyLimit(input.limit, seed);
+  if ("ok" in page) return page;
+  const asOf = checkAsOf(input.as_of, seed);
+  if (typeof asOf !== "string") return asOf;
+  const query = input.query?.trim() ?? "";
+  if (!query) {
+    return fail("invalid_query", "query must be non-empty text", seed);
+  }
+  const detail = input.detail ?? "cards";
+  const minSimilarity = input.min_similarity;
+  if (
+    minSimilarity !== undefined &&
+    (!Number.isFinite(minSimilarity) || minSimilarity < 0 || minSimilarity > 1)
+  ) {
+    return fail(
+      "invalid_query",
+      "min_similarity must be a number between 0 and 1",
+      seed,
+    );
+  }
+  const issuerQuery =
+    input.issuer === undefined ? null : normalizeText(input.issuer);
+  const issuer = issuerQuery ? resolveIssuers(issuerQuery) : null;
+
+  if (input.tag_id !== undefined) {
+    const tag = await db
+      .prepare("SELECT id FROM tags WHERE id = ?")
+      .bind(input.tag_id)
+      .first();
+    if (!tag) {
+      return emptyCardPage(
+        seed,
+        page,
+        query,
+        detail,
+        input.tag_id,
+        asOf,
+        input.issuer ?? null,
+        issuer?.canonical ?? null,
+      );
+    }
+  }
+
+  const degraded: string[] = [];
+  let expanded = query;
+  try {
+    expanded = await expandQuery(db, query);
+  } catch (e) {
+    console.error("search_cards: query expansion failed", e);
+    // audit-allow(ERR-01): expansion is optional augmentation — the raw
+    // query is still a valid request (ADR 0023 §4).
+    degraded.push("expand");
+  }
+
+  const scoreById = new Map<string, number>();
+  let order: string[];
+  let termOrder: string[];
+  try {
+    const [vector] = await deps.embed([expanded]);
+    if (!Array.isArray(vector) || vector.length === 0) {
+      throw new Error("empty embedding");
+    }
+    // eslint-disable-next-line cardex/money-math -- topK is a result count, not a money value
+    const topK = Math.min(Math.max(page.limit * 4, 32), SEARCH_TOPK_CAP);
+    // One embed, two ANN calls: the card arm is the hard dep, the term
+    // arm only gathers evidence and degrades to none.
+    const cardHitsP = deps.queryIndex(vector, topK, "card");
+    const termHitsP = deps.queryIndex(vector, topK, "term").then(
+      (hits) => ({ ok: true as const, hits }),
+      (e: unknown) => ({ ok: false as const, err: e }),
+    );
+    const cardHits = await cardHitsP;
+    const termResult = await termHitsP;
+
+    const seen = new Set<string>();
+    order = [];
+    for (const hit of cardHits) {
+      if (seen.has(hit.id)) continue;
+      seen.add(hit.id);
+      order.push(hit.id);
+      scoreById.set(hit.id, hit.score);
+    }
+
+    termOrder = [];
+    if (termResult.ok) {
+      const seenTerm = new Set<string>();
+      for (const hit of termResult.hits) {
+        if (seenTerm.has(hit.id)) continue;
+        seenTerm.add(hit.id);
+        termOrder.push(hit.id);
+      }
+    } else {
+      console.error(
+        "search_cards: evidence term-query failed",
+        termResult.err,
+      );
+      degraded.push("evidence");
+    }
+  } catch {
+    return fail("search_unavailable", "embed or index query failed", seed);
+  }
+
+  // Caller-set floor: sub-threshold ids are removed before hydration, so
+  // they never reach D1 and are not echoed in dropped_ids.
+  const candidates =
+    minSimilarity === undefined
+      ? order
+      : order.filter(
+          // eslint-disable-next-line cardex/money-math -- cosine similarity, not money
+          (id) => (scoreById.get(id) ?? 0) >= minSimilarity,
+        );
+
+  let surviving: CardRow[];
+  let droppedIds: string[];
+  let evidence = new Map<string, string[]>();
+  try {
+    ({ surviving, droppedIds } = await hydrateCards(db, candidates, {
+      issuerParams: issuer?.params ?? null,
+      tagId: input.tag_id,
+      asOf,
+    }));
+    if (termOrder.length) {
+      evidence = await hydrateEvidence(db, termOrder, asOf);
+    }
+  } catch {
+    return fail("search_unavailable", "hydration failed", seed);
+  }
+
+  const pageCards = surviving.slice(0, page.limit);
+  const envelope = {
+    ok: true as const,
+    seed_as_of: seed,
+    ...page,
+    query,
+    detail,
+    filters: {
+      issuer: input.issuer ?? null,
+      issuer_canonical: issuer?.canonical ?? null,
+      tag_id: input.tag_id ?? null,
+      as_of: asOf,
+    },
+    total: surviving.length,
+    dropped_ids: droppedIds,
+    degraded_arms: degraded,
+  };
+  if (detail === "candidates") {
+    return {
+      ...envelope,
+      provenance: PROVENANCE,
+      candidates: pageCards.map((card) => ({
+        card_id: card.id,
+        similarity: scoreById.get(card.id) ?? null,
+        matched_evidence: {
+          matched_term_ids: evidence.get(card.id) ?? [],
+        },
+      })),
+    };
+  }
+  const records = [];
+  for (const card of pageCards) {
+    const bundle = await cardBundle(db, card);
+    const termCount = await db
+      .prepare("SELECT count(*) AS n FROM terms WHERE card_id = ?")
+      .bind(card.id)
+      .first<{ n: number }>();
+    records.push({
+      ...bundle,
+      similarity: scoreById.get(card.id) ?? null,
+      matched_evidence: {
+        matched_term_ids: evidence.get(card.id) ?? [],
+      },
+      fact_counts: {
+        rates: bundle.rates.length,
+        terms: termCount?.n ?? 0,
+        fees: bundle.fees.length,
+      },
+    });
+  }
+  return {
+    ...envelope,
+    provenance: provenanceFor(
+      records.flatMap((r) => [...r.rates, ...r.fees]),
+    ),
     records,
   };
 }
