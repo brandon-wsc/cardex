@@ -114,7 +114,13 @@ html[lang="zh-HK"] .hero h1 { letter-spacing: 0.01em; line-height: 1.15; }
 .prompt-foot { padding: var(--space-sm) var(--space-md); border-top: var(--rule-hair) dashed var(--color-rule); font-size: var(--text-xs); color: var(--color-muted); }
 
 /* the receipt — one real (illustrative) score_candidates response */
-.slip { position: relative; background: var(--color-slip); border: var(--rule-hair) solid var(--color-rule); padding: var(--space-lg) var(--space-lg) var(--space-md); margin: var(--space-md) 0 0; }
+.slip {
+  position: relative; background: var(--color-slip); border: var(--rule-hair) solid var(--color-rule); padding: var(--space-lg) var(--space-lg) var(--space-md); margin: var(--space-md) 0 0;
+  box-shadow:
+    7px 8px 0 -1px var(--color-paper-2),
+    7px 8px 0 0 var(--color-rule-2),
+    0 22px 44px -30px rgb(23 22 30 / 0.35);
+}
 .slip-head { display: flex; justify-content: space-between; gap: var(--space-md); font: 400 var(--text-xs)/1.4 var(--font-mono); color: var(--color-muted); padding-bottom: var(--space-sm); border-bottom: var(--rule-heavy) solid var(--color-ink); }
 .slip-head span:last-child { white-space: nowrap; }
 .asked { margin: var(--space-lg) 0 var(--space-md); }
@@ -133,10 +139,12 @@ html[lang="zh-HK"] .hero h1 { letter-spacing: 0.01em; line-height: 1.15; }
 .catch li::before { content: "?"; position: absolute; left: 0; top: var(--space-2xs); width: 1.1rem; height: 1.1rem; border: var(--rule-hair) solid var(--color-accent); border-radius: 50%; color: var(--color-accent); font: 600 0.6875rem/1.05rem var(--font-mono); text-align: center; }
 .slip-foot { margin: var(--space-md) 0 0; padding: var(--space-sm) 9rem 0 0; border-top: var(--rule-hair) solid var(--color-rule); font-size: var(--text-xs); color: var(--color-muted); }
 .stamp {
+  /* --tilt is a var so the mobile breakpoint retargets the stamp-in fill; a transform override would lose to the finished animation */
+  --tilt: -6deg;
   position: absolute; bottom: var(--space-lg); right: var(--space-lg);
   border: var(--rule-heavy) solid var(--color-accent); color: var(--color-accent);
   font: 600 var(--text-xs)/1.2 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase;
-  padding: var(--space-xs) var(--space-sm); transform: rotate(-6deg); background: var(--color-accent-wash);
+  padding: var(--space-xs) var(--space-sm); transform: rotate(var(--tilt)); background: var(--color-accent-wash);
   text-align: center; pointer-events: none;
 }
 
@@ -214,7 +222,7 @@ footer .wrap { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 
   .masthead nav .hide-sm, .wordmark span { display: none; }
   .slip { padding: var(--space-md); }
   .slip-foot { padding-right: 0; }
-  .stamp { position: static; display: inline-block; margin-top: var(--space-md); transform: rotate(-3deg); }
+  .stamp { position: static; display: inline-block; margin-top: var(--space-md); --tilt: -3deg; }
   section.band { padding: var(--space-2xl) 0; }
   .compare thead { display: none; }
   .compare, .compare tbody, .compare tr, .compare td { display: block; width: auto; }
@@ -223,6 +231,82 @@ footer .wrap { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 
   .compare td.plain::before, .compare td.cardex::before { content: attr(data-label) " · "; font: 500 var(--text-xs)/1 var(--font-mono); text-transform: uppercase; letter-spacing: 0.06em; }
   .compare td.cardex::before { color: var(--color-accent); }
 }
+/* ── Motion: load-in choreography + scroll-driven reveals (zero JS) ── */
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(26px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes drop-in {
+  from { opacity: 0; transform: translateY(-10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes slip-in {
+  from { opacity: 0; transform: translateY(28px) rotate(1.4deg); }
+  to { opacity: 1; transform: translateY(0) rotate(0deg); }
+}
+@keyframes stamp-in {
+  from { opacity: 0; transform: rotate(var(--tilt)) scale(2.1); }
+  to { opacity: 1; transform: rotate(var(--tilt)) scale(1); }
+}
+@keyframes ink-fill {
+  to { background-position: 0 0; }
+}
+@keyframes faq-in {
+  from { opacity: 0; transform: translateY(-5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+  .masthead { animation: drop-in 0.6s var(--ease-out) both; }
+  .hero h1 > span { animation: rise-in 0.85s var(--ease-out) both; }
+  .hero h1 > span:nth-child(1) { animation-delay: 0.05s; }
+  .hero h1 > span:nth-child(2) { animation-delay: 0.16s; }
+  .hero h1 > span:nth-child(3) { animation-delay: 0.27s; }
+  .lede { animation: rise-in 0.85s var(--ease-out) 0.4s both; }
+  .prompt { animation: rise-in 0.85s var(--ease-out) 0.54s both; }
+  .trust { animation: fade-in 0.9s ease 0.78s both; }
+  .slip { animation: slip-in 0.9s var(--ease-out) 0.3s both; }
+  .stamp { animation: stamp-in 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) 1.05s both; }
+  .faq details[open] p { animation: faq-in 0.45s var(--ease-out) both; }
+
+  /* Scroll-driven reveals — progressive enhancement; unsupported engines get a static page */
+  @supports (animation-timeline: view()) {
+    .band-head { animation: rise-in linear both; animation-timeline: view(); animation-range: entry 0% entry 30%; }
+    .pain li, .steps li, .manual > div { animation: rise-in linear both; animation-timeline: view(); animation-range: entry 0% entry 35%; }
+    .pain li:nth-child(2), .steps li:nth-child(2), .manual > div:nth-child(2) { animation-range: entry 6% entry 41%; }
+    .pain li:nth-child(3), .steps li:nth-child(3) { animation-range: entry 12% entry 47%; }
+    .compare tr { animation: fade-in linear both; animation-timeline: view(); animation-range: entry 0% entry 45%; }
+    /* reveal the accordion as one block — a details changes height on toggle, which would rescrub its own view() timeline and flash */
+    .faq { animation: rise-in linear both; animation-timeline: view(); animation-range: entry 0% entry 30%; }
+
+    .band-pain .band-head h2 {
+      background-image: linear-gradient(90deg, var(--color-ink) 50%, var(--color-rule) 50%);
+      background-size: 205% 100%;
+      background-position: 100% 0;
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      animation: ink-fill linear both;
+      animation-timeline: view();
+      animation-range: entry 15% cover 35%;
+    }
+  }
+}
+
+@media print {
+  * { animation: none !important; }
+}
+
+/* ink-fill leaves color: transparent on the heading — restore solid ink where the fill can't run */
+@media print, (forced-colors: active) {
+  .band-pain .band-head h2 { color: var(--color-ink); background-image: none; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   * { transition-duration: 1ms !important; }
 }
