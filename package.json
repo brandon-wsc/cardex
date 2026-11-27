@@ -12,6 +12,7 @@
     "data:check": "pnpm migrate && pnpm seed && node --disable-warning=ExperimentalWarning scripts/data-check.mjs",
     "demo": "pnpm build:site && pnpm migrate && pnpm seed && pnpm --dir packages/mcp-worker demo",
     "smoke": "pnpm --dir packages/mcp-worker smoke",
+    "eval:prod": "pnpm --dir packages/mcp-worker eval:prod",
     "dup": "jscpd packages/mcp-worker/src && node scripts/dup-baseline.mjs",
     "prd-rows": "node scripts/prd-rows-gate.mjs",
     "crap": "pnpm --dir packages/mcp-worker coverage && node scripts/crap-report.mjs",
