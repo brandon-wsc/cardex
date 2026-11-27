@@ -6,7 +6,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 const token = process.env.MAINTAINER_TOKEN;
 if (!token) throw new Error("set MAINTAINER_TOKEN");
 const files = process.argv.slice(2);
-if (!files.length) throw new Error("usage: submit-proposal.mts <file.json> [...]");
+if (!files.length) throw new Error("usage: submit-proposal.ts <file.json> [...]");
 
 const url = new URL(
   process.env.MAINTAINER_URL ?? "https://cardex.brandonhk.com/maintainer",
