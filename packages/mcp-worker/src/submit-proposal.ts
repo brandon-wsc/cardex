@@ -12,7 +12,12 @@ const url = new URL(
   process.env.MAINTAINER_URL ?? "https://cardex.brandonhk.com/maintainer",
 );
 const transport = new StreamableHTTPClientTransport(url, {
-  requestInit: { headers: { Authorization: `Bearer ${token}` } },
+  requestInit: {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "x-cardex-probe": "1",
+    },
+  },
 });
 const client = new Client({ name: "proposal-submitter", version: "0.0.0" });
 await client.connect(transport);

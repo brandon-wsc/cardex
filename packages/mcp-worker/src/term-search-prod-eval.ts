@@ -145,7 +145,11 @@ const cases: EvalCase[] = CASE_FILES.flatMap(
 );
 
 const client = new Client({ name: "term-search-prod-eval", version: "0.1.0" });
-await client.connect(new StreamableHTTPClientTransport(new URL(MCP_URL)));
+await client.connect(
+  new StreamableHTTPClientTransport(new URL(MCP_URL), {
+    requestInit: { headers: { "x-cardex-probe": "1" } },
+  }),
+);
 
 const rows: CaseRow[] = [];
 const repsByCase = new Map<string, string[]>();

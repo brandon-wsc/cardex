@@ -15,6 +15,7 @@ Read ADR 0014 (contract) and [ADR 0015](../../../docs/adr/0015-term-index-sync.m
 |-------|-------|
 | Manual eval | `scripts/term_search_eval.py` (+ `term-search-eval-cases.json`, `term-search-eval-stress-cases.json`) |
 | Grouped-pipeline eval | `scripts/term_search_grouping_eval.py` (+ `term-search-grouping-eval-cases.json` — `enum_ids` enumeration cases) — mirrors the shipped fused+grouped path (ADR 0020), reports enum coverage/slot metrics |
+| Shipped-path eval | `packages/mcp-worker/src/term-search-prod-eval.ts` — `pnpm eval:prod` hits a live `/mcp` (`MCP_URL` override; local dev needs `"remote": true` on `TERMS_INDEX`), reports rep vs sibling-reachable recall, per-language, enum coverage |
 | Index builder | `scripts/term_search_index.py` |
 | Offline tests | `python3 -m unittest discover -s scripts -p 'test_term_search*.py'` |
 | Worker reconcile | `packages/mcp-worker/src/term-index-sync.ts` (+ `.test.ts`) — cron every 15 min |
