@@ -89,6 +89,34 @@ function byLanguage(
   return out;
 }
 
+function enumCaseScore(
+  c: EvalCase,
+  reps: string[],
+  familyOf: (caseId: string, rep: string) => Set<string>,
+) {
+  const expected = new Set(c.enum_ids ?? []);
+  const covered = new Set<string>();
+  let contrib = 0;
+  for (const rep of reps) {
+    const hit = [...familyOf(c.id, rep)].filter((id) => expected.has(id));
+    if (hit.length) {
+      contrib += 1;
+      hit.forEach((id) => covered.add(id));
+    }
+  }
+  return {
+    cov: covered.size / expected.size,
+    contrib,
+    detail: {
+      expected: expected.size,
+      covered: covered.size,
+      missing: [...expected].filter((id) => !covered.has(id)).sort(),
+      concept_slots: contrib,
+      families_returned: reps.length,
+    },
+  };
+}
+
 function enumScores(
   cases: EvalCase[],
   repsByCase: Map<string, string[]>,
@@ -107,27 +135,14 @@ function enumScores(
   const covs: number[] = [];
   const slots: number[] = [];
   for (const c of enumCases) {
-    const expected = new Set(c.enum_ids ?? []);
-    const reps = (repsByCase.get(c.id) ?? []).slice(0, TOP_K);
-    const covered = new Set<string>();
-    let contrib = 0;
-    for (const rep of reps) {
-      const carried = familyOf(c.id, rep);
-      const hit = [...carried].filter((id) => expected.has(id));
-      if (hit.length) {
-        contrib += 1;
-        for (const id of hit) covered.add(id);
-      }
-    }
-    perCase[c.id] = {
-      expected: expected.size,
-      covered: covered.size,
-      missing: [...expected].filter((id) => !covered.has(id)).sort(),
-      concept_slots: contrib,
-      families_returned: reps.length,
-    };
-    covs.push(covered.size / expected.size);
-    slots.push(contrib);
+    const s = enumCaseScore(
+      c,
+      (repsByCase.get(c.id) ?? []).slice(0, TOP_K),
+      familyOf,
+    );
+    perCase[c.id] = s.detail;
+    covs.push(s.cov);
+    slots.push(s.contrib);
   }
   return {
     enum_cases: enumCases.length,
