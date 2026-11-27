@@ -24,10 +24,11 @@ Product and architecture decisions. STATUS may point here; **ADRs are the record
 | [0018](./0018-search-terms-lexical-arm.md) | Hybrid lexical arm for search_terms (D1 FTS5 + rank fusion) | Experimental — extends 0014 |
 | [0019](./0019-search-terms-clause-family.md) | Clause-family grouping for search_terms results | Experimental — extends 0014; family definition superseded by 0020 |
 | [0020](./0020-search-terms-gated-clause-family.md) | Gated similarity clustering for clause families | Experimental — supersedes 0019 §1 |
-| [0021](./0021-search-terms-rerank.md) | Cross-encoder rerank for search_terms | Experimental — extends 0014 |
+| [0021](./0021-search-terms-rerank.md) | Cross-encoder rerank for search_terms | Superseded by 0025 |
 | [0022](./0022-crap-gate.md) | Per-function CRAP risk gates merges | Accepted |
 | [0023](./0023-search-terms-query-expansion.md) | Query-side expansion for search_terms | Experimental — extends 0014 |
 | [0024](./0024-card-discovery.md) | Semantic card discovery over card summary docs | Experimental — extends 0014 |
+| [0025](./0025-search-terms-drop-rerank.md) | Drop the search_terms rerank arm | Accepted — supersedes 0021 |
 
 ## Format
 

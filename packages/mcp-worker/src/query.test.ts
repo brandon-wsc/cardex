@@ -695,86 +695,7 @@ describe("search_terms", () => {
     expect(res.total).toBe(3);
   });
 
-  it("reranks hydrated survivors into reranked order before grouping", async () => {
-    const res = await searchTerms(
-      tenv.DB,
-      denseDeps(
-        [
-          { id: "term_citi_super_cap", score: 0.9 },
-          { id: "term_hsbc_dining_cap", score: 0.8 },
-        ],
-        {
-          rerank: (_query, docs) =>
-            Promise.resolve(docs.map((_doc, i) => i)),
-        },
-      ),
-      { query: "rebate cap", as_of: "2026-11-01" },
-    );
-    expect(res.ok).toBe(true);
-    if (!res.ok || !("records" in res)) return;
-    expect(res.records.map((r) => r.id)).toEqual([
-      "term_hsbc_dining_cap",
-      "term_citi_super_cap",
-    ]);
-    // similarity stays the dense score — rerank only moves rows.
-    expect(res.records[0].similarity).toBe(0.8);
-    expect(res.records[1].similarity).toBe(0.9);
-  });
-
-  it("shows the reranker only rows that survived hydration", async () => {
-    const seenDocs: string[] = [];
-    const res = await searchTerms(
-      tenv.DB,
-      denseDeps(
-        [
-          { id: "term_ghost", score: 0.95 },
-          { id: "term_hsbc_octopus", score: 0.9 },
-          { id: "term_citi_super_cap", score: 0.8 },
-        ],
-        {
-          rerank: (_query, docs) => {
-            seenDocs.push(...docs);
-            return Promise.resolve(docs.map(() => 1));
-          },
-        },
-      ),
-      { query: "octopus top-up", as_of: "2026-11-01" },
-    );
-    expect(res.ok).toBe(true);
-    if (!res.ok) return;
-    // The stale pointer never reaches the reranker — reorder, not membership.
-    expect(seenDocs).toHaveLength(2);
-    expect(res.dropped_ids).toEqual(["term_ghost"]);
-  });
-
-  it("degrades to fused order with a logged error when rerank fails", async () => {
-    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-    const res = await searchTerms(
-      tenv.DB,
-      denseDeps(
-        [
-          { id: "term_citi_super_cap", score: 0.9 },
-          { id: "term_hsbc_dining_cap", score: 0.8 },
-        ],
-        { rerank: () => Promise.reject(new Error("reranker down")) },
-      ),
-      { query: "rebate cap", as_of: "2026-11-01" },
-    );
-    expect(res.ok).toBe(true);
-    expect(spy).toHaveBeenCalledWith(
-      "search_terms: rerank arm failed",
-      expect.any(Error),
-    );
-    spy.mockRestore();
-    if (!res.ok || !("records" in res)) return;
-    expect(res.records.map((r) => r.id)).toEqual([
-      "term_citi_super_cap",
-      "term_hsbc_dining_cap",
-    ]);
-  });
-
-  it("degrades to fused order with a logged error when rerank is unconfigured", async () => {
-    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+  it("groups hydrated survivors in fused order — no post-hydration reorder stage", async () => {
     const res = await searchTerms(
       tenv.DB,
       denseDeps([
@@ -784,14 +705,31 @@ describe("search_terms", () => {
       { query: "rebate cap", as_of: "2026-11-01" },
     );
     expect(res.ok).toBe(true);
-    expect(spy).toHaveBeenCalledWith(
-      "search_terms: rerank arm not configured — fused order",
-    );
-    spy.mockRestore();
     if (!res.ok || !("records" in res)) return;
     expect(res.records.map((r) => r.id)).toEqual([
       "term_citi_super_cap",
       "term_hsbc_dining_cap",
+    ]);
+    expect(res.records[0].similarity).toBe(0.9);
+    expect(res.records[1].similarity).toBe(0.8);
+  });
+
+  it("drops stale pointers at hydration before clause-family grouping", async () => {
+    const res = await searchTerms(
+      tenv.DB,
+      denseDeps([
+        { id: "term_ghost", score: 0.95 },
+        { id: "term_hsbc_octopus", score: 0.9 },
+        { id: "term_citi_super_cap", score: 0.8 },
+      ]),
+      { query: "octopus top-up", as_of: "2026-11-01" },
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok || !("records" in res)) return;
+    expect(res.dropped_ids).toEqual(["term_ghost"]);
+    expect(res.records.map((r) => r.id)).toEqual([
+      "term_hsbc_octopus",
+      "term_citi_super_cap",
     ]);
   });
 
@@ -870,29 +808,6 @@ describe("search_terms", () => {
           "(surface TEXT PRIMARY KEY, gloss TEXT NOT NULL)",
       );
     }
-  });
-
-  it("passes the expanded query to the reranker", async () => {
-    await tenv.DB.prepare(
-      "INSERT INTO search_glosses (surface, gloss) " +
-        "VALUES ('登記', 'register registration')",
-    ).run();
-    const rerank = vi.fn(() => Promise.resolve([0.5, 0.4]));
-    await searchTerms(
-      tenv.DB,
-      denseDeps(
-        [
-          { id: "term_hsbc_octopus", score: 0.8 },
-          { id: "term_citi_fx_fee", score: 0.7 },
-        ],
-        { rerank },
-      ),
-      { query: "要唔要事先登記", as_of: "2026-11-01" },
-    );
-    expect(rerank).toHaveBeenCalledWith(
-      expect.stringContaining("register"),
-      expect.any(Array),
-    );
   });
 
   it("ignores a curated surface shorter than two characters", async () => {
