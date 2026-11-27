@@ -1,4 +1,4 @@
-{"corpus_sha256":"6cd82c4f03533c42efbd3d603040ea9066149871531033e49703ed2798ff618e","cases":[
+{"corpus_sha256":"6484cc1e06774a6cb0236712d71adeb2ac2f3f95b290f899ef3206575c7d8d47","cases":[
   {"id":"hsbc-octopus-zh","language":"yue","query":"HSBC Red 八達通自動增值有冇網購回贈？","as_of":"2026-11-15","card_id":"card_hsbc_red","relevant_ids":["term_hsbc_octopus"]},
   {"id":"hsbc-cap-zh","language":"yue","query":"匯豐 Red 網上消費每個月賺幾多就封頂？","as_of":"2026-11-15","card_id":"card_hsbc_red","relevant_ids":["term_hsbc_online_cap"]},
   {"id":"hsbc-two-conditions","language":"en","query":"HSBC Red online spend limit and Octopus top-up exception","as_of":"2026-11-15","card_id":"card_hsbc_red","relevant_ids":["term_hsbc_online_cap","term_hsbc_octopus"]},
