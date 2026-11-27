@@ -1,6 +1,6 @@
 # ADR 0021 — Cross-encoder rerank arm for search_terms
 
-- **Status:** Experimental — extends the still-experimental [0014](0014-semantic-term-search.md); supersedes the "reranking does not help" context finding in [0018](0018-search-terms-lexical-arm.md)
+- **Status:** Superseded by [0025](0025-search-terms-drop-rerank.md)
 - **Date:** 2026-11-23
 
 ## Context

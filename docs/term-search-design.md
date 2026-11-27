@@ -72,8 +72,7 @@ sequenceDiagram
     S->>DB: SELECT * FROM terms WHERE id IN (order)<br/>AND effective window ∋ as_of AND card_id = ?
     DB-->>S: surviving rows (fused order preserved)
     Note over S: ids with no surviving row → dropped_ids<br/>revalidation can only shrink, never grow
-    S->>AI: rerank(expanded query, surviving docs)<br/>(not configured / error → fused order, logged)
-    Note over S: clause-family grouping (ADR 0019/0020) —<br/>one representative per family, earliest in the<br/>reranked order; families need signature-token<br/>overlap AND identical fact columns + text numbers
+    Note over S: clause-family grouping (ADR 0019/0020) —<br/>one representative per family, earliest in the<br/>fused order; families need signature-token<br/>overlap AND identical fact columns + text numbers
     S->>DB: active terms' fields → sibling_term_ids<br/>(corpus-wide, gated families)
     S-->>Q: detail "terms" → full term rows + similarity + sibling_term_ids<br/>detail "candidates" → {term_id, card_id, kind, similarity,<br/>sibling_term_ids}<br/>always: total (family count), dropped_ids, provenance
 ```
@@ -116,9 +115,8 @@ Metadata is for diffing and debugging — `returnMetadata:"none"` at query time 
 | Bindings missing / embed or index error | `{ok:false, "search_unavailable"}` + `isError` |
 | `terms_fts` missing, empty, or erroring | `ok` dense-only answer; degradation logged, never silent |
 | `search_glosses`/alias lookup missing or erroring | `ok` answer on the raw query; degradation logged, never silent |
-| Reranker not configured or erroring | `ok` answer in fused order; degradation logged, never silent |
 | Candidate nominated only by the lexical arm | returned with `similarity: null`; dropped when `min_similarity` is set |
-| Several candidates in one clause family | reranked-earliest member represents it; the rest list as `sibling_term_ids`, never dropped |
+| Several candidates in one clause family | fused-earliest member represents it; the rest list as `sibling_term_ids`, never dropped |
 | Stale pointer (term deleted, expired, another card's) | id lands in `dropped_ids` |
 | New term approved but not yet indexed | absent — the index cannot invent it |
 | Empty index | `ok` page, `total: 0` |

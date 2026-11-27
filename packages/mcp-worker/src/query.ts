@@ -3,7 +3,6 @@ import { clauseFamilies, GATE_FIELDS } from "./clause-family";
 import type { FamilyTerm } from "./clause-family";
 import { Dec } from "./decimal";
 import { ftsRankOrEmpty, fuseRankings } from "./term-fts";
-import { termDocument } from "./term-index-sync";
 
 // ADR 0005: illustrative is per-record — a rate or term is verified when
 // source_url is a real URL (not the example.invalid placeholder host the
@@ -561,9 +560,6 @@ export interface TermSearchDeps {
     vector: number[],
     topK: number,
   ): Promise<{ id: string; score: number }[]>;
-  // ADR 0021: optional cross-encoder — scores the query against each
-  // document and returns one score per doc, aligned to input order.
-  rerank?(query: string, docs: string[]): Promise<number[]>;
 }
 
 // topK 100 is Vectorize's max without values/metadata; over-fetching versus
@@ -677,35 +673,6 @@ async function expandQueryOrOriginal(
     // audit-allow(ERR-01): expansion is optional augmentation — the raw
     // query is still a valid pre-0023 request (ADR 0023 §4).
     return query;
-  }
-}
-
-// ADR 0021: the cross-encoder reorders already-validated rows, never the
-// set itself. Same posture as the lexical arm (ADR 0018) — a failed or
-// missing arm degrades to the fused order with a logged error.
-async function rerankOrOriginal(
-  deps: TermSearchDeps,
-  query: string,
-  rows: HydratedTerm[],
-): Promise<HydratedTerm[]> {
-  if (rows.length < 2) return rows;
-  if (!deps.rerank) {
-    console.error("search_terms: rerank arm not configured — fused order");
-    return rows;
-  }
-  try {
-    // Same projection the dense index embeds (ADR 0015 doc shape).
-    const scores = await deps.rerank(query, rows.map(termDocument));
-    return rows
-      .map((row, i) => ({ row, i, score: scores[i] }))
-      // eslint-disable-next-line cardex/money-math -- reranker scores and pool positions, not money
-      .sort((a, b) => (b.score ?? -Infinity) - (a.score ?? -Infinity) || a.i - b.i)
-      .map((scored) => scored.row);
-  } catch (e) {
-    console.error("search_terms: rerank arm failed", e);
-    // audit-allow(ERR-01): rerank is optional augmentation — the fused
-    // order is still a valid pre-0021 result (ADR 0021 §4).
-    return rows;
   }
 }
 
@@ -868,7 +835,7 @@ export async function searchTerms(
 
   const { representatives, siblingIds } = await groupByClauseFamily(
     db,
-    await rerankOrOriginal(deps, expanded, surviving),
+    surviving,
     asOf,
   );
   const pageRows = representatives.slice(0, page.limit);
