@@ -54,7 +54,6 @@ describe("lookup_rates", () => {
     const ids = res.records.map((r) => r.rate_id);
     expect(ids).toContain("rate_hsbc_dining");
     expect(ids).toContain("rate_aeon_dining");
-    // A page under max limit is the whole match set — total counts it all.
     expect(res.records).toHaveLength(res.total);
   });
 
@@ -302,7 +301,6 @@ describe("search_terms", () => {
     expect(res.ok).toBe(true);
     if (!res.ok || !("records" in res)) return;
     expect(res.records.map((r) => r.id)).toEqual(["term_hsbc_octopus"]);
-    // The expired term and the id D1 never heard of both surface as dropped.
     expect(res.dropped_ids).toEqual(["term_citi_expired_cap", "term_ghost"]);
     expect(res.total).toBe(1);
   });
@@ -679,7 +677,7 @@ describe("search_terms", () => {
     expect(res.total).toBe(2);
   });
 
-  it("honors limit over surviving rows and reports the pre-limit total", async () => {
+  it("honors limit over family representatives and reports the pre-limit family total", async () => {
     const res = await searchTerms(
       tenv.DB,
       denseDeps([
