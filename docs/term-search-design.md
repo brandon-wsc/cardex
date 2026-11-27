@@ -37,13 +37,13 @@ flowchart LR
     SC -->|NDJSON upsert / delete list| VX
     SC -->|read terms| D1
     SCHED -->|embed + upsert / deleteByIds| VX
-    AP -->|term_index_dirty<br/>same atomic batch| D1
+    AP -->|search_index_dirty<br/>same atomic batch| D1
     SCHED -->|drain marks +<br/>embed_hash sweep| D1
 ```
 
 Two write paths exist; they never meet in a request:
 
-- **Facts** — maintainer proposes → owner approves in `/admin` → `decideProposal` applies patches to D1 (and marks `term_index_dirty` in the same batch). The only path that changes truth.
+- **Facts** — maintainer proposes → owner approves in `/admin` → `decideProposal` applies patches to D1 (and marks `search_index_dirty` in the same batch). The only path that changes truth.
 - **Index** — `scheduled()` reconciles every 15 min from D1; owner can also run `term_search_index.py` → `wrangler vectorize upsert` / `delete-vectors`. Derived, rebuildable, pointers only.
 
 ## 2. Read path — `search_terms` request
@@ -61,15 +61,21 @@ sequenceDiagram
         S-->>Q: {ok:false, error:"search_unavailable"}
     end
     S->>S: validate — limit ≤100, as_of, non-empty query,<br/>min_similarity ∈ [0,1], unknown card_id → empty ok page
-    S->>AI: embed([query])
+    S->>DB: expand — search_glosses + alias surfaces ⊂ query<br/>(one batch; miss/error → raw query, logged)
+    S->>AI: embed([expanded query])
     AI-->>S: 1024-dim vector
     S->>VX: query(vector, topK = min(max(limit×4,32),100),<br/>returnMetadata:"none")
-    VX-->>S: candidate ids + scores (deduped, order kept)
-    Note over S: min_similarity floor applied here —<br/>sub-floor ids never reach D1
+    VX-->>S: dense candidate ids + scores (deduped, order kept)
+    S->>DB: terms_fts MATCH tokenized query, bm25, topK
+    DB-->>S: lexical candidate ids (empty on error → dense-only)
+    Note over S: RRF fusion (k=60), union truncated to topK<br/>min_similarity floor applied here —<br/>sub-floor ids never reach D1
     S->>DB: SELECT * FROM terms WHERE id IN (order)<br/>AND effective window ∋ as_of AND card_id = ?
-    DB-->>S: surviving rows (index order preserved)
+    DB-->>S: surviving rows (fused order preserved)
     Note over S: ids with no surviving row → dropped_ids<br/>revalidation can only shrink, never grow
-    S-->>Q: detail "terms" → full term rows + similarity<br/>detail "candidates" → {term_id, card_id, kind, similarity}<br/>always: total, dropped_ids, provenance
+    S->>AI: rerank(expanded query, surviving docs)<br/>(not configured / error → fused order, logged)
+    Note over S: clause-family grouping (ADR 0019/0020) —<br/>one representative per family, earliest in the<br/>reranked order; families need signature-token<br/>overlap AND identical fact columns + text numbers
+    S->>DB: active terms' fields → sibling_term_ids<br/>(corpus-wide, gated families)
+    S-->>Q: detail "terms" → full term rows + similarity + sibling_term_ids<br/>detail "candidates" → {term_id, card_id, kind, similarity,<br/>sibling_term_ids}<br/>always: total (family count), dropped_ids, provenance
 ```
 
 ## 3. Index build — offline script
@@ -108,6 +114,11 @@ Metadata is for diffing and debugging — `returnMetadata:"none"` at query time 
 | Situation | Caller sees |
 |-----------|-------------|
 | Bindings missing / embed or index error | `{ok:false, "search_unavailable"}` + `isError` |
+| `terms_fts` missing, empty, or erroring | `ok` dense-only answer; degradation logged, never silent |
+| `search_glosses`/alias lookup missing or erroring | `ok` answer on the raw query; degradation logged, never silent |
+| Reranker not configured or erroring | `ok` answer in fused order; degradation logged, never silent |
+| Candidate nominated only by the lexical arm | returned with `similarity: null`; dropped when `min_similarity` is set |
+| Several candidates in one clause family | reranked-earliest member represents it; the rest list as `sibling_term_ids`, never dropped |
 | Stale pointer (term deleted, expired, another card's) | id lands in `dropped_ids` |
 | New term approved but not yet indexed | absent — the index cannot invent it |
 | Empty index | `ok` page, `total: 0` |
@@ -128,7 +139,7 @@ sequenceDiagram
     participant VX as cardex-terms
 
     O->>AP: approve proposal (×10 back-to-back)
-    AP->>DB: apply patches + INSERT OR REPLACE into term_index_dirty<br/>(same atomic batch — marks exist iff facts do)
+    AP->>DB: apply patches + INSERT OR REPLACE into search_index_dirty<br/>(same atomic batch — marks exist iff facts do)
     Note over CRON: fires on interval —<br/>10 approvals coalesce into one run
     CRON->>VX: deleteByIds for dirty ids absent from D1
     CRON->>VX: getByIds(all live ids) → compare embed_hash

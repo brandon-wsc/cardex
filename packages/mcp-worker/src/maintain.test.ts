@@ -184,9 +184,11 @@ describe("validatePatch invariants", () => {
     "alias_tags",
     "aliases",
     "cards",
+    "card_fees",
     "rate_tags",
     "rate_terms",
     "rates",
+    "search_glosses",
     "tags",
     "term_merchants",
     "terms",
@@ -247,6 +249,16 @@ describe("validatePatch invariants", () => {
       }),
       { numRuns: 30 },
     );
+  });
+
+  it("accepts a search_glosses patch — gloss rows are curated data", async () => {
+    const errors = await validatePatch(tenv.DB, {
+      op: "insert",
+      table: "search_glosses",
+      id: "登記",
+      set: { gloss: "register registration" },
+    });
+    expect(errors).toEqual([]);
   });
 
   it("rejects every set key that is not a real column", async () => {
@@ -528,10 +540,14 @@ describe("listReports / listProposals / getProposal", () => {
     );
 
     const first = await listReports(tenv.DB, { limit: 50 });
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
     expect(first.total).toBe(61);
     expect(first.reports).toHaveLength(50);
 
     const rest = await listReports(tenv.DB, { limit: 50, offset: 50 });
+    expect(rest.ok).toBe(true);
+    if (!rest.ok) return;
     expect(rest.total).toBe(61);
     expect(rest.reports).toHaveLength(11);
   });
@@ -564,9 +580,10 @@ describe("listReports / listProposals / getProposal", () => {
     const last = first.reports[first.reports.length - 1];
     const rest = await listReports(tenv.DB, {
       limit: 50,
-      before: last.reported_at as string,
-      beforeId: last.id as string,
+      cursor: { before: last.reported_at as string, beforeId: last.id as string },
     });
+    expect(rest.ok).toBe(true);
+    if (!rest.ok) return;
     expect(rest.total).toBe(62);
     expect(rest.reports.map((r) => r.id)).not.toContain(last.id);
 
@@ -684,8 +701,7 @@ describe("listReports keyset invariants", () => {
         fc.integer({ min: 1, max: 60 }),
         async (cursor, limit) => {
           const res = await listReports(tenv.DB, {
-            before: cursor.before,
-            beforeId: cursor.beforeId,
+            cursor: { before: cursor.before, beforeId: cursor.beforeId },
             limit,
           });
           if (!res.ok) throw new Error("unreachable");
@@ -708,25 +724,6 @@ describe("listReports keyset invariants", () => {
     expect(nonEmpty).toBeGreaterThanOrEqual(10);
   });
 
-  it("without beforeId the cursor falls back to the timestamp alone", async () => {
-    await fc.assert(
-      fc.asyncProperty(
-        fc.constantFrom(
-          "2026-10-01T00:00:00Z",
-          "2026-10-02T00:00:00Z",
-          "2026-10-10T00:00:00Z",
-        ),
-        async (before) => {
-          const res = await listReports(tenv.DB, { before, limit: 100 });
-          if (!res.ok) throw new Error("unreachable");
-          expect(
-            res.reports.every((r) => (r.reported_at as string) < before),
-          ).toBe(true);
-        },
-      ),
-      { numRuns: 10 },
-    );
-  });
 });
 
 describe("listProposals invariants", () => {
@@ -1128,34 +1125,165 @@ describe("decideProposal", () => {
 
     const prop = await getProposal(tenv.DB, proposed.proposal_id);
     expect(prop.ok).toBe(true);
-    if (prop.ok) expect(prop.proposal).toMatchObject({ status: "pending" });
+    if (prop.ok)
+      expect(prop.proposal).toMatchObject({
+        status: "pending",
+        decided_by: null,
+      });
+  });
+
+  // Both SELECTs are issued before either decide write exists, so both
+  // callers observe 'pending' and the race the lifecycle model warns
+  // about is exercised deterministically (issue #130).
+  it("decides a proposal exactly once when two approves overlap", async () => {
+    const proposed = await proposeChange(tenv.DB, {
+      summary: "raise the dbs quota",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "update" as const,
+          table: "terms",
+          id: "term_dbs_quota",
+          set: { quota_n: 16000 },
+        },
+      ],
+    });
+    expect(proposed.ok).toBe(true);
+    if (!proposed.ok) return;
+
+    const [first, second] = await Promise.all([
+      decideProposal(tenv.DB, proposed.proposal_id, {
+        decision: "approve",
+        decided_by: "owner@cardex.dev",
+      }),
+      decideProposal(tenv.DB, proposed.proposal_id, {
+        decision: "approve",
+        decided_by: "second@cardex.dev",
+      }),
+    ]);
+
+    expect([first, second].filter((r) => r.ok)).toHaveLength(1);
+    const loser = [first, second].find((r) => !r.ok);
+    expect(loser?.ok).toBe(false);
+    if (loser && !loser.ok) expect(loser.error).toBe("already_decided");
+
+    const prop = await getProposal(tenv.DB, proposed.proposal_id);
+    expect(prop.ok).toBe(true);
+    if (prop.ok) expect(prop.proposal).toMatchObject({ status: "applied" });
+  });
+
+  it("keeps the winning decision when approve and reject overlap", async () => {
+    const proposed = await proposeChange(tenv.DB, {
+      summary: "raise the dbs quota",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "update" as const,
+          table: "terms",
+          id: "term_dbs_quota",
+          set: { quota_n: 16000 },
+        },
+      ],
+    });
+    expect(proposed.ok).toBe(true);
+    if (!proposed.ok) return;
+
+    const [approve, reject] = await Promise.all([
+      decideProposal(tenv.DB, proposed.proposal_id, {
+        decision: "approve",
+        decided_by: "owner@cardex.dev",
+      }),
+      decideProposal(tenv.DB, proposed.proposal_id, {
+        decision: "reject",
+        decided_by: "second@cardex.dev",
+        note: "source is stale",
+      }),
+    ]);
+
+    expect([approve, reject].filter((r) => r.ok)).toHaveLength(1);
+
+    const prop = await getProposal(tenv.DB, proposed.proposal_id);
+    expect(prop.ok).toBe(true);
+    if (!prop.ok) return;
+    const term = await getTerm(tenv.DB, "term_dbs_quota");
+    expect(term.ok).toBe(true);
+    if (!term.ok) return;
+    if (approve.ok) {
+      expect(prop.proposal).toMatchObject({ status: "applied" });
+      expect(term.term.quota_n).toBe(16000);
+    } else {
+      // A rejected proposal must not have landed its patches — the audit
+      // trail and the facts cannot tell two different stories.
+      expect(prop.proposal).toMatchObject({ status: "rejected" });
+      expect(term.term.quota_n).not.toBe(16000);
+    }
+  });
+
+  it("refuses to decide a proposal whose approve claim is held", async () => {
+    const proposed = await proposeChange(tenv.DB, {
+      summary: "raise the dbs quota",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "update" as const,
+          table: "terms",
+          id: "term_dbs_quota",
+          set: { quota_n: 16000 },
+        },
+      ],
+    });
+    expect(proposed.ok).toBe(true);
+    if (!proposed.ok) return;
+
+    await tenv.DB.prepare(
+      "UPDATE proposals SET status = 'approved' WHERE id = ?",
+    )
+      .bind(proposed.proposal_id)
+      .run();
+
+    for (const input of [
+      { decision: "approve" as const, decided_by: "owner@cardex.dev" },
+      {
+        decision: "reject" as const,
+        decided_by: "owner@cardex.dev",
+        note: "no",
+      },
+    ]) {
+      const res = await decideProposal(tenv.DB, proposed.proposal_id, input);
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.error).toBe("already_decided");
+    }
   });
 });
 
-// ADR 0015: an approved patch that can change an embedded term document
-// ("card_name kind text") — or delete the term — lands a term_index_dirty
-// row in the same atomic batch as the facts write; the scheduled reconcile
-// drains them. Marks form a set (primary-key dedupe), and a failed apply
-// leaves none behind.
-describe("decideProposal term-index dirty marks", () => {
-  const dirtyIds = async () => {
+// ADR 0015 + 0024: an approved patch that can change an embedded document
+// — a term's "card_name kind text" or a card's summary doc — lands a
+// search_index_dirty row (doc_kind, doc_id) in the same atomic batch as the
+// facts write; the scheduled reconcile drains them. Marks form a set
+// (primary-key dedupe), and a failed apply leaves none behind.
+describe("decideProposal index dirty marks", () => {
+  const dirtyIds = async (kind: "term" | "card" = "term") => {
     const { results } = await tenv.DB
-      .prepare("SELECT term_id FROM term_index_dirty ORDER BY term_id")
-      .all<{ term_id: string }>();
-    return results.map((r) => r.term_id);
+      .prepare(
+        "SELECT doc_id FROM search_index_dirty WHERE doc_kind = ? ORDER BY doc_id",
+      )
+      .bind(kind)
+      .all<{ doc_id: string }>();
+    return results.map((r) => r.doc_id);
   };
 
   const dirtyRow = async (id: string) => {
     const { results } = await tenv.DB
       .prepare(
-        "SELECT term_id, queued_at FROM term_index_dirty WHERE term_id = ?",
+        "SELECT doc_id, queued_at FROM search_index_dirty " +
+          "WHERE doc_kind = 'term' AND doc_id = ?",
       )
       .bind(id)
-      .all<{ term_id: string; queued_at: string }>();
+      .all<{ doc_id: string; queued_at: string }>();
     return results[0];
   };
 
-  it("queues the touched term ids into term_index_dirty in the same atomic batch", async () => {
+  it("queues the touched term ids into search_index_dirty in the same atomic batch", async () => {
     const res = await decideProposal(tenv.DB, "prop_seed_001", {
       decision: "approve",
       decided_by: "owner@cardex.dev",
@@ -1164,7 +1292,7 @@ describe("decideProposal term-index dirty marks", () => {
     expect(await dirtyIds()).toEqual(["term_dbs_quota"]);
   });
 
-  it("queues every term of a card whose row was patched", async () => {
+  it("queues every term of a card whose row was patched, plus the card doc itself", async () => {
     const proposed = await proposeChange(tenv.DB, {
       summary: "rename HSBC Red",
       evidence_url: "https://example.invalid/evidence",
@@ -1185,12 +1313,14 @@ describe("decideProposal term-index dirty marks", () => {
       decided_by: "owner@cardex.dev",
     });
     expect(res.ok).toBe(true);
-    expect(await dirtyIds()).toEqual([
+    expect(await dirtyIds("term")).toEqual([
       "term_hsbc_dining_cap",
       "term_hsbc_merchant_list",
       "term_hsbc_octopus",
       "term_hsbc_register",
     ]);
+    // The card doc embeds the card's own name — it goes stale too.
+    expect(await dirtyIds("card")).toEqual(["card_hsbc_red"]);
   });
 
   it("marks a term whose patch deletes it — the reconcile reads that as deleteByIds", async () => {
@@ -1227,14 +1357,14 @@ describe("decideProposal term-index dirty marks", () => {
     expect(results[0].n).toBe(0);
   });
 
-  it("refuses a proposal that tries to patch term_index_dirty itself", async () => {
+  it("refuses a proposal that tries to patch search_index_dirty itself", async () => {
     const proposed = await proposeChange(tenv.DB, {
       summary: "ops state is not a facts table",
       evidence_url: "https://example.invalid/evidence",
       patches: [
         {
           op: "update" as const,
-          table: "term_index_dirty",
+          table: "search_index_dirty",
           id: "term_dbs_quota",
           set: { queued_at: "backdated" },
         },
@@ -1244,11 +1374,139 @@ describe("decideProposal term-index dirty marks", () => {
     if (proposed.ok) return;
     expect(proposed.error).toBe("invalid_patch");
     expect(proposed.detail).toContain(
-      "'term_index_dirty' is outside the patchable facts whitelist",
+      "'search_index_dirty' is outside the patchable facts whitelist",
     );
   });
 
-  it("leaves term_index_dirty empty when no patch touches terms or cards", async () => {
+  it("leaves search_index_dirty empty when no patch touches an embedded doc", async () => {
+    const proposed = await proposeChange(tenv.DB, {
+      summary: "add a retrieval gloss",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "insert" as const,
+          table: "search_glosses",
+          id: "登記",
+          set: { surface: "登記", gloss: "register registration" },
+        },
+      ],
+    });
+    expect(proposed.ok).toBe(true);
+    if (!proposed.ok) return;
+
+    const res = await decideProposal(tenv.DB, proposed.proposal_id, {
+      decision: "approve",
+      decided_by: "owner@cardex.dev",
+    });
+    expect(res.ok).toBe(true);
+    expect(await dirtyIds("term")).toEqual([]);
+    expect(await dirtyIds("card")).toEqual([]);
+  });
+
+  it("marks the card doc when a rate row is patched — its text embeds the rate", async () => {
+    const proposed = await proposeChange(tenv.DB, {
+      summary: "bump the HSBC dining rate",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "update" as const,
+          table: "rates",
+          id: "rate_hsbc_dining",
+          set: { value: 9 },
+        },
+      ],
+    });
+    expect(proposed.ok).toBe(true);
+    if (!proposed.ok) return;
+
+    const res = await decideProposal(tenv.DB, proposed.proposal_id, {
+      decision: "approve",
+      decided_by: "owner@cardex.dev",
+    });
+    expect(res.ok).toBe(true);
+    expect(await dirtyIds("card")).toEqual(["card_hsbc_red"]);
+    expect(await dirtyIds("term")).toEqual([]);
+  });
+
+  it("marks the card doc when a fee row is patched", async () => {
+    const proposed = await proposeChange(tenv.DB, {
+      summary: "update the HSBC annual fee",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "update" as const,
+          table: "card_fees",
+          id: "fee_hsbc_red_annual",
+          set: { fee_hkd: 1500 },
+        },
+      ],
+    });
+    expect(proposed.ok).toBe(true);
+    if (!proposed.ok) return;
+
+    const res = await decideProposal(tenv.DB, proposed.proposal_id, {
+      decision: "approve",
+      decided_by: "owner@cardex.dev",
+    });
+    expect(res.ok).toBe(true);
+    expect(await dirtyIds("card")).toEqual(["card_hsbc_red"]);
+  });
+
+  it("marks the card doc when a card alias is added", async () => {
+    const proposed = await proposeChange(tenv.DB, {
+      summary: "add a Red card nickname",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "insert" as const,
+          table: "aliases",
+          id: "紅卡",
+          set: { text: "紅卡" },
+        },
+        {
+          op: "insert" as const,
+          table: "alias_cards",
+          id: "紅卡",
+          set: { alias_text: "紅卡", card_id: "card_hsbc_red" },
+        },
+      ],
+    });
+    expect(proposed.ok).toBe(true);
+    if (!proposed.ok) return;
+
+    const res = await decideProposal(tenv.DB, proposed.proposal_id, {
+      decision: "approve",
+      decided_by: "owner@cardex.dev",
+    });
+    expect(res.ok).toBe(true);
+    expect(await dirtyIds("card")).toEqual(["card_hsbc_red"]);
+  });
+
+  it("marks the card doc when a rate-tag link is deleted — the label is embedded", async () => {
+    const proposed = await proposeChange(tenv.DB, {
+      summary: "drop the dining tag from the HSBC dining rate",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "delete" as const,
+          table: "rate_tags",
+          id: "rate_hsbc_dining+dining",
+          key: { rate_id: "rate_hsbc_dining", tag_id: "dining" },
+        },
+      ],
+    });
+    expect(proposed.ok).toBe(true);
+    if (!proposed.ok) return;
+
+    const res = await decideProposal(tenv.DB, proposed.proposal_id, {
+      decision: "approve",
+      decided_by: "owner@cardex.dev",
+    });
+    expect(res.ok).toBe(true);
+    expect(await dirtyIds("card")).toEqual(["card_hsbc_red"]);
+  });
+
+  it("marks every card with a rate on a relabelled tag — the label is embedded", async () => {
     const proposed = await proposeChange(tenv.DB, {
       summary: "relabel the dining tag",
       evidence_url: "https://example.invalid/evidence",
@@ -1269,7 +1527,11 @@ describe("decideProposal term-index dirty marks", () => {
       decided_by: "owner@cardex.dev",
     });
     expect(res.ok).toBe(true);
-    expect(await dirtyIds()).toEqual([]);
+    expect(await dirtyIds("card")).toEqual([
+      "card_aeon",
+      "card_dbs",
+      "card_hsbc_red",
+    ]);
   });
 
   it("dedupes repeated marks for the same term id in one proposal", async () => {

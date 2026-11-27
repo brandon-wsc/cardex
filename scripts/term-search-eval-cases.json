@@ -1,4 +1,4 @@
-{"corpus_sha256":"9ba01aef88fa886c5bd4aca20be0d02f8a3c693f3d7e21e1cf1529628c03cd2d","cases":[
+{"corpus_sha256":"6484cc1e06774a6cb0236712d71adeb2ac2f3f95b290f899ef3206575c7d8d47","cases":[
   {"id":"hsbc-octopus-zh","language":"yue","query":"HSBC Red 八達通自動增值有冇網購回贈？","as_of":"2026-11-15","card_id":"card_hsbc_red","relevant_ids":["term_hsbc_octopus"]},
   {"id":"hsbc-cap-zh","language":"yue","query":"匯豐 Red 網上消費每個月賺幾多就封頂？","as_of":"2026-11-15","card_id":"card_hsbc_red","relevant_ids":["term_hsbc_online_cap"]},
   {"id":"hsbc-two-conditions","language":"en","query":"HSBC Red online spend limit and Octopus top-up exception","as_of":"2026-11-15","card_id":"card_hsbc_red","relevant_ids":["term_hsbc_online_cap","term_hsbc_octopus"]},
@@ -19,5 +19,4 @@
   {"id":"no-cantonese-cinema","language":"yue","query":"DBS Eminent 喺戲院買飛有冇額外八厘回贈？","as_of":"2026-11-15","card_id":"card_dbs","relevant_ids":[]},
   {"id":"unscoped-registration","language":"yue","query":"邊張卡嘅額外回贈要喺銀行 app 先登記？","as_of":"2026-11-15","card_id":null,"relevant_ids":["term_dbs_register","term_hs_mmpower_register"]},
   {"id":"unscoped-fx-fee","language":"yue","query":"信用卡外幣簽帳有冇另外收手續費？","as_of":"2026-11-15","card_id":null,"relevant_ids":["term_citi_fx_fee"]},
-  {"id":"sogo-specific","language":"yue","query":"AEON WAKUWAKU 網上消費有咩唔計獎賞？","as_of":"2026-11-15","card_id":"card_aeon","relevant_ids":["term_aeon_online_excl"]}
-]}
+  {"id":"sogo-specific","language":"yue","query":"AEON WAKUWAKU 網上消費有咩唔計獎賞？","as_of":"2026-11-15","card_id":"card_aeon","relevant_ids":["term_aeon_online_excl"]}]}

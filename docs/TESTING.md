@@ -1,9 +1,13 @@
 # Testing policy
 
 > **Status:** `pnpm test` — vitest + `@cloudflare/vitest-plugin`, running inside workerd against real D1 (migrations + `packages/mcp-worker/test/seed.sql`, a frozen fixture; `seed/seed.sql` is the prod snapshot and drifts with exports). `pnpm demo` remains the end-to-end check.
-> **Principle:** gate on tool behavior. No repo-wide coverage percentage. No live issuer HTTP in CI.
+> **Principle:** gate on tool behavior. Coverage is a diagnostic signal, not a floor — no repo-wide coverage-percentage gate; per-function risk does gate — `pnpm crap` at `--max 30` ([ADR 0022](adr/0022-crap-gate.md)). No live issuer HTTP in CI.
 
 Specs live next to `query.ts` and are sourced from the PRD tables — one row, one `it()`. The map is mechanical: [`prd-rows.json`](prd-rows.json) keys every PRD §4–§6 table row (first cell, verbatim) to a spec-title substring, and `pnpm prd-rows` (CI job `prd-map`) fails on a row with no entry, an entry whose row is gone, or a substring no `it()` carries. Held contract deltas are `it.fails` (expected red; when the delta lands the flip forces you to unmark) or `it.todo` when the schema/function does not exist yet. `server.test.ts` covers the wire-level contract — it drives `buildServer` through a real `Client` + `InMemoryTransport` pair so input-schema behaviour (strict keys, InvalidParams) is tested where the SDK applies it.
+
+`pnpm crap` is the per-function risk gate — CI runs it at `--max 30` on every PR ([ADR 0022](adr/0022-crap-gate.md)), not a repo-wide coverage floor. [`scripts/crap-report.mjs`](../scripts/crap-report.mjs) joins ESLint `complexity` (same modified variant as the lint gate, run at max:0 so every function reports, eslint-disabled ones included via `suppressedMessages`) with istanbul statement coverage inside each function body, scoring `comp²·(1−cov)³ + comp` (CRAP / Change Risk Anti-Patterns). A function over comp 30 is red even fully covered (CRAP's floor is the complexity itself) and an under-tested complex one is red sooner, so a test or refactor lands on the riskiest function first; it never reads a repo-wide number.
+
+The lint gate itself fails `pnpm lint` on any `packages/mcp-worker/src` function over modified complexity 6 — `*.test.ts` keeps the previous ceiling of 12, since property-test oracles deliberately re-implement the rules they check and `it()` bodies are linear guard-then-assert sequences.
 
 Assert the envelope, not the machinery: error codes and structured fields, not `detail` phrasing; tool re-reads (`get_term`, `getProposal`, `listReports`), not raw `SELECT`; invariants like `records.length === total`, not fixture counts. If a behavior-preserving change turns a spec red, the spec was written too low — fix the spec, not the code.
 

@@ -1,5 +1,9 @@
 import { ISSUER_ALIASES, NETWORK_ALIASES } from "./aliases";
+import { clauseFamilies, GATE_FIELDS } from "./clause-family";
+import type { FamilyTerm } from "./clause-family";
 import { Dec } from "./decimal";
+import { ftsRankOrEmpty, fuseRankings } from "./term-fts";
+import { termDocument } from "./term-index-sync";
 
 // ADR 0005: illustrative is per-record — a rate or term is verified when
 // source_url is a real URL (not the example.invalid placeholder host the
@@ -71,6 +75,10 @@ export function isHttpUrl(s: string): boolean {
 const INTAKE_MAX = { url: 2048, field: 100, claimed_value: 500, note: 2000 };
 const REPORT_DAILY_CAP = 500;
 
+const evidenceUrlOk = (url: string | undefined): boolean =>
+  url === undefined ||
+  (url.length <= INTAKE_MAX.url && isHttpUrl(url));
+
 function reportBoundsError(input: {
   field: string;
   claimed_value: string;
@@ -82,11 +90,7 @@ function reportBoundsError(input: {
     return "claimed_value too long";
   if (input.note !== undefined && input.note.length > INTAKE_MAX.note)
     return "note too long";
-  if (
-    input.evidence_url !== undefined &&
-    (input.evidence_url.length > INTAKE_MAX.url ||
-      !isHttpUrl(input.evidence_url))
-  )
+  if (!evidenceUrlOk(input.evidence_url))
     return "evidence_url must be an http(s) URL of at most 2048 chars";
   return null;
 }
@@ -165,7 +169,7 @@ type TermKind =
 
 type SettlementClass = "non_hkd" | "hkd_outside_hk" | "local_hkd";
 
-interface TermRow {
+export interface TermRow {
   id: string;
   card_id: string;
   kind: TermKind;
@@ -286,8 +290,7 @@ function normalizeText(value: string): string {
 function aliasHits(query: string, alias: string): boolean {
   const q = normalizeText(query);
   const a = normalizeText(alias);
-  if (!q || !a) return false;
-  if (q === a) return true;
+  if (q === a) return q !== "";
   if ([...q].length < 2 || [...a].length < 2) return false;
   return q.includes(a) || a.includes(q);
 }
@@ -480,14 +483,9 @@ export async function lookupRates(
   };
 }
 
-export async function getCard(db: D1Database, id: string) {
-  const seed = await seedDate(db);
-  const card = await db
-    .prepare("SELECT id, name, issuer, network FROM cards WHERE id = ?")
-    .bind(id)
-    .first<CardRow>();
-  if (!card) return fail("not_found", id, seed);
-
+// The get_card payload minus its envelope — search_cards detail "cards"
+// returns the same shape per hit (ADR 0024).
+async function cardBundle(db: D1Database, card: CardRow) {
   const { results } = await db
     .prepare(
       `SELECT r.id, r.card_id, r.kind, r.value, r.unit, r.source_url, ` +
@@ -495,12 +493,12 @@ export async function getCard(db: D1Database, id: string) {
         `r.exclusive_group, r.priority, ? AS card_name, ? AS issuer ` +
         `FROM rates r WHERE r.card_id = ? ORDER BY r.id`,
     )
-    .bind(card.name, card.issuer, id)
+    .bind(card.name, card.issuer, card.id)
     .all<RateRow & { card_name: string; issuer: string }>();
 
   const { results: feeRows } = await db
     .prepare("SELECT * FROM card_fees WHERE card_id = ? ORDER BY id")
-    .bind(id)
+    .bind(card.id)
     .all<FeeRow>();
   // Like the rate rows, fees come back regardless of their effective
   // window — get_card is an audit fetch, and no row at all is the explicit
@@ -512,13 +510,27 @@ export async function getCard(db: D1Database, id: string) {
 
   const rates = await rateRowsWithRefs(db, results);
   return {
-    ok: true as const,
-    provenance: provenanceFor([...rates, ...fees]),
-    seed_as_of: seed,
     card,
     rates,
     fees,
     term_ids: [...new Set(rates.flatMap((rate) => rate.term_ids))],
+  };
+}
+
+export async function getCard(db: D1Database, id: string) {
+  const seed = await seedDate(db);
+  const card = await db
+    .prepare("SELECT id, name, issuer, network FROM cards WHERE id = ?")
+    .bind(id)
+    .first<CardRow>();
+  if (!card) return fail("not_found", id, seed);
+
+  const bundle = await cardBundle(db, card);
+  return {
+    ok: true as const,
+    provenance: provenanceFor([...bundle.rates, ...bundle.fees]),
+    seed_as_of: seed,
+    ...bundle,
   };
 }
 
@@ -549,6 +561,9 @@ export interface TermSearchDeps {
     vector: number[],
     topK: number,
   ): Promise<{ id: string; score: number }[]>;
+  // ADR 0021: optional cross-encoder — scores the query against each
+  // document and returns one score per doc, aligned to input order.
+  rerank?(query: string, docs: string[]): Promise<number[]>;
 }
 
 // topK 100 is Vectorize's max without values/metadata; over-fetching versus
@@ -564,24 +579,21 @@ async function rankedCandidates(
   if (!Array.isArray(vector) || vector.length === 0) {
     throw new Error("empty embedding");
   }
-  const seen = new Set<string>();
-  const order: string[] = [];
-  const scoreById = new Map<string, number>();
-  for (const hit of await deps.queryIndex(vector, topK)) {
-    if (seen.has(hit.id)) continue;
-    seen.add(hit.id);
-    order.push(hit.id);
-    scoreById.set(hit.id, hit.score);
-  }
-  return { order, scoreById };
+  const hits = dedupeHits(await deps.queryIndex(vector, topK));
+  return {
+    order: hits.map((h) => h.id),
+    scoreById: new Map(hits.map((h) => [h.id, h.score])),
+  };
 }
+
+type HydratedTerm = TermRow & { card_name: string };
 
 async function hydrateTerms(
   db: D1Database,
   order: string[],
   cardId: string | undefined,
   asOf: string,
-): Promise<{ surviving: TermRow[]; droppedIds: string[] }> {
+): Promise<{ surviving: HydratedTerm[]; droppedIds: string[] }> {
   const params: unknown[] = [...order];
   const where = [
     order.length ? `t.id IN (${placeholders(order.length)})` : "0",
@@ -593,17 +605,170 @@ async function hydrateTerms(
     params.push(cardId);
   }
   const { results } = await db
-    .prepare(`SELECT t.* FROM terms t WHERE ${where.join(" AND ")}`)
+    .prepare(
+      `SELECT t.*, c.name AS card_name FROM terms t ` +
+        `JOIN cards c ON c.id = t.card_id WHERE ${where.join(" AND ")}`,
+    )
     .bind(...params)
-    .all<TermRow>();
-  const byId = new Map(results.map((row) => [row.id, row]));
-  const surviving = order.flatMap((id) => {
-    const row = byId.get(id);
-    return row ? [row] : [];
-  });
+    .all<HydratedTerm>();
+  return partitionHits(order, results);
+}
+
+function expansionTokens(
+  sources: readonly (readonly [string, string])[],
+  normalizedQuery: string,
+): string[] {
+  const extra = new Set<string>();
+  const sorted = [...sources].sort((a, b) =>
+    a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0,
+  );
+  for (const [surface, english] of sorted) {
+    const s = normalizeText(surface);
+    if ([...s].length < 2 || !normalizedQuery.includes(s)) continue;
+    for (const tok of english.toLowerCase().split(/\s+/)) {
+      if (tok) extra.add(tok);
+    }
+  }
+  return [...extra];
+}
+
+// ADR 0023: curated surfaces in the caller's query contribute English
+// retrieval tokens. Same posture as the lexical arm (ADR 0018 §5) — a
+// failed lookup degrades to the raw query with a logged error.
+// The throwing core of expansion — search_terms wraps it as a silent
+// degrade; search_cards catches it itself so it can echo degraded_arms.
+async function expandQuery(db: D1Database, query: string): Promise<string> {
+  const [glosses, cardAliases, tagAliases] = await db.batch([
+    db.prepare("SELECT surface, gloss FROM search_glosses"),
+    db.prepare(
+      "SELECT ac.alias_text AS surface, c.name AS card_name " +
+        "FROM alias_cards ac JOIN cards c ON c.id = ac.card_id",
+    ),
+    db.prepare(
+      "SELECT at.alias_text AS surface, t.id AS tag_id, t.label " +
+        "FROM alias_tags at JOIN tags t ON t.id = at.tag_id",
+    ),
+  ]);
+  const sources = [
+    ...(glosses.results as { surface: string; gloss: string }[]).map(
+      (r) => [r.surface, r.gloss] as const,
+    ),
+    ...(cardAliases.results as { surface: string; card_name: string }[]).map(
+      (r) => [r.surface, r.card_name] as const,
+    ),
+    ...(tagAliases.results as {
+      surface: string;
+      tag_id: string;
+      label: string;
+    }[]).map((r) => [r.surface, `${r.tag_id} ${r.label}`] as const),
+  ];
+  const extra = expansionTokens(sources, normalizeText(query));
+  return extra.length === 0 ? query : `${query} ${extra.join(" ")}`;
+}
+
+async function expandQueryOrOriginal(
+  db: D1Database,
+  query: string,
+): Promise<string> {
+  try {
+    return await expandQuery(db, query);
+  } catch (e) {
+    console.error("search_terms: query expansion failed", e);
+    // audit-allow(ERR-01): expansion is optional augmentation — the raw
+    // query is still a valid pre-0023 request (ADR 0023 §4).
+    return query;
+  }
+}
+
+// ADR 0021: the cross-encoder reorders already-validated rows, never the
+// set itself. Same posture as the lexical arm (ADR 0018) — a failed or
+// missing arm degrades to the fused order with a logged error.
+async function rerankOrOriginal(
+  deps: TermSearchDeps,
+  query: string,
+  rows: HydratedTerm[],
+): Promise<HydratedTerm[]> {
+  if (rows.length < 2) return rows;
+  if (!deps.rerank) {
+    console.error("search_terms: rerank arm not configured — fused order");
+    return rows;
+  }
+  try {
+    // Same projection the dense index embeds (ADR 0015 doc shape).
+    const scores = await deps.rerank(query, rows.map(termDocument));
+    return rows
+      .map((row, i) => ({ row, i, score: scores[i] }))
+      // eslint-disable-next-line cardex/money-math -- reranker scores and pool positions, not money
+      .sort((a, b) => (b.score ?? -Infinity) - (a.score ?? -Infinity) || a.i - b.i)
+      .map((scored) => scored.row);
+  } catch (e) {
+    console.error("search_terms: rerank arm failed", e);
+    // audit-allow(ERR-01): rerank is optional augmentation — the fused
+    // order is still a valid pre-0021 result (ADR 0021 §4).
+    return rows;
+  }
+}
+
+async function groupByClauseFamily(
+  db: D1Database,
+  surviving: HydratedTerm[],
+  asOf: string,
+): Promise<{
+  representatives: HydratedTerm[];
+  siblingIds: Map<string, string[]>;
+}> {
+  const representatives: HydratedTerm[] = [];
+  const siblingIds = new Map<string, string[]>();
+  if (surviving.length === 0) return { representatives, siblingIds };
+  const { results: familyRows } = await db
+    .prepare(
+      `SELECT t.id, t.card_id, t.text, ` +
+        `t.${GATE_FIELDS.join(", t.")}, ` +
+        `c.name AS card_name FROM terms t ` +
+        `JOIN cards c ON c.id = t.card_id ` +
+        `WHERE ${windowContains("t.effective")} ORDER BY t.id`,
+    )
+    .bind(asOf, asOf)
+    .all<FamilyTerm>();
+  const index = clauseFamilies(familyRows);
+  const seen = new Set<string>();
+  for (const row of surviving) {
+    const root = index.rootOf(row.id);
+    if (seen.has(root)) continue;
+    seen.add(root);
+    representatives.push(row);
+  }
+  for (const row of representatives) {
+    siblingIds.set(
+      row.id,
+      index
+        .membersOf(index.rootOf(row.id))
+        .filter((id) => id !== row.id),
+    );
+  }
+  return { representatives, siblingIds };
+}
+
+function emptyPage(
+  seed: string | null,
+  page: LimitApplied,
+  query: string,
+  detail: string,
+  filters: Record<string, unknown>,
+) {
   return {
-    surviving,
-    droppedIds: order.filter((id) => !byId.has(id)),
+    ok: true as const,
+    provenance: PROVENANCE,
+    seed_as_of: seed,
+    ...page,
+    query,
+    detail,
+    filters,
+    total: 0,
+    dropped_ids: [] as string[],
+    ...(detail === "candidates"
+      ? { candidates: [] as never[] }
+      : { records: [] as never[] }),
   };
 }
 
@@ -616,19 +781,11 @@ function emptyTermPage(
   asOf: string,
 ) {
   return {
-    ok: true as const,
-    provenance: PROVENANCE,
-    seed_as_of: seed,
-    ...page,
-    query,
-    detail,
-    filters: { card_id: cardId, as_of: asOf },
-    total: 0,
+    ...emptyPage(seed, page, query, detail, {
+      card_id: cardId,
+      as_of: asOf,
+    }),
     unknown_card_id: cardId,
-    dropped_ids: [] as string[],
-    ...(detail === "candidates"
-      ? { candidates: [] as never[] }
-      : { records: [] as never[] }),
   };
 }
 
@@ -662,17 +819,8 @@ export async function searchTerms(
     return fail("invalid_query", "query must be non-empty text", seed);
   }
   const detail = input.detail ?? "terms";
-  const minSimilarity = input.min_similarity;
-  if (
-    minSimilarity !== undefined &&
-    (!Number.isFinite(minSimilarity) || minSimilarity < 0 || minSimilarity > 1)
-  ) {
-    return fail(
-      "invalid_query",
-      "min_similarity must be a number between 0 and 1",
-      seed,
-    );
-  }
+  const minSimilarity = minSimilarityOrFail(input.min_similarity, seed);
+  if (typeof minSimilarity === "object") return minSimilarity;
 
   if (input.card_id !== undefined) {
     const card = await db
@@ -686,11 +834,19 @@ export async function searchTerms(
     }
   }
 
+  const expanded = await expandQueryOrOriginal(db, query);
   let ranked: { order: string[]; scoreById: Map<string, number> };
   try {
     // eslint-disable-next-line cardex/money-math -- topK is a result count, not a money value
     const topK = Math.min(Math.max(page.limit * 4, 32), SEARCH_TOPK_CAP);
-    ranked = await rankedCandidates(deps, query, topK);
+    const dense = await rankedCandidates(deps, expanded, topK);
+    const ftsOrder = await ftsRankOrEmpty(db, expanded, topK);
+    ranked = {
+      // The fused union can exceed topK; hydration binds it into one
+      // IN (...) clause under D1's 100-parameter limit.
+      order: fuseRankings(dense.order, ftsOrder).slice(0, topK),
+      scoreById: dense.scoreById,
+    };
   } catch {
     return fail("search_unavailable", "embed or index query failed", seed);
   }
@@ -709,7 +865,13 @@ export async function searchTerms(
     input.card_id,
     asOf,
   );
-  const pageRows = surviving.slice(0, page.limit);
+
+  const { representatives, siblingIds } = await groupByClauseFamily(
+    db,
+    await rerankOrOriginal(deps, expanded, surviving),
+    asOf,
+  );
+  const pageRows = representatives.slice(0, page.limit);
 
   const envelope = {
     ok: true as const,
@@ -718,7 +880,7 @@ export async function searchTerms(
     query,
     detail,
     filters: { card_id: input.card_id ?? null, as_of: asOf },
-    total: surviving.length,
+    total: representatives.length,
     dropped_ids: droppedIds,
   };
   if (detail === "candidates") {
@@ -734,19 +896,408 @@ export async function searchTerms(
         card_id: row.card_id,
         kind: row.kind,
         similarity: ranked.scoreById.get(row.id) ?? null,
+        sibling_term_ids: siblingIds.get(row.id) ?? [],
       })),
     };
   }
-  const records = pageRows.map((row) => ({
-    ...row,
-    similarity: ranked.scoreById.get(row.id) ?? null,
-    illustrative: isIllustrative(row.source_url, row.last_verified_at),
-  }));
+  const records = pageRows.map((row) => {
+    const { card_name: _cardName, ...term } = row;
+    return {
+      ...term,
+      similarity: ranked.scoreById.get(row.id) ?? null,
+      sibling_term_ids: siblingIds.get(row.id) ?? [],
+      illustrative: isIllustrative(row.source_url, row.last_verified_at),
+    };
+  });
   return {
     ...envelope,
     provenance: provenanceFor(records),
     records,
   };
+}
+
+// ADR 0024 (experimental): semantic Card discovery. Same contract as
+// search_terms — the index only nominates ids; hydration enforces the
+// issuer / tag_id / as_of scopes against D1, so the index can shrink the
+// result set (stale or foreign pointers drop out as dropped_ids) but can
+// never widen it or supply a fact. Retrieval is a single dense arm —
+// no lexical arm, and expansion is a soft dep that can only append
+// tokens. matched_term_ids echoes the same query's term hits on the
+// card — evidence of why it surfaced, never a vote in ranking.
+export interface CardSearchDeps {
+  embed(texts: string[]): Promise<number[][]>;
+  // docKind selects which side of the shared cardex-terms index to query.
+  // The server wires it to a metadata filter; hydration re-verifies it —
+  // a term pointer under the card arm is a stale pointer, not a card.
+  queryIndex(
+    vector: number[],
+    topK: number,
+    docKind: "card" | "term",
+  ): Promise<{ id: string; score: number }[]>;
+}
+
+// as_of applies to the card's rates: a discovery must carry at least one
+// in-window rate. issuer is alias-resolved exactly as lookup_rates does —
+// index-side text is never trusted for scope.
+async function hydrateCards(
+  db: D1Database,
+  order: string[],
+  scope: {
+    issuerParams: string[] | null;
+    tagId: string | undefined;
+    asOf: string;
+  },
+): Promise<{ surviving: CardRow[]; droppedIds: string[] }> {
+  const params: unknown[] = [...order];
+  const where = [
+    order.length ? `c.id IN (${placeholders(order.length)})` : "0",
+    `EXISTS (SELECT 1 FROM rates r WHERE r.card_id = c.id AND ${windowContains("r.effective")})`,
+  ];
+  params.push(scope.asOf, scope.asOf);
+  if (scope.issuerParams) {
+    where.push(
+      `lower(c.issuer) IN (${placeholders(scope.issuerParams.length)})`,
+    );
+    params.push(...scope.issuerParams);
+  }
+  if (scope.tagId) {
+    // The tag must be proven by an in-window rate on it — same conjunctive
+    // scope+window as lookup_rates, so an expired tagged rate can't be
+    // rescued by an unrelated live one.
+    where.push(
+      "EXISTS (SELECT 1 FROM rates r JOIN rate_tags rt ON rt.rate_id = r.id " +
+        `WHERE r.card_id = c.id AND rt.tag_id = ? AND ${windowContains("r.effective")})`,
+    );
+    params.push(scope.tagId, scope.asOf, scope.asOf);
+  }
+  const { results } = await db
+    .prepare(
+      `SELECT c.id, c.name, c.issuer, c.network FROM cards c ` +
+        `WHERE ${where.join(" AND ")}`,
+    )
+    .bind(...params)
+    .all<CardRow>();
+  return partitionHits(order, results);
+}
+
+// Evidence hydration: term hits keep rank order per card; stale pointers
+// and out-of-window terms silently vanish — dropped_ids tracks only the
+// card arm, so a failed evidence pointer leaves no echo.
+async function hydrateEvidence(
+  db: D1Database,
+  termOrder: string[],
+  asOf: string,
+): Promise<Map<string, string[]>> {
+  const { results } = await db
+    .prepare(
+      `SELECT t.id, t.card_id FROM terms t ` +
+        `WHERE t.id IN (${placeholders(termOrder.length)}) AND ` +
+        windowContains("t.effective"),
+    )
+    .bind(...termOrder, asOf, asOf)
+    .all<{ id: string; card_id: string }>();
+  const cardByTerm = new Map(results.map((row) => [row.id, row.card_id]));
+  const evidence = new Map<string, string[]>();
+  for (const id of termOrder) {
+    const cardId = cardByTerm.get(id);
+    if (!cardId) continue;
+    const ids = evidence.get(cardId) ?? [];
+    ids.push(id);
+    evidence.set(cardId, ids);
+  }
+  return evidence;
+}
+
+function emptyCardPage(
+  seed: string | null,
+  page: LimitApplied,
+  query: string,
+  detail: "cards" | "candidates",
+  tagId: string,
+  asOf: string,
+  issuer: string | null,
+  issuerCanonical: string[] | null,
+) {
+  return {
+    ...emptyPage(seed, page, query, detail, {
+      issuer,
+      issuer_canonical: issuerCanonical,
+      tag_id: tagId,
+      as_of: asOf,
+    }),
+    unknown_tag_id: tagId,
+    degraded_arms: [] as string[],
+  };
+}
+
+type MinSimilarity = number | undefined;
+
+function minSimilarityOrFail(
+  value: number | undefined,
+  seed: string | null,
+): MinSimilarity | ReturnType<typeof fail> {
+  if (
+    value !== undefined &&
+    (!Number.isFinite(value) || value < 0 || value > 1)
+  ) {
+    return fail(
+      "invalid_query",
+      "min_similarity must be a number between 0 and 1",
+      seed,
+    );
+  }
+  return value;
+}
+
+interface CardAnnResult {
+  order: string[];
+  termOrder: string[];
+  scoreById: Map<string, number>;
+  evidenceFailed: boolean;
+}
+
+function dedupeHits<T extends { id: string }>(hits: T[]): T[] {
+  const seen = new Set<string>();
+  return hits.filter((h) => !seen.has(h.id) && !!seen.add(h.id));
+}
+
+// Shared hydration tail: survivors keep index rank order; any id D1
+// doesn't hand back is a dropped pointer, echoed in dropped_ids.
+function partitionHits<T extends { id: string }>(
+  order: string[],
+  rows: T[],
+): { surviving: T[]; droppedIds: string[] } {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return {
+    surviving: order.flatMap((id) => byId.get(id) ?? []),
+    droppedIds: order.filter((id) => !byId.has(id)),
+  };
+}
+
+// One embed, two ANN calls: the card arm is the hard dep (its failure
+// throws to the caller), the term arm only gathers evidence and degrades
+// to none.
+async function cardAnnHits(
+  deps: CardSearchDeps,
+  expanded: string,
+  topK: number,
+): Promise<CardAnnResult> {
+  const [vector] = await deps.embed([expanded]);
+  if (!Array.isArray(vector) || vector.length === 0) {
+    throw new Error("empty embedding");
+  }
+  const cardHitsP = deps.queryIndex(vector, topK, "card");
+  const termResultP = deps.queryIndex(vector, topK, "term").then(
+    (hits) => ({ ok: true as const, hits }),
+    (err: unknown) => ({ ok: false as const, err }),
+  );
+  const cardHits = dedupeHits(await cardHitsP);
+  const termResult = await termResultP;
+
+  const order = cardHits.map((h) => h.id);
+  const scoreById = new Map(cardHits.map((h) => [h.id, h.score]));
+  if (!termResult.ok) {
+    console.error("search_cards: evidence term-query failed", termResult.err);
+    return { order, termOrder: [], scoreById, evidenceFailed: true };
+  }
+  const termOrder = dedupeHits(termResult.hits).map((h) => h.id);
+  return { order, termOrder, scoreById, evidenceFailed: false };
+}
+
+async function shapeCardPage<E extends Record<string, unknown>>(
+  db: D1Database,
+  args: {
+    envelope: E;
+    detail: "cards" | "candidates";
+    pageCards: CardRow[];
+    scoreById: Map<string, number>;
+    evidence: Map<string, string[]>;
+  },
+) {
+  const { envelope, detail, pageCards, scoreById, evidence } = args;
+  if (detail === "candidates") {
+    return {
+      ...envelope,
+      provenance: PROVENANCE,
+      candidates: pageCards.map((card) => ({
+        card_id: card.id,
+        similarity: scoreById.get(card.id) ?? null,
+        matched_evidence: {
+          matched_term_ids: evidence.get(card.id) ?? [],
+        },
+      })),
+    };
+  }
+  const records = [];
+  for (const card of pageCards) {
+    records.push(
+      await cardRecord(
+        db,
+        card,
+        scoreById.get(card.id) ?? null,
+        evidence.get(card.id) ?? [],
+      ),
+    );
+  }
+  return {
+    ...envelope,
+    provenance: provenanceFor(
+      records.flatMap((r) => [...r.rates, ...r.fees]),
+    ),
+    records,
+  };
+}
+
+async function cardRecord(
+  db: D1Database,
+  card: CardRow,
+  similarity: number | null,
+  matchedTermIds: string[],
+) {
+  const bundle = await cardBundle(db, card);
+  const termCount = await db
+    .prepare("SELECT count(*) AS n FROM terms WHERE card_id = ?")
+    .bind(card.id)
+    .first<{ n: number }>();
+  return {
+    ...bundle,
+    similarity,
+    matched_evidence: { matched_term_ids: matchedTermIds },
+    fact_counts: {
+      rates: bundle.rates.length,
+      terms: termCount?.n ?? 0,
+      fees: bundle.fees.length,
+    },
+  };
+}
+
+// eslint-disable-next-line complexity -- request pipeline: validate → retrieve → hydrate → shape, each step linear
+export async function searchCards(
+  db: D1Database,
+  deps: CardSearchDeps | null,
+  input: {
+    query?: string;
+    as_of?: string;
+    issuer?: string;
+    tag_id?: string;
+    limit?: number;
+    detail?: "cards" | "candidates";
+    min_similarity?: number;
+  },
+) {
+  const seed = await seedDate(db);
+  if (!deps) {
+    return fail(
+      "search_unavailable",
+      "card search is not configured on this deployment",
+      seed,
+    );
+  }
+  const page = applyLimit(input.limit, seed);
+  if ("ok" in page) return page;
+  const asOf = checkAsOf(input.as_of, seed);
+  if (typeof asOf !== "string") return asOf;
+  const query = input.query?.trim() ?? "";
+  if (!query) {
+    return fail("invalid_query", "query must be non-empty text", seed);
+  }
+  const detail = input.detail ?? "cards";
+  const minSimilarity = minSimilarityOrFail(input.min_similarity, seed);
+  if (typeof minSimilarity === "object") return minSimilarity;
+  const issuerQuery =
+    input.issuer === undefined ? null : normalizeText(input.issuer);
+  const issuer = issuerQuery ? resolveIssuers(issuerQuery) : null;
+
+  if (input.tag_id !== undefined) {
+    const tag = await db
+      .prepare("SELECT id FROM tags WHERE id = ?")
+      .bind(input.tag_id)
+      .first();
+    if (!tag) {
+      return emptyCardPage(
+        seed,
+        page,
+        query,
+        detail,
+        input.tag_id,
+        asOf,
+        input.issuer || null,
+        issuer?.canonical ?? null,
+      );
+    }
+  }
+
+  const degraded: string[] = [];
+  let expanded = query;
+  try {
+    expanded = await expandQuery(db, query);
+  } catch (e) {
+    console.error("search_cards: query expansion failed", e);
+    // audit-allow(ERR-01): expansion is optional augmentation — the raw
+    // query is still a valid request (ADR 0023 §4).
+    degraded.push("expand");
+  }
+
+  let ann: CardAnnResult;
+  try {
+    // eslint-disable-next-line cardex/money-math -- topK is a result count, not a money value
+    const topK = Math.min(Math.max(page.limit * 4, 32), SEARCH_TOPK_CAP);
+    ann = await cardAnnHits(deps, expanded, topK);
+  } catch {
+    return fail("search_unavailable", "embed or index query failed", seed);
+  }
+  if (ann.evidenceFailed) degraded.push("evidence");
+  const { order, termOrder, scoreById } = ann;
+
+  // Caller-set floor: sub-threshold ids are removed before hydration, so
+  // they never reach D1 and are not echoed in dropped_ids.
+  const candidates =
+    minSimilarity === undefined
+      ? order
+      : order.filter(
+          // eslint-disable-next-line cardex/money-math -- cosine similarity, not money
+          (id) => (scoreById.get(id) ?? 0) >= minSimilarity,
+        );
+
+  let surviving: CardRow[];
+  let droppedIds: string[];
+  let evidence = new Map<string, string[]>();
+  try {
+    ({ surviving, droppedIds } = await hydrateCards(db, candidates, {
+      issuerParams: issuer?.params ?? null,
+      tagId: input.tag_id,
+      asOf,
+    }));
+    if (termOrder.length) {
+      evidence = await hydrateEvidence(db, termOrder, asOf);
+    }
+  } catch {
+    return fail("search_unavailable", "hydration failed", seed);
+  }
+
+  const pageCards = surviving.slice(0, page.limit);
+  return shapeCardPage(db, {
+    envelope: {
+      ok: true as const,
+      seed_as_of: seed,
+      ...page,
+      query,
+      detail,
+      filters: {
+        issuer: input.issuer || null,
+        issuer_canonical: issuer?.canonical ?? null,
+        tag_id: input.tag_id ?? null,
+        as_of: asOf,
+      },
+      total: surviving.length,
+      dropped_ids: droppedIds,
+      degraded_arms: degraded,
+    },
+    detail,
+    pageCards,
+    scoreById,
+    evidence,
+  });
 }
 
 export async function listTags(db: D1Database, input: { limit?: number } = {}) {
@@ -849,30 +1400,37 @@ export async function resolveAlias(
   };
 }
 
-// eslint-disable-next-line complexity -- scoring pipeline: resolve scope, load terms, evaluate each rate
-export async function scoreCandidates(
-  db: D1Database,
-  input: {
-    amount_hkd?: number;
-    amount?: number;
-    currency?: string;
-    tag_ids?: string[];
-    card_ids?: string[];
-    alias?: string;
-    merchant?: string;
-    merchant_outside_hk?: boolean;
-    assumptions?: Assumptions;
-    as_of?: string;
-    limit?: number;
-  },
-) {
-  const seed = await seedDate(db);
-  const page = applyLimit(input.limit, seed);
-  if ("ok" in page) return page;
+interface ScoreRequest {
+  amount_hkd?: number;
+  amount?: number;
+  currency?: string;
+  tag_ids?: string[];
+  card_ids?: string[];
+  alias?: string;
+  merchant?: string;
+  merchant_outside_hk?: boolean;
+  assumptions?: Assumptions;
+  as_of?: string;
+  limit?: number;
+}
 
-  // ADR 0006: the spend is either already HKD (amount_hkd) or foreign
-  // (amount in currency units, converted by the caller-declared
-  // hkd_per_foreign_unit). Cardex never picks an FX rate itself.
+interface ScoreSpend {
+  amountHkdDec: Dec;
+  currency: string;
+  fxRate: number | null;
+  txnClasses: ReadonlySet<SettlementClass>;
+  assumptions: Assumptions;
+  asOf: string;
+}
+
+// ADR 0006: the spend is either already HKD (amount_hkd) or foreign
+// (amount in currency units, converted by the caller-declared
+// hkd_per_foreign_unit). Cardex never picks an FX rate itself.
+// eslint-disable-next-line complexity -- amount/currency/fx validation ladder
+function resolveScoreSpend(
+  input: ScoreRequest,
+  seed: string | null,
+): ScoreSpend | Failure {
   const hasAmountHkd = input.amount_hkd !== undefined;
   const hasAmount = input.amount !== undefined;
   if (hasAmountHkd === hasAmount) {
@@ -901,6 +1459,7 @@ export async function scoreCandidates(
           : input.merchant_outside_hk === false
             ? new Set<SettlementClass>(["local_hkd"])
             : new Set<SettlementClass>(["local_hkd", "hkd_outside_hk"]);
+
   const assumptions = input.assumptions ?? {};
   // ADR 0011: money moves through Dec (BigInt rational), never raw float.
   // A non-finite assumption is rejected up front rather than poisoning
@@ -940,16 +1499,41 @@ export async function scoreCandidates(
 
   const asOf = checkAsOf(input.as_of, seed);
   if (typeof asOf !== "string") return asOf;
+  return { amountHkdDec, currency, fxRate, txnClasses, assumptions, asOf };
+}
 
-  // Alias hits contribute spend tags and card scope together — resolving
-  // "hsbc red" narrows the scored set just like an explicit card_ids list.
+interface ScoreScope {
+  tagList: string[];
+  cardScope: Set<string>;
+  unknownTagIds: string[];
+}
+
+async function addAliasSpendTagsAndCardScope(
+  db: D1Database,
+  alias: string,
+  spendTags: Set<string>,
+  cardScope: Set<string>,
+): Promise<void> {
+  for (const row of await matchingAliases(db, alias)) {
+    for (const tagId of row.tag_ids) spendTags.add(tagId);
+    for (const cardId of row.card_ids) cardScope.add(cardId);
+  }
+}
+
+interface UnmappedMerchant extends Failure {
+  merchant: string;
+  valid_tag_ids: string[];
+}
+
+async function resolveScoreScope(
+  db: D1Database,
+  input: ScoreRequest,
+  seed: string | null,
+): Promise<ScoreScope | Failure> {
   const spendTags = new Set(input.tag_ids ?? []);
   const cardScope = new Set(input.card_ids ?? []);
   if (input.alias) {
-    for (const alias of await matchingAliases(db, input.alias)) {
-      for (const tagId of alias.tag_ids) spendTags.add(tagId);
-      for (const cardId of alias.card_ids) cardScope.add(cardId);
-    }
+    await addAliasSpendTagsAndCardScope(db, input.alias, spendTags, cardScope);
   }
   if (spendTags.size === 0) {
     // A merchant the alias map does not cover is a clarification, not a
@@ -959,7 +1543,7 @@ export async function scoreCandidates(
       const { results: tagRows } = await db
         .prepare("SELECT id FROM tags ORDER BY id")
         .all<{ id: string }>();
-      return {
+      const unmapped: UnmappedMerchant = {
         ...fail(
           "unmapped_merchant",
           `merchant ${JSON.stringify(input.merchant)} does not resolve to a spend tag — classify the spend with tag_ids or an alias`,
@@ -968,6 +1552,7 @@ export async function scoreCandidates(
         merchant: input.merchant,
         valid_tag_ids: tagRows.map((row) => row.id),
       };
+      return unmapped;
     }
     return fail(
       "missing_spend",
@@ -986,7 +1571,16 @@ export async function scoreCandidates(
     .all<{ id: string }>();
   const knownTags = new Set(knownTagRows.map((row) => row.id));
   const unknownTagIds = tagList.filter((id) => !knownTags.has(id)).sort();
+  return { tagList, cardScope, unknownTagIds };
+}
 
+async function loadScoreRates(
+  db: D1Database,
+  tagList: string[],
+  cardScope: Set<string>,
+  asOf: string,
+  limit: number,
+) {
   const where: string[] = [
     `EXISTS (SELECT 1 FROM rate_tags rt WHERE rt.rate_id = r.id ` +
       `AND rt.tag_id IN (${placeholders(tagList.length)}))`,
@@ -1010,10 +1604,12 @@ export async function scoreCandidates(
         `FROM rates r JOIN cards c ON c.id = r.card_id ${whereSql} ` +
         `ORDER BY r.card_id, r.id LIMIT ?`,
     )
-    .bind(...params, page.limit)
+    .bind(...params, limit)
     .all<RateRow & { card_name: string; issuer: string }>();
+  return { totalRow, results };
+}
 
-  const rateIds = results.map((row) => row.id);
+async function loadScoreTerms(db: D1Database, rateIds: string[]) {
   const termIdsByRate = await groupRefsByOwner(db, "rate_terms", "rate_id", "term_id", rateIds);
   const allTermIds = [...new Set([...termIdsByRate.values()].flat())];
   const termsById = new Map<string, TermRow>();
@@ -1036,260 +1632,337 @@ export async function scoreCandidates(
     "merchant",
     merchantTermIds,
   );
+  return { termIdsByRate, termsById, merchantsByTerm };
+}
 
-  const checked = new Set(assumptions.checked_exclusions ?? []);
+type ConditionStatus =
+  | "passed"
+  | "applied"
+  | "failed"
+  | "unchecked"
+  | "caller_settled"
+  | "outside_window";
+
+interface TermEval {
+  unknown: string[];
+  failed: string[];
+  conditions: {
+    term_id: string;
+    kind: string;
+    key: string;
+    status: ConditionStatus;
+  }[];
+  calculated: Dec | null;
+}
+
+interface ScoreCtx {
+  asOf: string;
+  amountHkdDec: Dec;
+  txnClasses: ReadonlySet<SettlementClass>;
+  assumptions: Assumptions;
+  fxRate: number | null;
+  merchant: string | undefined;
+  checked: ReadonlySet<string>;
+  settleIfAsserted: (key: string) => boolean;
+  termIdsByRate: Map<string, string[]>;
+  termsById: Map<string, TermRow>;
+  merchantsByTerm: Map<string, string[]>;
+}
+
+function pushCondition(
+  ev: TermEval,
+  term: TermRow,
+  key: string,
+  status: ConditionStatus,
+): void {
+  ev.conditions.push({ term_id: term.id, kind: term.kind, key, status });
+}
+
+function inWindow(
+  row: { effective_from: string | null; effective_to: string | null },
+  asOf: string,
+): boolean {
+  return (
+    (!row.effective_from || row.effective_from <= asOf) &&
+    (!row.effective_to || row.effective_to >= asOf)
+  );
+}
+
+function evalCapTerm(term: TermRow, key: string, ev: TermEval, ctx: ScoreCtx): void {
+  if (ctx.settleIfAsserted(`cap:${term.id}`)) {
+    return pushCondition(ev, term, key, "caller_settled");
+  }
+  if (ctx.assumptions.month_to_date_rebate_hkd === undefined) {
+    ev.unknown.push(`cap_remaining:${term.id}`);
+    return pushCondition(ev, term, key, "unchecked");
+  }
+  if (
+    ev.calculated === null ||
+    term.cap_hkd === null ||
+    !Number.isFinite(term.cap_hkd)
+  ) {
+    return pushCondition(ev, term, key, "passed");
+  }
+  const remainingDec = Dec.max(
+    Dec.of(term.cap_hkd).sub(ctx.assumptions.month_to_date_rebate_hkd),
+    Dec.of(0),
+  );
+  ev.calculated = Dec.min(ev.calculated, remainingDec);
+  pushCondition(ev, term, key, "applied");
+}
+
+function evalExclusionTerm(term: TermRow, key: string, ev: TermEval, ctx: ScoreCtx): void {
+  const settled =
+    ctx.settleIfAsserted(`exclusion:${term.id}`) ||
+    (term.exclusion_key !== null && ctx.settleIfAsserted(term.exclusion_key));
+  if (settled) {
+    return pushCondition(ev, term, key, "caller_settled");
+  }
+  if (term.exclusion_key) ev.unknown.push(term.exclusion_key);
+  pushCondition(ev, term, key, "unchecked");
+}
+
+function voidRebateIfGateUnmet(unmet: boolean, term: TermRow, key: string, ev: TermEval): void {
+  if (unmet) {
+    ev.failed.push(`min_spend_unmet:${term.id}`);
+    ev.calculated = null;
+    return pushCondition(ev, term, key, "failed");
+  }
+  pushCondition(ev, term, key, "passed");
+}
+
+function evalMinSpendTerm(term: TermRow, key: string, ev: TermEval, ctx: ScoreCtx): void {
+  if (ctx.settleIfAsserted(`min_spend:${term.id}`)) {
+    return pushCondition(ev, term, key, "caller_settled");
+  }
+  if (term.threshold_hkd === null || !Number.isFinite(term.threshold_hkd)) {
+    ev.unknown.push(key);
+    return pushCondition(ev, term, key, "unchecked");
+  }
+  if (term.period === "per_transaction") {
+    return voidRebateIfGateUnmet(ctx.amountHkdDec.cmp(term.threshold_hkd) < 0, term, key, ev);
+  }
+  const mtdSpend = ctx.assumptions.month_to_date_spend_hkd;
+  if (mtdSpend === undefined) {
+    ev.unknown.push(key);
+    return pushCondition(ev, term, key, "unchecked");
+  }
+  voidRebateIfGateUnmet(ctx.amountHkdDec.add(mtdSpend).cmp(term.threshold_hkd) < 0, term, key, ev);
+}
+
+// merchant_list is a named whitelist. A fuzzy match can prove membership
+// but never non-membership: a hit clears the term, a miss keeps it
+// unknown, and the payload echoes merchant_checked.
+function evalMerchantListTerm(term: TermRow, key: string, ev: TermEval, ctx: ScoreCtx): void {
+  if (ctx.settleIfAsserted(`merchant_list:${term.id}`)) {
+    return pushCondition(ev, term, key, "caller_settled");
+  }
+  const merchant = ctx.merchant;
+  if (merchant === undefined) {
+    ev.unknown.push(key);
+    return pushCondition(ev, term, key, "unchecked");
+  }
+  const members = ctx.merchantsByTerm.get(term.id) ?? [];
+  if (!members.some((member) => aliasHits(merchant, member))) {
+    ev.unknown.push(key);
+    return pushCondition(ev, term, key, "unchecked");
+  }
+  pushCondition(ev, term, key, "passed");
+}
+
+function evalFxFeeTerm(term: TermRow, key: string, ev: TermEval, ctx: ScoreCtx): void {
+  const scope = term.ccy_scope ?? "non_hkd";
+  if (!ctx.txnClasses.has(scope)) {
+    ctx.settleIfAsserted(`fx_fee:${term.id}`);
+    return pushCondition(ev, term, key, "passed");
+  }
+  if (ctx.settleIfAsserted(`fx_fee:${term.id}`)) {
+    return pushCondition(ev, term, key, "caller_settled");
+  }
+  ev.unknown.push(`fx_fee:${term.id}`);
+  pushCondition(ev, term, key, "unchecked");
+}
+
+function evalSettlementTerm(term: TermRow, key: string, ev: TermEval, ctx: ScoreCtx): void {
+  if (ctx.settleIfAsserted(`settlement:${term.id}`)) {
+    return pushCondition(ev, term, key, "caller_settled");
+  }
+  const scope = term.ccy_scope ?? "non_hkd";
+  if (!ctx.txnClasses.has(scope)) {
+    ev.failed.push(`settlement_unmet:${term.id}`);
+    ev.calculated = null;
+    return pushCondition(ev, term, key, "failed");
+  }
+  if (ctx.txnClasses.size === 1) {
+    return pushCondition(ev, term, key, "passed");
+  }
+  ev.unknown.push(`settlement:${term.id}`);
+  pushCondition(ev, term, key, "unchecked");
+}
+
+function evalSettleableTerm(term: TermRow, key: string, ev: TermEval, ctx: ScoreCtx): void {
+  if (ctx.settleIfAsserted(`${term.kind}:${term.id}`)) {
+    return pushCondition(ev, term, key, "caller_settled");
+  }
+  ev.unknown.push(`${term.kind}:${term.id}`);
+  pushCondition(ev, term, key, "unchecked");
+}
+
+type TermEvaluator = (term: TermRow, key: string, ev: TermEval, ctx: ScoreCtx) => void;
+
+const TERM_EVALUATORS: Partial<Record<TermKind, TermEvaluator>> = {
+  cap: evalCapTerm,
+  exclusion: evalExclusionTerm,
+  min_spend: evalMinSpendTerm,
+  merchant_list: evalMerchantListTerm,
+  fx_fee: evalFxFeeTerm,
+  settlement: evalSettlementTerm,
+};
+
+function evalTerm(term: TermRow, ev: TermEval, ctx: ScoreCtx): void {
+  // key is the checked_exclusions token that settles the condition;
+  // status mirrors the evaluation into the row's audit trail (ADR 0009).
+  const key =
+    term.kind === "exclusion" && term.exclusion_key
+      ? term.exclusion_key
+      : `${term.kind}:${term.id}`;
+  if (!inWindow(term, ctx.asOf)) {
+    ev.unknown.push(`term_outside_window:${term.id}`);
+    return pushCondition(ev, term, key, "outside_window");
+  }
+  (TERM_EVALUATORS[term.kind] ?? evalSettleableTerm)(term, key, ev, ctx);
+}
+
+// eslint-disable-next-line complexity -- rate-kind/unit dispatch
+function calcBaseRebate(
+  rate: RateRow,
+  amountHkdDec: Dec,
+  hkdPerPoint: number | undefined,
+): { calculated: Dec } | { unknown: string } {
+  if (!Number.isFinite(rate.value)) return { unknown: "rate_value" };
+  if (rate.kind === "rebate_percent") {
+    return { calculated: amountHkdDec.mul(rate.value).div(100) };
+  }
+  if (hkdPerPoint === undefined) return { unknown: "points_value" };
+  if (rate.unit === "points_per_hkd") {
+    return { calculated: amountHkdDec.mul(rate.value).mul(hkdPerPoint) };
+  }
+  if (rate.unit === "hkd_per_mile" || rate.unit === "hkd_per_point") {
+    return { calculated: amountHkdDec.div(rate.value).mul(hkdPerPoint) };
+  }
+  return { unknown: `points_unit:${rate.unit}` };
+}
+
+function scoreRate(rate: RateRow & { card_name: string; issuer: string }, ctx: ScoreCtx) {
+  const ev: TermEval = { unknown: [], failed: [], conditions: [], calculated: null };
+  const base = calcBaseRebate(rate, ctx.amountHkdDec, ctx.assumptions.hkd_per_point);
+  if ("unknown" in base) ev.unknown.push(base.unknown);
+  else ev.calculated = base.calculated;
+
+  for (const termId of ctx.termIdsByRate.get(rate.id) ?? []) {
+    const term = ctx.termsById.get(termId);
+    if (!term) continue;
+    evalTerm(term, ev, ctx);
+  }
+
+  return candidateRow(rate, ev, ctx);
+}
+
+function candidateRow(
+  rate: RateRow & { card_name: string; issuer: string },
+  ev: TermEval,
+  ctx: ScoreCtx,
+) {
+  const { calculated, unknown, failed, conditions } = ev;
+  return {
+    rate_id: rate.id,
+    card_id: rate.card_id,
+    card_name: rate.card_name,
+    kind: rate.kind,
+    value: rate.value,
+    unit: rate.unit,
+    calculated_rebate_hkd: calculated === null ? null : calculated.round(2).toNumber(),
+    unknown_exclusions: unknown,
+    failed_terms: failed,
+    conditions,
+    effective_from: rate.effective_from,
+    effective_to: rate.effective_to,
+    exclusive_group: rate.exclusive_group,
+    priority: rate.priority,
+    source_url: rate.source_url,
+    last_verified_at: rate.last_verified_at,
+    illustrative: isIllustrative(rate.source_url, rate.last_verified_at),
+    assumptions_used: {
+      month_to_date_rebate_hkd: ctx.assumptions.month_to_date_rebate_hkd ?? null,
+      month_to_date_spend_hkd: ctx.assumptions.month_to_date_spend_hkd ?? null,
+      hkd_per_point: ctx.assumptions.hkd_per_point ?? null,
+      hkd_per_foreign_unit: ctx.fxRate,
+      checked_exclusions: [...ctx.checked],
+    },
+  };
+}
+
+// eslint-disable-next-line complexity -- scoring pipeline: validate spend, resolve scope, load terms, evaluate each rate
+export async function scoreCandidates(db: D1Database, input: ScoreRequest) {
+  const seed = await seedDate(db);
+  const page = applyLimit(input.limit, seed);
+  if ("ok" in page) return page;
+
+  const spend = resolveScoreSpend(input, seed);
+  if ("ok" in spend) return spend;
+
+  const scope = await resolveScoreScope(db, input, seed);
+  if ("ok" in scope) return scope;
+  const { tagList, cardScope, unknownTagIds } = scope;
+
+  const { totalRow, results } = await loadScoreRates(
+    db,
+    tagList,
+    cardScope,
+    spend.asOf,
+    page.limit,
+  );
+  const rateIds = results.map((row) => row.id);
+  const { termIdsByRate, termsById, merchantsByTerm } = await loadScoreTerms(db, rateIds);
+
+  const checked = new Set(spend.assumptions.checked_exclusions ?? []);
   // ADR 0009: an asserted key is "consumed" when it settles a term on any
   // scored rate. Keys nobody consumed are flagged on the envelope — a typo
   // or stale id must surface, never settle silently.
   const consumed = new Set<string>();
-  const consume = (key: string): boolean => {
-    if (!checked.has(key)) return false;
-    consumed.add(key);
-    return true;
+  const ctx: ScoreCtx = {
+    asOf: spend.asOf,
+    amountHkdDec: spend.amountHkdDec,
+    txnClasses: spend.txnClasses,
+    assumptions: spend.assumptions,
+    fxRate: spend.fxRate,
+    merchant: input.merchant,
+    checked,
+    settleIfAsserted: (key) => {
+      if (!checked.has(key)) return false;
+      consumed.add(key);
+      return true;
+    },
+    termIdsByRate,
+    termsById,
+    merchantsByTerm,
   };
-
-  const inWindow = (row: { effective_from: string | null; effective_to: string | null }) =>
-    (!row.effective_from || row.effective_from <= asOf) &&
-    (!row.effective_to || row.effective_to >= asOf);
-
-  type ConditionStatus =
-    | "passed"
-    | "applied"
-    | "failed"
-    | "unchecked"
-    | "caller_settled"
-    | "outside_window";
-
-  // eslint-disable-next-line complexity -- per-term-kind evaluation state machine
-  const candidates = results.map((rate) => {
-    const unknown: string[] = [];
-    const failed: string[] = [];
-    const conditions: {
-      term_id: string;
-      kind: string;
-      key: string;
-      status: ConditionStatus;
-    }[] = [];
-    let calculated: Dec | null = null;
-
-    if (!Number.isFinite(rate.value)) {
-      unknown.push("rate_value");
-    } else if (rate.kind === "rebate_percent") {
-      calculated = amountHkdDec.mul(rate.value).div(100);
-    } else if (assumptions.hkd_per_point === undefined) {
-      unknown.push("points_value");
-    } else if (rate.unit === "points_per_hkd") {
-      calculated = amountHkdDec.mul(rate.value).mul(assumptions.hkd_per_point);
-    } else if (rate.unit === "hkd_per_mile" || rate.unit === "hkd_per_point") {
-      calculated = amountHkdDec.div(rate.value).mul(assumptions.hkd_per_point);
-    } else {
-      unknown.push(`points_unit:${rate.unit}`);
-    }
-
-    for (const termId of termIdsByRate.get(rate.id) ?? []) {
-      const term = termsById.get(termId);
-      if (!term) continue;
-      // key is the checked_exclusions token that settles the condition;
-      // status mirrors the evaluation into the row's audit trail (ADR 0009).
-      const key =
-        term.kind === "exclusion" && term.exclusion_key
-          ? term.exclusion_key
-          : `${term.kind}:${term.id}`;
-      const condition = (status: ConditionStatus) =>
-        conditions.push({ term_id: term.id, kind: term.kind, key, status });
-
-      if (!inWindow(term)) {
-        unknown.push(`term_outside_window:${term.id}`);
-        condition("outside_window");
-        continue;
-      }
-      if (term.kind === "cap") {
-        if (consume(`cap:${term.id}`)) {
-          condition("caller_settled");
-          continue;
-        }
-        if (assumptions.month_to_date_rebate_hkd === undefined) {
-          unknown.push(`cap_remaining:${term.id}`);
-          condition("unchecked");
-          continue;
-        }
-        if (
-          calculated === null ||
-          term.cap_hkd === null ||
-          !Number.isFinite(term.cap_hkd)
-        ) {
-          condition("passed");
-          continue;
-        }
-        const remainingDec = Dec.max(
-          Dec.of(term.cap_hkd).sub(assumptions.month_to_date_rebate_hkd),
-          Dec.of(0),
-        );
-        calculated = Dec.min(calculated, remainingDec);
-        condition("applied");
-        continue;
-      }
-      if (term.kind === "exclusion") {
-        const settled =
-          consume(`exclusion:${term.id}`) ||
-          (term.exclusion_key !== null && consume(term.exclusion_key));
-        if (settled) {
-          condition("caller_settled");
-          continue;
-        }
-        if (term.exclusion_key) unknown.push(term.exclusion_key);
-        condition("unchecked");
-        continue;
-      }
-      // min_spend is checkable: per-transaction gates compare with the amount;
-      // cumulative gates compare with the caller's month_to_date_spend_hkd.
-      if (term.kind === "min_spend") {
-        if (consume(`min_spend:${term.id}`)) {
-          condition("caller_settled");
-          continue;
-        }
-        if (term.threshold_hkd === null || !Number.isFinite(term.threshold_hkd)) {
-          unknown.push(key);
-          condition("unchecked");
-          continue;
-        }
-        if (term.period === "per_transaction") {
-          if (amountHkdDec.cmp(term.threshold_hkd) < 0) {
-            failed.push(`min_spend_unmet:${term.id}`);
-            calculated = null;
-            condition("failed");
-          } else {
-            condition("passed");
-          }
-          continue;
-        }
-        const mtdSpend = assumptions.month_to_date_spend_hkd;
-        if (mtdSpend === undefined) {
-          unknown.push(key);
-          condition("unchecked");
-          continue;
-        }
-        if (amountHkdDec.add(mtdSpend).cmp(term.threshold_hkd) < 0) {
-          failed.push(`min_spend_unmet:${term.id}`);
-          calculated = null;
-          condition("failed");
-        } else {
-          condition("passed");
-        }
-        continue;
-      }
-      // merchant_list is a named whitelist. A fuzzy match can prove membership
-      // but never non-membership: a hit clears the term, a miss keeps it
-      // unknown, and the payload echoes merchant_checked.
-      if (term.kind === "merchant_list") {
-        if (consume(`merchant_list:${term.id}`)) {
-          condition("caller_settled");
-          continue;
-        }
-        const merchant = input.merchant;
-        if (merchant === undefined) {
-          unknown.push(key);
-          condition("unchecked");
-          continue;
-        }
-        const members = merchantsByTerm.get(term.id) ?? [];
-        if (!members.some((member) => aliasHits(merchant, member))) {
-          unknown.push(key);
-          condition("unchecked");
-          continue;
-        }
-        condition("passed");
-        continue;
-      }
-      if (term.kind === "fx_fee") {
-        const scope = term.ccy_scope ?? "non_hkd";
-        if (!txnClasses.has(scope)) {
-          consume(`fx_fee:${term.id}`);
-          condition("passed");
-          continue;
-        }
-        if (consume(`fx_fee:${term.id}`)) {
-          condition("caller_settled");
-          continue;
-        }
-        unknown.push(`fx_fee:${term.id}`);
-        condition("unchecked");
-        continue;
-      }
-      if (term.kind === "settlement") {
-        if (consume(`settlement:${term.id}`)) {
-          condition("caller_settled");
-          continue;
-        }
-        const scope = term.ccy_scope ?? "non_hkd";
-        if (!txnClasses.has(scope)) {
-          failed.push(`settlement_unmet:${term.id}`);
-          calculated = null;
-          condition("failed");
-          continue;
-        }
-        if (txnClasses.size === 1) {
-          condition("passed");
-          continue;
-        }
-        unknown.push(`settlement:${term.id}`);
-        condition("unchecked");
-        continue;
-      }
-      // Any other kind (registration_required, channel, mcc, quota,
-      // geo, targeted, eligibility, and kinds added later) is a term the
-      // caller must settle: it is cleared by listing `<kind>:<term id>` in
-      // checked_exclusions.
-      if (consume(`${term.kind}:${term.id}`)) {
-        condition("caller_settled");
-        continue;
-      }
-      unknown.push(`${term.kind}:${term.id}`);
-      condition("unchecked");
-    }
-
-    return {
-      rate_id: rate.id,
-      card_id: rate.card_id,
-      card_name: rate.card_name,
-      kind: rate.kind,
-      value: rate.value,
-      unit: rate.unit,
-      calculated_rebate_hkd: calculated === null ? null : calculated.round(2).toNumber(),
-      unknown_exclusions: unknown,
-      failed_terms: failed,
-      conditions,
-      effective_from: rate.effective_from,
-      effective_to: rate.effective_to,
-      exclusive_group: rate.exclusive_group,
-      priority: rate.priority,
-      source_url: rate.source_url,
-      last_verified_at: rate.last_verified_at,
-      illustrative: isIllustrative(rate.source_url, rate.last_verified_at),
-      assumptions_used: {
-        month_to_date_rebate_hkd: assumptions.month_to_date_rebate_hkd ?? null,
-        month_to_date_spend_hkd: assumptions.month_to_date_spend_hkd ?? null,
-        hkd_per_point: assumptions.hkd_per_point ?? null,
-        hkd_per_foreign_unit: fxRate,
-        checked_exclusions: [...checked],
-      },
-    };
-  });
+  const candidates = results.map((rate) => scoreRate(rate, ctx));
 
   const unmatchedChecked = [...checked].filter((k) => !consumed.has(k)).sort();
   return {
     ok: true as const,
     provenance: provenanceFor(candidates),
     seed_as_of: seed,
-    amount_hkd: amountHkdDec.toNumber(),
-    currency,
-    fx_rate: fxRate,
+    amount_hkd: spend.amountHkdDec.toNumber(),
+    currency: spend.currency,
+    fx_rate: spend.fxRate,
     tag_ids: tagList,
     ...(unknownTagIds.length > 0 ? { unknown_tag_ids: unknownTagIds } : {}),
     ...(unmatchedChecked.length > 0
       ? { unmatched_checked_exclusions: unmatchedChecked }
       : {}),
-    as_of: asOf,
+    as_of: spend.asOf,
     merchant_checked: input.merchant ?? null,
     merchant_outside_hk: input.merchant_outside_hk ?? null,
     ...page,
@@ -1298,63 +1971,67 @@ export async function scoreCandidates(
   };
 }
 
-export async function reportIssue(
-  db: D1Database,
-  input: {
-    card_id?: string;
-    rate_id?: string;
-    term_id?: string;
-    field?: string;
-    claimed_value?: string;
-    evidence_url?: string;
-    note?: string;
-  },
-) {
+interface ReportTarget {
+  kind: string;
+  id: string;
+  table: "cards" | "rates" | "terms";
+}
+
+function reportTarget(input: {
+  card_id?: string;
+  rate_id?: string;
+  term_id?: string;
+}): ReportTarget | null {
   const targets = (
     [
       ["card", input.card_id, "cards"],
       ["rate", input.rate_id, "rates"],
       ["term", input.term_id, "terms"],
     ] as const
-  ).filter(([, id]) => id !== undefined);
+  ).flatMap(([kind, id, table]) =>
+    id === undefined ? [] : [{ kind, id, table }],
+  );
+  return targets.length === 1 ? targets[0] : null;
+}
 
-  const seed = await seedDate(db);
-  if (
-    targets.length !== 1 ||
-    input.field === undefined ||
-    input.claimed_value === undefined
-  ) {
-    return fail(
-      "invalid_report",
-      "supply exactly one of card_id, rate_id, term_id, plus field and claimed_value",
-      seed,
-    );
-  }
-  const [targetKind, targetId, table] = targets[0];
+interface ReportInput {
+  card_id?: string;
+  rate_id?: string;
+  term_id?: string;
+  field?: string;
+  claimed_value?: string;
+  evidence_url?: string;
+  note?: string;
+}
 
-  const bounds = reportBoundsError({
-    field: input.field,
-    claimed_value: input.claimed_value,
-    note: input.note,
-    evidence_url: input.evidence_url,
-  });
-  if (bounds) return fail("invalid_report", bounds, seed);
-
-  // Intake cap: unauthenticated writes to quarantine are rate-limited by
-  // volume, not caller. Old rows age out of the window, so triage drains it.
+async function reportQueueFull(db: D1Database): Promise<boolean> {
   const recent = await db
     .prepare(`SELECT COUNT(*) AS n FROM reports WHERE reported_at > ?`)
     .bind(new Date(Date.now() - 86_400_000).toISOString())
     .first<{ n: number }>();
-  if ((recent?.n ?? 0) >= REPORT_DAILY_CAP) {
-    return fail("invalid_report", "report queue is full — try again later", seed);
-  }
+  return (recent?.n ?? 0) >= REPORT_DAILY_CAP;
+}
 
+async function insertReport(
+  db: D1Database,
+  target: ReportTarget,
+  input: ReportInput & { field: string; claimed_value: string },
+  seed: string | null,
+) {
+  if (await reportQueueFull(db)) {
+    return fail(
+      "invalid_report",
+      "report queue is full — try again later",
+      seed,
+    );
+  }
   const exists = await db
-    .prepare(`SELECT id FROM ${table} WHERE id = ?`)
-    .bind(targetId)
+    .prepare(`SELECT id FROM ${target.table} WHERE id = ?`)
+    .bind(target.id)
     .first();
-  if (!exists) return fail("not_found", `${targetKind}:${targetId}`, seed);
+  if (!exists) {
+    return fail("not_found", `${target.kind}:${target.id}`, seed);
+  }
 
   const reportId = `rpt_${crypto.randomUUID()}`;
   await db
@@ -1364,8 +2041,8 @@ export async function reportIssue(
     )
     .bind(
       reportId,
-      targetKind,
-      targetId,
+      target.kind,
+      target.id,
       input.field,
       input.claimed_value,
       input.evidence_url ?? null,
@@ -1380,4 +2057,35 @@ export async function reportIssue(
     seed_as_of: seed,
     report_id: reportId,
   };
+}
+
+export async function reportIssue(db: D1Database, input: ReportInput) {
+  const seed = await seedDate(db);
+  const target = reportTarget(input);
+  if (
+    !target ||
+    input.field === undefined ||
+    input.claimed_value === undefined
+  ) {
+    return fail(
+      "invalid_report",
+      "supply exactly one of card_id, rate_id, term_id, plus field and claimed_value",
+      seed,
+    );
+  }
+
+  const bounds = reportBoundsError({
+    field: input.field,
+    claimed_value: input.claimed_value,
+    note: input.note,
+    evidence_url: input.evidence_url,
+  });
+  if (bounds) return fail("invalid_report", bounds, seed);
+
+  return insertReport(
+    db,
+    target,
+    { ...input, field: input.field, claimed_value: input.claimed_value },
+    seed,
+  );
 }

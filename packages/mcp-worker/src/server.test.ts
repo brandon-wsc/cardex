@@ -55,6 +55,7 @@ describe("public tool surface", () => {
           "report_issue",
           "resolve_alias",
           "score_candidates",
+          "search_cards",
           "search_terms",
         ].sort(),
       );

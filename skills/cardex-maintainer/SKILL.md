@@ -26,7 +26,7 @@ You keep Cardex facts fresh: verify against issuer sources and draft proposals. 
 
 ## Tools
 
-The public read tools are all here (`lookup_rates`, `get_card`, `get_term`, `list_tags`, `resolve_alias`, `score_candidates`, plus the experimental `search_terms`) — same shapes as the `cardex` skill, including the v0.4 failure modes: strict inputs (unknown key → `InvalidParams`), `lookup_rates` requires a filter (`missing_filter`), and `score_candidates` echoes `unknown_tag_ids`. The maintenance tool:
+The public read tools are all here (`lookup_rates`, `get_card`, `get_term`, `list_tags`, `resolve_alias`, `score_candidates`, plus the experimental `search_terms` and `search_cards`) — same shapes as the `cardex` skill, including the v0.4 failure modes: strict inputs (unknown key → `InvalidParams`), `lookup_rates` requires a filter (`missing_filter`), and `score_candidates` echoes `unknown_tag_ids`. The maintenance tool:
 
 | Tool | Does |
 | --- | --- |
@@ -45,7 +45,7 @@ The public read tools are all here (`lookup_rates`, `get_card`, `get_term`, `lis
 Each patch is `{op, table, id, key?, set?}` — never raw SQL; malformed or non-whitelisted patches get the whole proposal rejected.
 
 - `op`: `insert` | `update` | `delete`
-- `table`: a facts table — `cards`, `card_fees`, `tags`, `rates`, `rate_tags`, `terms`, `rate_terms`, `term_merchants`, `aliases`, `alias_tags`, `alias_cards`. Not `reports`, not `proposals`, not `meta`.
+- `table`: a facts table — `cards`, `card_fees`, `tags`, `rates`, `rate_tags`, `terms`, `rate_terms`, `term_merchants`, `aliases`, `alias_tags`, `alias_cards`, `search_glosses`. Not `reports`, not `proposals`, not `meta`.
 - `id`: the row's identity label (also the primary key for single-key tables).
 - `set`: `{column: value}` — any real column of that table works; columns are checked against the live schema.
 - `key`: required for `update`/`delete` on composite-key tables (`rate_tags`, `rate_terms`, `term_merchants`, `alias_tags`, `alias_cards`) — give all pk columns, e.g. `{"rate_id": "rate_x", "tag_id": "dining"}`.

@@ -11,10 +11,12 @@ import {
 import { buildMaintainerServer } from "./maintainer-server.js";
 import {
   buildServer,
+  cardSearchDeps,
   termIndexDeps,
   termSearchDeps,
 } from "./server.js";
-import { reconcileTermIndex } from "./term-index-sync.js";
+import { rebuildTermsFts } from "./term-fts.js";
+import { reconcileSearchIndex } from "./term-index-sync.js";
 import {
   beginUsage,
   parseMcpBody,
@@ -71,9 +73,17 @@ const RATE = {
   pin: { limit: 20, windowMs: 3_600_000 },
 };
 
-// Non-GET admin API calls must come from the portal itself: fetch metadata
-// and Origin both name a same-origin caller (non-browser clients send
-// neither and stay allowed — auth still applies). Per-IP budget on top.
+// Fetch metadata + Origin both name a same-origin caller; non-browser
+// clients send neither and stay allowed (auth still applies).
+function portalFetchAllowed(request: Request, url: URL): boolean {
+  const site = request.headers.get("Sec-Fetch-Site");
+  if (site !== null && site !== "same-origin" && site !== "same-site") {
+    return false;
+  }
+  const origin = request.headers.get("Origin");
+  return origin === null || origin === url.origin;
+}
+
 function adminApiRequestGuard(
   request: Request,
   url: URL,
@@ -82,12 +92,9 @@ function adminApiRequestGuard(
   if (rateLimited(`admin:${ip}`, RATE.adminApi.limit, RATE.adminApi.windowMs))
     return new Response("Too many requests", { status: 429 });
   if (request.method === "GET" || request.method === "HEAD") return null;
-  const site = request.headers.get("Sec-Fetch-Site");
-  if (site && site !== "same-origin" && site !== "same-site")
+  if (!portalFetchAllowed(request, url)) {
     return json({ error: "forbidden" }, 403);
-  const origin = request.headers.get("Origin");
-  if (origin && origin !== url.origin)
-    return json({ error: "forbidden" }, 403);
+  }
   return null;
 }
 
@@ -109,21 +116,45 @@ function devIdentityAllowed(request: Request, env: Env): boolean {
   return DEV_HOSTS.has(host) || host.endsWith(".localhost");
 }
 
+async function identitySource(
+  request: Request,
+  env: Env,
+): Promise<string | null> {
+  if (env.ACCESS_TEAM && env.ACCESS_AUD) {
+    return accessIdentity(request, env);
+  }
+  if (!devIdentityAllowed(request, env)) return null;
+  return (
+    request.headers.get("Cf-Access-Authenticated-User-Email") ??
+    env.DEV_ADMIN_EMAIL ??
+    null
+  );
+}
+
 async function adminIdentity(
   request: Request,
   env: Env,
 ): Promise<string | null> {
-  const email =
-    env.ACCESS_TEAM && env.ACCESS_AUD
-      ? await accessIdentity(request, env)
-      : devIdentityAllowed(request, env)
-        ? (request.headers.get("Cf-Access-Authenticated-User-Email") ??
-          env.DEV_ADMIN_EMAIL ??
-          null)
-        : null;
+  const email = await identitySource(request, env);
   if (!email) return null;
   if (env.ADMIN_EMAIL && email !== env.ADMIN_EMAIL) return null;
   return email;
+}
+
+interface DecideBody {
+  decision?: string;
+  note?: string;
+  pin?: string;
+}
+
+function pinFailure(env: Env, body: DecideBody, pinKey: string): Response | null {
+  if (!env.ADMIN_PIN) return null;
+  if (overLimit(pinKey, RATE.pin.limit)) {
+    return json({ ok: false, error: "rate_limited" }, 429);
+  }
+  if (secretEqual(body.pin ?? null, env.ADMIN_PIN)) return null;
+  rateLimited(pinKey, RATE.pin.limit, RATE.pin.windowMs);
+  return json({ ok: false, error: "bad_pin" }, 403);
 }
 
 async function handleProposalDecide(
@@ -132,19 +163,9 @@ async function handleProposalDecide(
   email: string,
   proposalId: string,
 ): Promise<Response> {
-  const body = (await request.json().catch(() => ({}))) as {
-    decision?: string;
-    note?: string;
-    pin?: string;
-  };
-  const pinKey = `pin:${clientIp(request)}`;
-  if (env.ADMIN_PIN && overLimit(pinKey, RATE.pin.limit)) {
-    return json({ ok: false, error: "rate_limited" }, 429);
-  }
-  if (env.ADMIN_PIN && !secretEqual(body.pin ?? null, env.ADMIN_PIN)) {
-    rateLimited(pinKey, RATE.pin.limit, RATE.pin.windowMs);
-    return json({ ok: false, error: "bad_pin" }, 403);
-  }
+  const body = (await request.json().catch(() => ({}))) as DecideBody;
+  const badPin = pinFailure(env, body, `pin:${clientIp(request)}`);
+  if (badPin) return badPin;
   if (body.decision !== "approve" && body.decision !== "reject") {
     return json({ ok: false, error: "invalid_decision" }, 400);
   }
@@ -156,6 +177,11 @@ async function handleProposalDecide(
   return json(res, res.ok ? 200 : 400);
 }
 
+async function handleProposalGet(env: Env, id: string): Promise<Response> {
+  const res = await getProposal(env.DB, id);
+  return json(res, res.ok ? 200 : 404);
+}
+
 async function handleProposalRoutes(
   request: Request,
   env: Env,
@@ -163,7 +189,10 @@ async function handleProposalRoutes(
   email: string,
   path: string,
 ): Promise<Response> {
-  if (path === "/proposals" && request.method === "GET") {
+  const match = (re: RegExp, method: string) =>
+    request.method === method ? path.match(re) : null;
+
+  if (match(/^\/proposals$/, "GET")) {
     return json(
       await listProposals(env.DB, {
         status: url.searchParams.get("status") ?? undefined,
@@ -171,18 +200,45 @@ async function handleProposalRoutes(
     );
   }
 
-  const decideMatch = path.match(/^\/proposals\/([^/]+)\/decide$/);
-  if (decideMatch && request.method === "POST") {
+  const decideMatch = match(/^\/proposals\/([^/]+)\/decide$/, "POST");
+  if (decideMatch) {
     return handleProposalDecide(request, env, email, decideMatch[1]);
   }
 
-  const getMatch = path.match(/^\/proposals\/([^/]+)$/);
-  if (getMatch && request.method === "GET") {
-    const res = await getProposal(env.DB, getMatch[1]);
-    return json(res, res.ok ? 200 : 404);
-  }
+  const getMatch = match(/^\/proposals\/([^/]+)$/, "GET");
+  if (getMatch) return handleProposalGet(env, getMatch[1]);
 
   return json({ ok: false, error: "not_found" }, 404);
+}
+
+async function handleReportsList(env: Env, url: URL): Promise<Response> {
+  const num = (key: string) => {
+    const raw = url.searchParams.get(key);
+    if (raw === null) return undefined;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : undefined;
+  };
+  const before = url.searchParams.get("before");
+  const beforeId = url.searchParams.get("before_id");
+  if ((before === null) !== (beforeId === null)) {
+    return json(
+      {
+        ok: false,
+        error: "invalid_cursor",
+        detail: "before and before_id must be given together",
+      },
+      400,
+    );
+  }
+  const res = await listReports(env.DB, {
+    limit: num("limit"),
+    offset: num("offset"),
+    cursor:
+      before !== null && beforeId !== null
+        ? { before, beforeId }
+        : undefined,
+  });
+  return json(res, res.ok ? 200 : 400);
 }
 
 async function handleAdminApi(
@@ -197,20 +253,7 @@ async function handleAdminApi(
     return json({ email, pin_required: !!env.ADMIN_PIN });
   }
   if (path === "/reports" && request.method === "GET") {
-    const num = (key: string) => {
-      const raw = url.searchParams.get(key);
-      if (raw === null) return undefined;
-      const n = Number(raw);
-      return Number.isFinite(n) ? n : undefined;
-    };
-    return json(
-      await listReports(env.DB, {
-        limit: num("limit"),
-        offset: num("offset"),
-        before: url.searchParams.get("before") ?? undefined,
-        beforeId: url.searchParams.get("before_id") ?? undefined,
-      }),
-    );
+    return handleReportsList(env, url);
   }
   if (path.startsWith("/proposals")) {
     return handleProposalRoutes(request, env, url, email, path);
@@ -233,7 +276,12 @@ function handleMcp(
     );
   }
   const mcp = createMcpHandler(
-    () => buildServer(env.DB, termSearchDeps(env), usage),
+    () =>
+      buildServer(
+        env.DB,
+        { terms: termSearchDeps(env), cards: cardSearchDeps(env) },
+        usage,
+      ),
     {
       route: "/mcp",
     },
@@ -271,7 +319,12 @@ async function handleMaintainer(
     return json({ error: "unauthorized" }, 401);
   }
   const mcp = createMcpHandler(
-    () => buildMaintainerServer(env.DB, termSearchDeps(env), usage),
+    () =>
+      buildMaintainerServer(
+        env.DB,
+        { terms: termSearchDeps(env), cards: cardSearchDeps(env) },
+        usage,
+      ),
     {
       route: "/maintainer",
     },
@@ -282,22 +335,14 @@ async function handleMaintainer(
   );
 }
 
-async function route(
+const ADMIN_PAGES = new Set(["/admin", "/admin/", "/admin.html"]);
+
+async function handleAdmin(
   request: Request,
   env: Env,
   url: URL,
-  usage: ToolUsage,
-  body: McpBody,
 ): Promise<Response> {
-  if (url.pathname === "/mcp") {
-    return handleMcp(request, env, usage, body);
-  }
-
-  if (url.pathname === "/maintainer") {
-    return handleMaintainer(request, env, usage, body);
-  }
-
-  if (["/admin", "/admin/", "/admin.html"].includes(url.pathname)) {
+  if (ADMIN_PAGES.has(url.pathname)) {
     if (!(await adminIdentity(request, env))) {
       return new Response("Unauthorized", { status: 401 });
     }
@@ -319,6 +364,38 @@ async function route(
   return env.ASSETS.fetch(request);
 }
 
+async function route(
+  request: Request,
+  env: Env,
+  url: URL,
+  usage: ToolUsage,
+  body: McpBody,
+): Promise<Response> {
+  if (url.pathname === "/mcp") {
+    return handleMcp(request, env, usage, body);
+  }
+
+  if (url.pathname === "/maintainer") {
+    return handleMaintainer(request, env, usage, body);
+  }
+
+  return handleAdmin(request, env, url);
+}
+
+const surfaceOf = (pathname: string): Surface =>
+  pathname === "/mcp"
+    ? "mcp"
+    : pathname === "/maintainer"
+      ? "maintainer"
+      : ADMIN_PAGES.has(pathname) || pathname.startsWith("/admin/api/")
+        ? "admin"
+        : "asset_miss";
+
+const mcpBodyOf = (request: Request, surface: Surface): Promise<McpBody> =>
+  surface === "mcp" || surface === "maintainer"
+    ? parseMcpBody(request)
+    : Promise.resolve({ parsed: false, value: undefined });
+
 export default {
   async fetch(
     request: Request,
@@ -326,21 +403,10 @@ export default {
     ctx: ExecutionContext,
   ): Promise<Response> {
     const url = new URL(request.url);
-    const surface: Surface =
-      url.pathname === "/mcp"
-        ? "mcp"
-        : url.pathname === "/maintainer"
-          ? "maintainer"
-          : ["/admin", "/admin/", "/admin.html"].includes(url.pathname) ||
-              url.pathname.startsWith("/admin/api/")
-            ? "admin"
-            : "asset_miss";
+    const surface = surfaceOf(url.pathname);
     const usage = beginUsage(request, env.USAGE, surface);
     const t0 = Date.now();
-    const body =
-      surface === "mcp" || surface === "maintainer"
-        ? await parseMcpBody(request)
-        : { parsed: false, value: undefined };
+    const body = await mcpBodyOf(request, surface);
     usage.observe(body.value);
     try {
       const res = await route(request, env, url, usage.tool, body);
@@ -361,28 +427,34 @@ export default {
     }
   },
 
-  // ADR 0015: drain term_index_dirty (deletes) and sweep stored embed_hash
-  // (inserts/updates). Missing bindings skip the run — search_terms fails
-  // closed the same way, and a cron crash-loop helps nobody.
+  // ADR 0015 + 0024: drain search_index_dirty (deletes) and sweep stored
+  // embed_hash (inserts/updates) across term and card docs. Missing
+  // bindings skip the run — search fails closed the same way, and a cron
+  // crash-loop helps nobody.
   scheduled(
     _controller: ScheduledController,
     env: Env,
     ctx: ExecutionContext,
   ): void {
+    ctx.waitUntil(
+      rebuildTermsFts(env.DB)
+        .then((n) => console.log(`terms_fts rebuild: ${n} rows`))
+        .catch((e) => console.error("terms_fts rebuild failed:", e)),
+    );
     const deps = termIndexDeps(env);
     if (!deps) {
-      console.log("term-index reconcile: bindings absent — skipping");
+      console.log("search-index reconcile: bindings absent — skipping");
       return;
     }
     ctx.waitUntil(
-      reconcileTermIndex(env.DB, deps)
+      reconcileSearchIndex(env.DB, deps)
         .then((r) =>
-          console.log("term-index reconcile:", JSON.stringify(r)),
+          console.log("search-index reconcile:", JSON.stringify(r)),
         )
         // audit-allow(ERR-03): a scheduled handler has no caller — a throw
         // leaves the dirty marks for the next tick, and logs+traces are the
         // alert channel.
-        .catch((e) => console.error("term-index reconcile failed:", e)),
+        .catch((e) => console.error("search-index reconcile failed:", e)),
     );
   },
 } satisfies ExportedHandler<Env>;

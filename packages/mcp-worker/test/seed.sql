@@ -18,7 +18,8 @@ DELETE FROM cards;
 DELETE FROM reports;
 DELETE FROM proposals;
 DELETE FROM meta;
-DELETE FROM term_index_dirty;
+DELETE FROM search_index_dirty;
+DELETE FROM search_glosses;
 
 INSERT INTO meta (key, value) VALUES ('seed_as_of', '2026-11-01');
 
@@ -272,7 +273,7 @@ INSERT INTO aliases (text) VALUES
   ('cha chaan teng'),
   ('淘寶'),
   ('taobao'),
-  ('紅卡'),
+  ('滙豐Red'),
   ('hsbc red'),
   ('惠康'),
   ('wellcome'),
@@ -320,7 +321,7 @@ INSERT INTO alias_tags (alias_text, tag_id) VALUES
   ('owndays',        'eyewear');
 
 INSERT INTO alias_cards (alias_text, card_id) VALUES
-  ('紅卡',      'card_hsbc_red'),
+  ('滙豐Red',   'card_hsbc_red'),
   ('hsbc red', 'card_hsbc_red');
 
 -- Maintenance-surface fixtures (ADR 0002): one quarantined report and one

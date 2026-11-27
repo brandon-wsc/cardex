@@ -1,5 +1,5 @@
-import { beforeAll, describe, expect, it } from "vitest";
-import { verifyAccessJwt } from "./access";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { accessIdentity, verifyAccessJwt } from "./access";
 
 // Specs for the admin Access JWT check (ADR 0002): the signed assertion is
 // verified against pinned team keys — aud, iss, exp and signature all gate.
@@ -17,8 +17,8 @@ const b64 = (b: ArrayBuffer | Uint8Array) =>
 let privateKey: CryptoKey;
 let jwks: { keys: (JsonWebKey & { kid?: string })[] };
 
-beforeAll(async () => {
-  const pair = await crypto.subtle.generateKey(
+const rsaPair = () =>
+  crypto.subtle.generateKey(
     {
       name: "RSASSA-PKCS1-v1_5",
       modulusLength: 2048,
@@ -28,6 +28,9 @@ beforeAll(async () => {
     true,
     ["sign", "verify"],
   );
+
+beforeAll(async () => {
+  const pair = await rsaPair();
   privateKey = pair.privateKey;
   const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
   jwks = { keys: [{ ...jwk, kid: "k1" }] };
@@ -85,16 +88,7 @@ describe("verifyAccessJwt", () => {
   });
 
   it("rejects a token signed by a different key", async () => {
-    const pair = await crypto.subtle.generateKey(
-      {
-        name: "RSASSA-PKCS1-v1_5",
-        modulusLength: 2048,
-        publicExponent: new Uint8Array([1, 0, 1]),
-        hash: "SHA-256",
-      },
-      true,
-      ["sign", "verify"],
-    );
+    const pair = await rsaPair();
     const jwt = await makeJwt(goodPayload(), pair.privateKey);
     expect(
       await verifyAccessJwt(jwt, jwks, { aud: AUD, team: TEAM }),
@@ -106,6 +100,89 @@ describe("verifyAccessJwt", () => {
       expect(
         await verifyAccessJwt(bad, jwks, { aud: AUD, team: TEAM }),
       ).toBeNull();
+    }
+  });
+});
+
+describe("accessIdentity JWKS fetch and cache", () => {
+  const ENV = { ACCESS_TEAM: TEAM, ACCESS_AUD: AUD };
+  const req = (jwt: string) =>
+    new Request("https://cardex.example/admin", {
+      headers: { "Cf-Access-Jwt-Assertion": jwt },
+    });
+  const jwksResponse = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status });
+
+  // jwksCache is module state with no reset hook — advancing fake time
+  // before each test makes the prior entry stale, so every test starts
+  // from a cold cache. The step must clear the TTL plus any in-test
+  // clock advance (a TTL-expiry test pushes the cache timestamp ahead).
+  let now = 0;
+  beforeEach(() => {
+    now = Math.max(now, Date.now()) + 7_500_000;
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("fetches JWKS once and serves the cached keys within the TTL", async () => {
+    const fetchSpy = vi
+      .fn()
+      .mockImplementation(() => Promise.resolve(jwksResponse(jwks)));
+    vi.stubGlobal("fetch", fetchSpy);
+    const jwt = await makeJwt(goodPayload());
+
+    expect(await accessIdentity(req(jwt), ENV)).toBe("owner@example.com");
+    expect(await accessIdentity(req(jwt), ENV)).toBe("owner@example.com");
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      `https://${TEAM}/cdn-cgi/access/certs`,
+    );
+  });
+
+  it("refetches after the TTL expires", async () => {
+    const fetchSpy = vi
+      .fn()
+      .mockImplementation(() => Promise.resolve(jwksResponse(jwks)));
+    vi.stubGlobal("fetch", fetchSpy);
+    const jwt = await makeJwt({
+      ...goodPayload(),
+      exp: Math.floor(Date.now() / 1000) + 7200,
+    });
+
+    expect(await accessIdentity(req(jwt), ENV)).toBe("owner@example.com");
+    vi.setSystemTime(Date.now() + 3_600_001);
+    expect(await accessIdentity(req(jwt), ENV)).toBe("owner@example.com");
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries with a fresh JWKS when the token fails against cached keys", async () => {
+    const rotated = await rsaPair();
+    const staleJwk = await crypto.subtle.exportKey("jwk", rotated.publicKey);
+    const fetchSpy = vi
+      .fn()
+      .mockResolvedValueOnce(jwksResponse({ keys: [{ ...staleJwk, kid: "k1" }] }))
+      .mockResolvedValueOnce(jwksResponse(jwks));
+    vi.stubGlobal("fetch", fetchSpy);
+    const jwt = await makeJwt(goodPayload());
+
+    expect(await accessIdentity(req(jwt), ENV)).toBe("owner@example.com");
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("returns null when the JWKS endpoint is down, not ok, or not JSON", async () => {
+    for (const impl of [
+      () => Promise.reject(new TypeError("connection reset")),
+      () => Promise.resolve(new Response("bad gateway", { status: 502 })),
+      () => Promise.resolve(new Response("not json", { status: 200 })),
+    ]) {
+      vi.stubGlobal("fetch", vi.fn().mockImplementation(impl));
+      const jwt = await makeJwt(goodPayload());
+      expect(await accessIdentity(req(jwt), ENV)).toBeNull();
     }
   });
 });

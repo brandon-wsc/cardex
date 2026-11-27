@@ -4,6 +4,7 @@
 // structured patches — never raw SQL.
 
 import { isHttpUrl } from "./query.js";
+import { rebuildTermsFts } from "./term-fts.js";
 
 export type Scalar = string | number | null;
 
@@ -36,6 +37,7 @@ const FACT_TABLES = new Set([
   "aliases",
   "alias_tags",
   "alias_cards",
+  "search_glosses",
 ]);
 
 interface PragmaRow {
@@ -67,6 +69,132 @@ async function specForTable(
   };
 }
 
+const patchStr = (v: Scalar | undefined): string | null =>
+  typeof v === "string" ? v : null;
+
+async function cardIdFromOwnedRow(
+  db: D1Database,
+  patch: Patch,
+): Promise<string[]> {
+  const fromSet = patchStr(patch.set?.card_id);
+  if (fromSet) return [fromSet];
+  const row = await db
+    .prepare(`SELECT card_id FROM ${patch.table} WHERE id = ?`)
+    .bind(patch.id)
+    .first<{ card_id: string }>();
+  return row ? [row.card_id] : [];
+}
+
+async function cardIdFromRateTag(
+  db: D1Database,
+  patch: Patch,
+): Promise<string[]> {
+  const rateId = patchStr(patch.key?.rate_id) ?? patchStr(patch.set?.rate_id);
+  if (!rateId) return [];
+  const row = await db
+    .prepare("SELECT card_id FROM rates WHERE id = ?")
+    .bind(rateId)
+    .first<{ card_id: string }>();
+  return row ? [row.card_id] : [];
+}
+
+function cardIdFromAliasCard(_db: D1Database, patch: Patch): Promise<string[]> {
+  const cardId = patchStr(patch.key?.card_id) ?? patchStr(patch.set?.card_id);
+  return Promise.resolve(cardId ? [cardId] : []);
+}
+
+// A tag's label is embedded in every card doc carrying a rate on it.
+async function cardIdsOnTag(
+  db: D1Database,
+  patch: Patch,
+): Promise<string[]> {
+  const { results } = await db
+    .prepare(
+      "SELECT DISTINCT r.card_id FROM rates r " +
+        "JOIN rate_tags rt ON rt.rate_id = r.id WHERE rt.tag_id = ?",
+    )
+    .bind(patch.id)
+    .all<{ card_id: string }>();
+  return results.map((r) => r.card_id);
+}
+
+// ADR 0024: which cards does a patch's doc text touch? The card summary
+// doc embeds the card row itself, its fee and waiver, its rate values on
+// tag labels, and its alias_cards surfaces — so a patch on any of those
+// tables marks the owning card(s). Lookups run while the patch batch is
+// still unapplied, so deletes see their rows before they vanish.
+const CARD_DOC_MARKS: Record<
+  string,
+  (db: D1Database, patch: Patch) => Promise<string[]>
+> = {
+  cards: (_db, patch) => Promise.resolve([patch.id]),
+  card_fees: cardIdFromOwnedRow,
+  rates: cardIdFromOwnedRow,
+  rate_tags: cardIdFromRateTag,
+  alias_cards: cardIdFromAliasCard,
+  tags: cardIdsOnTag,
+};
+
+// A terms patch marks its own term doc; a cards patch can rename the
+// card_name every one of its terms embeds, so it marks them all.
+async function termIdsForPatch(
+  db: D1Database,
+  patch: Patch,
+): Promise<string[]> {
+  if (patch.table === "terms") return [patch.id];
+  if (patch.table !== "cards") return [];
+  const { results } = await db
+    .prepare("SELECT id FROM terms WHERE card_id = ?")
+    .bind(patch.id)
+    .all<{ id: string }>();
+  return results.map((r) => r.id);
+}
+
+// ADR 0015 + 0024: one patch can dirty both doc kinds — its own term(s)
+// and whatever card docs embed the changed row.
+async function markDirtyDocs(
+  db: D1Database,
+  patch: Patch,
+  termIds: Set<string>,
+  cardIds: Set<string>,
+): Promise<void> {
+  for (const termId of await termIdsForPatch(db, patch)) {
+    termIds.add(termId);
+  }
+  for (const cardId of (await CARD_DOC_MARKS[patch.table]?.(db, patch)) ??
+    []) {
+    cardIds.add(cardId);
+  }
+}
+
+// queued_at carries `iso#uuid`: two approvals of the same doc can share a
+// millisecond timestamp, and the reconcile drains marks by exact value —
+// a unique token keeps an in-flight re-mark safe.
+function dirtyMarkStatements(
+  db: D1Database,
+  termIds: Set<string>,
+  cardIds: Set<string>,
+  now: string,
+): D1PreparedStatement[] {
+  const statements: D1PreparedStatement[] = [];
+  for (const [kind, ids] of [
+    ["term", termIds],
+    ["card", cardIds],
+  ] as const) {
+    for (const docId of ids) {
+      statements.push(
+        db
+          .prepare(
+            "INSERT OR REPLACE INTO search_index_dirty (doc_kind, doc_id, queued_at) " +
+              "VALUES (?, ?, ?)",
+          )
+          .bind(kind, docId, `${now}#${crypto.randomUUID()}`),
+      );
+    }
+  }
+  return statements;
+}
+
 type Failure = { ok: false; error: string; detail?: string };
 
 const fail = (error: string, detail?: string): Failure => ({
@@ -88,27 +216,37 @@ function isScalarMap(v: unknown): v is Record<string, Scalar> {
   );
 }
 
+const PATCH_OPS = new Set(["insert", "update", "delete"]);
+
+const patchShapeOk = (p: Record<string, unknown>): boolean =>
+  typeof p.op === "string" &&
+  PATCH_OPS.has(p.op) &&
+  typeof p.table === "string" &&
+  typeof p.id === "string";
+
+const scalarMapOrUndef = (
+  v: unknown,
+): v is Record<string, Scalar> | undefined =>
+  v === undefined || isScalarMap(v);
+
 export function parsePatch(raw: unknown): Patch | null {
   if (typeof raw !== "object" || raw === null) return null;
   const p = raw as Record<string, unknown>;
-  if (
-    (p.op !== "insert" && p.op !== "update" && p.op !== "delete") ||
-    typeof p.table !== "string" ||
-    typeof p.id !== "string"
-  ) {
-    return null;
-  }
-  if (p.key !== undefined && !isScalarMap(p.key)) return null;
-  if (p.set !== undefined && !isScalarMap(p.set)) return null;
+  if (!patchShapeOk(p)) return null;
+  if (!scalarMapOrUndef(p.key) || !scalarMapOrUndef(p.set)) return null;
   return p as unknown as Patch;
 }
 
+function singlePkKey(
+  patch: Patch,
+  col: string,
+): Record<string, Scalar> | null {
+  const key = patch.key ?? { [col]: patch.id };
+  return key[col] === patch.id ? key : null;
+}
+
 function patchKey(patch: Patch, spec: TableSpec): Record<string, Scalar> | null {
-  if (spec.pk.length === 1) {
-    const key = patch.key ?? { [spec.pk[0]]: patch.id };
-    if (key[spec.pk[0]] !== patch.id) return null;
-    return key;
-  }
+  if (spec.pk.length === 1) return singlePkKey(patch, spec.pk[0]);
   if (!patch.key) return null;
   for (const col of spec.pk) {
     if (!(col in patch.key)) return null;
@@ -116,15 +254,20 @@ function patchKey(patch: Patch, spec: TableSpec): Record<string, Scalar> | null 
   return patch.key;
 }
 
-// The row an insert will write: pk columns come from `set`, falling back to
-// the patch id on single-pk tables. Returns null when a pk value is absent.
+const insertPkValue = (
+  patch: Patch,
+  spec: TableSpec,
+  col: string,
+): Scalar | undefined =>
+  patch.set?.[col] ?? (spec.pk.length === 1 ? patch.id : undefined);
+
 function insertTargetKey(
   patch: Patch,
   spec: TableSpec,
 ): Record<string, Scalar> | null {
   const key: Record<string, Scalar> = {};
   for (const col of spec.pk) {
-    const v = patch.set?.[col] ?? (spec.pk.length === 1 ? patch.id : undefined);
+    const v = insertPkValue(patch, spec, col);
     if (v === undefined || v === null) return null;
     key[col] = v;
   }
@@ -147,6 +290,29 @@ function insertPkDisagreesWithId(
   return `set.${pk} does not match id`;
 }
 
+function insertMergedSet(
+  patch: Patch,
+  spec: TableSpec,
+): Record<string, Scalar> {
+  const merged = { ...(patch.set ?? {}) };
+  if (spec.pk.length === 1 && !(spec.pk[0] in merged)) {
+    merged[spec.pk[0]] = patch.id;
+  }
+  return merged;
+}
+
+function insertSetErrors(patch: Patch, spec: TableSpec): string[] {
+  const merged = insertMergedSet(patch, spec);
+  const pkMismatch = insertPkDisagreesWithId(patch, spec);
+  const missing = spec.required
+    .filter((col) => !(col in merged))
+    .map((col) => `insert missing required '${col}'`);
+  const unknown = Object.keys(patch.set ?? {})
+    .filter((col) => !spec.columns.includes(col))
+    .map((col) => `'${col}' is not a column of ${patch.table}`);
+  return [...(pkMismatch ? [pkMismatch] : []), ...missing, ...unknown];
+}
+
 function validateInsert(
   patch: Patch,
   spec: TableSpec,
@@ -155,24 +321,20 @@ function validateInsert(
   if (!patch.set || Object.keys(patch.set).length === 0) {
     errors.push("insert requires a non-empty set");
   } else {
-    const pkMismatch = insertPkDisagreesWithId(patch, spec);
-    if (pkMismatch) errors.push(pkMismatch);
-    const merged = { ...patch.set };
-    if (spec.pk.length === 1 && !(spec.pk[0] in merged)) {
-      merged[spec.pk[0]] = patch.id;
-    }
-    for (const col of spec.required) {
-      if (!(col in merged)) errors.push(`insert missing required '${col}'`);
-    }
-    for (const col of Object.keys(patch.set)) {
-      if (!spec.columns.includes(col)) {
-        errors.push(`'${col}' is not a column of ${patch.table}`);
-      }
-    }
+    errors.push(...insertSetErrors(patch, spec));
   }
   if (patch.key && patchKey(patch, spec) === null) {
     errors.push("key does not match id");
   }
+}
+
+function updateSetErrors(patch: Patch, spec: TableSpec): string[] {
+  return Object.keys(patch.set ?? {}).flatMap((col) => {
+    if (spec.pk.includes(col)) return [`cannot update primary key '${col}'`];
+    return spec.columns.includes(col)
+      ? []
+      : [`'${col}' is not a column of ${patch.table}`];
+  });
 }
 
 function validateUpdate(
@@ -183,13 +345,7 @@ function validateUpdate(
   if (!patch.set || Object.keys(patch.set).length === 0) {
     errors.push("update requires a non-empty set");
   } else {
-    for (const col of Object.keys(patch.set)) {
-      if (spec.pk.includes(col)) {
-        errors.push(`cannot update primary key '${col}'`);
-      } else if (!spec.columns.includes(col)) {
-        errors.push(`'${col}' is not a column of ${patch.table}`);
-      }
-    }
+    errors.push(...updateSetErrors(patch, spec));
   }
   if (patchKey(patch, spec) === null) {
     errors.push(
@@ -222,36 +378,36 @@ function validateDelete(
 // fee-is-0 policy. Keep it on the patch boundary too — apply-time DDL alone
 // would let a pending proposal carry a row the owner can approve but D1
 // cannot write.
-function cardFeePairingError(row: Record<string, Scalar>): string | null {
-  const fee = row.fee_hkd;
-  const policy = row.waiver_policy;
-  if (typeof fee === "number") {
-    if (fee < 0) return "card_fees row violates fee_hkd/waiver_policy pairing";
-    if (fee === 0 && policy !== "not_applicable")
-      return "card_fees row violates fee_hkd/waiver_policy pairing";
-    if (fee !== 0 && policy === "not_applicable")
-      return "card_fees row violates fee_hkd/waiver_policy pairing";
-  } else if (fee === undefined && policy === "not_applicable") {
-    return "card_fees row violates fee_hkd/waiver_policy pairing";
+const FEE_PAIRING_ERROR = "card_fees row violates fee_hkd/waiver_policy pairing";
+
+function feePairingViolated(
+  fee: Scalar | undefined,
+  policy: Scalar | undefined,
+): boolean {
+  if (typeof fee !== "number") {
+    return fee === undefined && policy === "not_applicable";
   }
-  return null;
+  if (fee < 0) return true;
+  return (fee === 0) !== (policy === "not_applicable");
 }
 
-async function cardFeePatchErrors(
+function cardFeePairingError(row: Record<string, Scalar>): string | null {
+  return feePairingViolated(row.fee_hkd, row.waiver_policy)
+    ? FEE_PAIRING_ERROR
+    : null;
+}
+
+function cardFeeInsertErrors(patch: Patch, spec: TableSpec): string[] {
+  if (!patch.set) return [];
+  const error = cardFeePairingError(insertMergedSet(patch, spec));
+  return error ? [error] : [];
+}
+
+async function cardFeeUpdateErrors(
   db: D1Database,
   patch: Patch,
   spec: TableSpec,
 ): Promise<string[]> {
-  if (patch.table !== "card_fees" || patch.op === "delete") return [];
-  if (patch.op === "insert") {
-    if (!patch.set) return [];
-    const merged = { ...patch.set };
-    if (spec.pk.length === 1 && !(spec.pk[0] in merged)) {
-      merged[spec.pk[0]] = patch.id;
-    }
-    const error = cardFeePairingError(merged);
-    return error ? [error] : [];
-  }
   const key = patchKey(patch, spec);
   if (!key || !patch.set) return [];
   const old = await fetchRowByKey(db, patch.table, spec, key);
@@ -261,6 +417,17 @@ async function cardFeePatchErrors(
     ...patch.set,
   });
   return error ? [error] : [];
+}
+
+async function cardFeePatchErrors(
+  db: D1Database,
+  patch: Patch,
+  spec: TableSpec,
+): Promise<string[]> {
+  if (patch.table !== "card_fees" || patch.op === "delete") return [];
+  return patch.op === "insert"
+    ? cardFeeInsertErrors(patch, spec)
+    : cardFeeUpdateErrors(db, patch, spec);
 }
 
 export async function validatePatch(
@@ -297,25 +464,27 @@ const PROPOSAL_MAX = {
   pending: 100,
 };
 
-function proposalBoundsError(input: ProposalInput): string | null {
-  if (!input.summary || !input.evidence_url)
-    return "summary and evidence_url are required";
-  if (input.summary.length > PROPOSAL_MAX.summary) return "summary too long";
-  if (
-    input.excerpt !== undefined &&
-    input.excerpt.length > PROPOSAL_MAX.excerpt
-  )
+function proposalSizeError(
+  summary: string,
+  evidenceUrl: string,
+  excerpt: string | undefined,
+): string | null {
+  if (summary.length > PROPOSAL_MAX.summary) return "summary too long";
+  if (excerpt !== undefined && excerpt.length > PROPOSAL_MAX.excerpt) {
     return "excerpt too long";
-  if (
-    input.evidence_url.length > PROPOSAL_MAX.url ||
-    !isHttpUrl(input.evidence_url)
-  )
+  }
+  if (evidenceUrl.length > PROPOSAL_MAX.url || !isHttpUrl(evidenceUrl)) {
     return "evidence_url must be an http(s) URL of at most 2048 chars";
+  }
   return null;
 }
 
-// Pending-queue cap: a leaked maintainer token can spam proposals, so the
-// queue stops growing once the owner has a full inbox. Reviewing drains it.
+function proposalBoundsError(input: ProposalInput): string | null {
+  if (!input.summary || !input.evidence_url)
+    return "summary and evidence_url are required";
+  return proposalSizeError(input.summary, input.evidence_url, input.excerpt);
+}
+
 async function pendingQueueFull(db: D1Database): Promise<boolean> {
   const row = await db
     .prepare(`SELECT COUNT(*) AS n FROM proposals WHERE status = 'pending'`)
@@ -323,7 +492,7 @@ async function pendingQueueFull(db: D1Database): Promise<boolean> {
   return (row?.n ?? 0) >= PROPOSAL_MAX.pending;
 }
 
-export async function proposeChange(db: D1Database, input: ProposalInput) {
+function proposalInputError(input: ProposalInput): Failure | null {
   const bounds = proposalBoundsError(input);
   if (bounds) return fail("invalid_proposal", bounds);
   if (!Array.isArray(input.patches) || input.patches.length === 0) {
@@ -335,15 +504,29 @@ export async function proposeChange(db: D1Database, input: ProposalInput) {
       `patches must be at most ${PROPOSAL_MAX.patches} ops`,
     );
   }
-  if (await pendingQueueFull(db)) {
-    return fail("invalid_proposal", "pending queue is full — wait for review");
-  }
+  return null;
+}
+
+async function patchErrors(
+  db: D1Database,
+  patches: unknown[],
+): Promise<string[]> {
   const allErrors: string[] = [];
-  for (const [i, raw] of input.patches.entries()) {
+  for (const [i, raw] of patches.entries()) {
     for (const e of await validatePatch(db, raw)) {
       allErrors.push(`patch[${i}]: ${e}`);
     }
   }
+  return allErrors;
+}
+
+export async function proposeChange(db: D1Database, input: ProposalInput) {
+  const badInput = proposalInputError(input);
+  if (badInput) return badInput;
+  if (await pendingQueueFull(db)) {
+    return fail("invalid_proposal", "pending queue is full — wait for review");
+  }
+  const allErrors = await patchErrors(db, input.patches ?? []);
   if (allErrors.length > 0) {
     return fail("invalid_patch", allErrors.join("; "));
   }
@@ -375,8 +558,7 @@ export async function listReports(
   input: {
     limit?: number;
     offset?: number;
-    before?: string;
-    beforeId?: string;
+    cursor?: { before: string; beforeId: string };
   },
 ) {
   const limit = Math.min(Math.max(input.limit ?? 50, 1), 100);
@@ -384,13 +566,15 @@ export async function listReports(
   const count = await db
     .prepare(`SELECT COUNT(*) AS n FROM reports`)
     .first<{ n: number }>();
-  const keyset = input.before
-    ? input.beforeId
-      ? {
-          where: `WHERE reported_at < ? OR (reported_at = ? AND id < ?) `,
-          binds: [input.before, input.before, input.beforeId],
-        }
-      : { where: `WHERE reported_at < ? `, binds: [input.before] }
+  const keyset = input.cursor
+    ? {
+        where: `WHERE reported_at < ? OR (reported_at = ? AND id < ?) `,
+        binds: [
+          input.cursor.before,
+          input.cursor.before,
+          input.cursor.beforeId,
+        ],
+      }
     : { where: ``, binds: [] as string[] };
   const { results } = await db
     .prepare(
@@ -503,10 +687,7 @@ export function patchStatements(
 ): { sql: string; params: Scalar[] }[] {
 
   if (patch.op === "insert") {
-    const set = { ...patch.set };
-    if (spec.pk.length === 1 && !(spec.pk[0] in set)) {
-      set[spec.pk[0]] = patch.id;
-    }
+    const set = insertMergedSet(patch, spec);
     const cols = Object.keys(set).sort();
     return [
       {
@@ -557,6 +738,9 @@ export async function decideProposal(
     .bind(id)
     .first<{ status: string; patches: string }>();
   if (!row) return fail("not_found", `proposal:${id}`);
+  // Fast path only — the decide writes below are the real guard: each is
+  // conditional on status = 'pending', so a stale read here cannot decide
+  // or apply a proposal twice (model: verify-proposal-lifecycle, #130).
   if (row.status !== "pending") {
     return fail("already_decided", `proposal:${id} is ${row.status}`);
   }
@@ -567,103 +751,148 @@ export async function decideProposal(
     if (!input.note) {
       return fail("note_required", "rejecting requires a decision note");
     }
-    await db
+    const res = await db
       .prepare(
         `UPDATE proposals SET status = 'rejected', decided_at = ?, ` +
-          `decided_by = ?, decision_note = ? WHERE id = ?`,
+          `decided_by = ?, decision_note = ? ` +
+          `WHERE id = ? AND status = 'pending'`,
       )
       .bind(now, input.decided_by, input.note, id)
       .run();
+    if (res.meta.changes === 0) {
+      return fail("already_decided", `proposal:${id} is no longer pending`);
+    }
     return { ok: true as const, status: "rejected" };
   }
 
-  // approve — re-validate, then apply every patch in one batch so a failed
-  // statement rolls the whole proposal back. Inserts are pre-flighted in
+  // approve — claim before applying: 'pending' -> 'approved' is one
+  // conditional UPDATE, an atomic compare-and-set. A second approver or a
+  // reject matches zero rows and exits already_decided instead of
+  // re-applying patches or overwriting a decision already made.
+  const rawPatches = JSON.parse(row.patches) as unknown[];
+  const claim = await db
+    .prepare(
+      `UPDATE proposals SET status = 'approved', decided_at = ?, ` +
+        `decided_by = ?, decision_note = ? ` +
+        `WHERE id = ? AND status = 'pending'`,
+    )
+    .bind(now, input.decided_by, input.note ?? null, id)
+    .run();
+  if (claim.meta.changes === 0) {
+    return fail("already_decided", `proposal:${id} is no longer pending`);
+  }
+
+  // Releasing a claim is best-effort: if the database cannot take the
+  // write the row stays 'approved' — the decision stands, the batch did
+  // not land, and the held claim is visible to the owner instead of a
+  // facts/audit split.
+  const releaseClaim = () =>
+    db
+      .prepare(
+        `UPDATE proposals SET status = 'pending', decided_at = NULL, ` +
+          `decided_by = NULL, decision_note = NULL ` +
+          `WHERE id = ? AND status = 'approved'`,
+      )
+      .bind(id)
+      .run()
+      .then(() => undefined)
+      // audit-allow(ERR-01): the caller reports the real failure —
+      // invalid_patch, apply_failed, or a rethrow — release is cleanup,
+      // not the operation being reported on.
+      // audit-allow(ERR-03): best-effort cleanup; a failed release is the
+      // wedged-claim case above, and the log line is the alert channel.
+      .catch((e) => {
+        console.error(`proposal ${id}: claim release failed`, e);
+      });
+
+  // Re-validate after the claim, against the newest facts: another
+  // proposal may have applied while this one waited to be decided.
+  // Then apply every patch in one batch so a failed statement rolls the
+  // whole proposal back. Inserts are pre-flighted in
   // patch order so a collision names the row instead of surfacing a raw
   // SQLITE_CONSTRAINT dump; a delete earlier in the same proposal clears the
-  // way (delete-then-insert stays legal).
-  const rawPatches = JSON.parse(row.patches) as unknown[];
+  // way (delete-then-insert stays legal). A throw that is neither an
+  // invalid patch nor a failed batch still owes the queue its proposal
+  // back — release and let it propagate.
   const statements: { sql: string; params: Scalar[] }[] = [];
   const inserted = new Set<string>();
   const deleted = new Set<string>();
-  // ADR 0015: patches that can change an embedded term document queue the
-  // affected term ids — a terms patch marks its own id; a cards patch can
-  // rename the card_name every one of its terms embeds, so it marks them
-  // all. Marks land in the same batch, so they exist iff the facts do.
+  // ADR 0015 + 0024: patches that can change an embedded document queue
+  // the affected doc ids — a terms patch marks its own term; a cards
+  // patch can rename the card_name every one of its terms embeds, so it
+  // marks them all; and anything entering the card summary doc (the card
+  // itself, its fees, rates, rate-tag links, card aliases, or a tag's
+  // label) marks the card doc. Marks land in the same batch, so they
+  // exist iff the facts do.
   const dirtyTermIds = new Set<string>();
-  for (const [i, raw] of rawPatches.entries()) {
-    const errors = await validatePatch(db, raw);
-    const patch = parsePatch(raw);
-    const spec = patch ? await specForTable(db, patch.table) : null;
-    if (errors.length > 0 || !patch || !spec) {
-      return fail("invalid_patch", `patch[${i}]: ${errors.join("; ")}`);
-    }
-    const key = rowKey(patch, spec);
-    const token = key
-      ? `${patch.table}|${spec.pk.map((c) => String(key[c])).join("|")}`
-      : null;
-    if (patch.op === "insert" && key && token) {
-      if (inserted.has(token)) {
-        return fail(
-          "invalid_patch",
-          `patch[${i}]: ${patch.table} '${patch.id}' is inserted twice in this proposal`,
-        );
+  const dirtyCardIds = new Set<string>();
+  const prepared: D1PreparedStatement[] = [];
+  try {
+    for (const [i, raw] of rawPatches.entries()) {
+      const errors = await validatePatch(db, raw);
+      const patch = parsePatch(raw);
+      const spec = patch ? await specForTable(db, patch.table) : null;
+      if (errors.length > 0 || !patch || !spec) {
+        await releaseClaim();
+        return fail("invalid_patch", `patch[${i}]: ${errors.join("; ")}`);
       }
-      if (!deleted.has(token) && (await fetchRowByKey(db, patch.table, spec, key))) {
-        return fail(
-          "invalid_patch",
-          `patch[${i}]: insert into ${patch.table} '${patch.id}' conflicts with an existing row`,
-        );
+      const key = rowKey(patch, spec);
+      const token = key
+        ? `${patch.table}|${spec.pk.map((c) => String(key[c])).join("|")}`
+        : null;
+      if (patch.op === "insert" && key && token) {
+        if (inserted.has(token)) {
+          await releaseClaim();
+          return fail(
+            "invalid_patch",
+            `patch[${i}]: ${patch.table} '${patch.id}' is inserted twice in this proposal`,
+          );
+        }
+        if (!deleted.has(token) && (await fetchRowByKey(db, patch.table, spec, key))) {
+          await releaseClaim();
+          return fail(
+            "invalid_patch",
+            `patch[${i}]: insert into ${patch.table} '${patch.id}' conflicts with an existing row`,
+          );
+        }
+        inserted.add(token);
+        deleted.delete(token);
       }
-      inserted.add(token);
-      deleted.delete(token);
+      if (patch.op === "delete" && token) {
+        deleted.add(token);
+        inserted.delete(token);
+      }
+      await markDirtyDocs(db, patch, dirtyTermIds, dirtyCardIds);
+      statements.push(...patchStatements(patch, spec));
     }
-    if (patch.op === "delete" && token) {
-      deleted.add(token);
-      inserted.delete(token);
-    }
-    if (patch.table === "terms") {
-      dirtyTermIds.add(patch.id);
-    } else if (patch.table === "cards") {
-      const { results } = await db
-        .prepare("SELECT id FROM terms WHERE card_id = ?")
-        .bind(patch.id)
-        .all<{ id: string }>();
-      for (const row of results) dirtyTermIds.add(row.id);
-    }
-    statements.push(...patchStatements(patch, spec));
-  }
 
-  const prepared = statements.map(({ sql, params }) => {
-    const stmt = db.prepare(sql);
-    return params.length ? stmt.bind(...params) : stmt;
-  });
-  for (const termId of dirtyTermIds) {
+    prepared.push(
+      ...statements.map(({ sql, params }) => {
+        const stmt = db.prepare(sql);
+        return params.length ? stmt.bind(...params) : stmt;
+      }),
+    );
+    prepared.push(
+      ...dirtyMarkStatements(db, dirtyTermIds, dirtyCardIds, now),
+    );
     prepared.push(
       db
-        .prepare(
-          "INSERT OR REPLACE INTO term_index_dirty (term_id, queued_at) " +
-            "VALUES (?, ?)",
-        )
-        // queued_at carries `iso#uuid`: two approvals of the same term can
-        // share a millisecond timestamp, and the reconcile drains marks by
-        // exact value — a unique token keeps an in-flight re-mark safe.
-        .bind(termId, `${now}#${crypto.randomUUID()}`),
+        .prepare(`UPDATE proposals SET status = 'applied' WHERE id = ?`)
+        .bind(id),
     );
+  } catch (e) {
+    await releaseClaim();
+    throw e;
   }
-  prepared.push(
-    db
-      .prepare(
-        `UPDATE proposals SET status = 'applied', decided_at = ?, ` +
-          `decided_by = ?, decision_note = ? WHERE id = ?`,
-      )
-      .bind(now, input.decided_by, input.note ?? null, id),
-  );
 
   try {
     await db.batch(prepared);
   } catch (e) {
+    await releaseClaim();
     return fail("apply_failed", e instanceof Error ? e.message : String(e));
   }
+  await rebuildTermsFts(db).catch((e) => {
+    console.error(`proposal ${id}: terms_fts rebuild failed`, e);
+  });
   return { ok: true as const, status: "applied" };
 }

@@ -5,7 +5,7 @@ description: Cardex term-search machinery — eval and rebuild the BGE-M3 Vector
 
 # Term search — eval and index sync
 
-`search_terms` (experimental, [ADR 0014](../../../docs/adr/0014-semantic-term-search.md)) discovers candidate Terms by embedding `"{card_name} {kind} {text}"` with BGE-M3 into the `cardex-terms` Vectorize index, then revalidating every hit against D1 at request time. The index stores pointers only — vector id = term id, metadata `{card_id, kind, effective_from, effective_to, embed_hash}` — and term text never enters it.
+`search_terms` (experimental, [ADR 0014](../../../docs/adr/0014-semantic-term-search.md)) discovers candidate Terms by first expanding the query with curated vocabulary — `search_glosses` surfaces plus card/tag aliases found in the query resolve to English tokens appended to the text both arms and the reranker see ([ADR 0023](../../../docs/adr/0023-search-terms-query-expansion.md)) — then fusing two retrieval arms: a dense BGE-M3 `cardex-terms` Vectorize index over `"{card_name} {kind} {text}"` and a D1-local FTS5 lexical arm (`terms_fts`, enriched with card/tag-path aliases), joined by reciprocal rank fusion, then revalidating every hit against D1 at request time ([ADR 0018](../../../docs/adr/0018-search-terms-lexical-arm.md)). D1-validated survivors are then reordered by a `@cf/baai/bge-reranker-base` cross-encoder over the same `"{card_name} {kind} {text}"` docs before clause-family grouping ([ADR 0021](../../../docs/adr/0021-search-terms-rerank.md)). Both indexes store pointers only — vector id / `terms_fts.term_id` = term id — and term text is never served from either.
 
 Read ADR 0014 (contract) and [ADR 0015](../../../docs/adr/0015-term-index-sync.md) (sync design) before changing the tool, the index, or the document/hash format.
 
@@ -14,9 +14,12 @@ Read ADR 0014 (contract) and [ADR 0015](../../../docs/adr/0015-term-index-sync.m
 | Piece | Where |
 |-------|-------|
 | Manual eval | `scripts/term_search_eval.py` (+ `term-search-eval-cases.json`, `term-search-eval-stress-cases.json`) |
+| Grouped-pipeline eval | `scripts/term_search_grouping_eval.py` (+ `term-search-grouping-eval-cases.json` — `enum_ids` enumeration cases) — mirrors the shipped fused+grouped path (ADR 0020), reports enum coverage/slot metrics |
+| Shipped-path eval | `packages/mcp-worker/src/term-search-prod-eval.ts` — `pnpm eval:prod` hits a live `/mcp` (`MCP_URL` override; local dev needs `"remote": true` on `TERMS_INDEX`), reports rep vs sibling-reachable recall, per-language, enum coverage |
 | Index builder | `scripts/term_search_index.py` |
 | Offline tests | `python3 -m unittest discover -s scripts -p 'test_term_search*.py'` |
 | Worker reconcile | `packages/mcp-worker/src/term-index-sync.ts` (+ `.test.ts`) — cron every 15 min |
+| Lexical arm | `packages/mcp-worker/src/term-fts.ts` (+ `.test.ts`), `migrations/0008_terms_fts.sql` — FTS5 index rebuilt from D1 on apply + reconcile |
 | Writeup | `docs/vectorize-rag-research.md`, `docs/term-search-design.md` |
 
 ## Eval
@@ -25,6 +28,7 @@ Read ADR 0014 (contract) and [ADR 0015](../../../docs/adr/0015-term-index-sync.m
 python3 scripts/term_search_eval.py                   # lexical baseline vs pinned local seed — fully offline
 python3 scripts/term_search_eval.py --provider ollama # add dense recall (needs ollama serve + pulled bge-m3:567m-fp16)
 python3 scripts/term_search_eval.py --help            # --remote, --card-id, --as-of, case-set options
+python3 scripts/term_search_grouping_eval.py          # shipped pipeline mirror: RRF -> gated clause families -> enum coverage (ollama serve required)
 ```
 
 ## Manual index rebuild
@@ -47,4 +51,5 @@ python3 scripts/term_search_index.py     # reads local D1, emits:
 - Document `"{card_name} {kind} {text}"` and its sha256-utf8 `embed_hash` are byte-identical between `term_search_eval.py`/`term_search_index.py` and `term-index-sync.ts`; `EMBED_BATCH = 16` on both sides. Drift makes the 15-minute sweep re-embed every term every run.
 - A `cards` rename re-embeds all of that card's terms (card_name is inside the document) — the approve hook marks them in `term_index_dirty`.
 - Coverage is layered: inserts/content-drift reconcile by the cron hash sweep; deletes only by dirty marks; orphan index ids only by `--check-stale`.
-- `search_terms` fails closed (`search_unavailable`, no lexical fallback) and `similarity` is a raw retrieval signal — never a fact and never a relevance guarantee.
+- `search_terms` fails closed when the **dense** arm fails (`search_unavailable`); the **lexical** arm is fused augmentation, not fallback — its absence or failure degrades to dense-only with a logged error, and lexical-only hits return `similarity: null`. The **rerank** arm is likewise optional augmentation — absence or failure degrades to fused order with a logged error; `similarity` stays the dense score and reranker scores are never exposed. The **expansion** stage (`expandQueryOrOriginal`) is also optional augmentation — a failed `search_glosses`/alias lookup degrades to the raw query with a logged error, and expansion internals are never echoed. `similarity` is a raw retrieval signal — never a fact and never a relevance guarantee.
+- After hydration and rerank, surviving terms group into **clause families** ([ADR 0020](../../../docs/adr/0020-search-terms-gated-clause-family.md), superseding ADR 0019's exact signatures): signature-token Jaccard ≥ 0.45 proposes a merge; the gate requires a different card (component-level, so transitivity can't smuggle a same-card pair) plus identical `GATE_FIELDS` values and identical text number tokens. One representative per family is returned — the member earliest in the reranked order; the rest list as `sibling_term_ids` — corpus-wide active members, so a `card_id` scope or retrieval miss does not hide them. `total` counts families, not rows.

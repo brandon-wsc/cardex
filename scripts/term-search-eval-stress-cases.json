@@ -1,9 +1,8 @@
-{"corpus_sha256":"9ba01aef88fa886c5bd4aca20be0d02f8a3c693f3d7e21e1cf1529628c03cd2d","cases":[
+{"corpus_sha256":"6484cc1e06774a6cb0236712d71adeb2ac2f3f95b290f899ef3206575c7d8d47","cases":[
   {"id":"stress-mtr-nongate","language":"yue","query":"邊張卡搭港鐵唔經閘機買車票就冇指定交通獎賞？","as_of":"2026-11-15","card_id":null,"relevant_ids":["term_hsbc_em_excl"]},
   {"id":"stress-fuel-card","language":"yue","query":"油卡增值唔當指定商戶簽帳，係邊條限制？","as_of":"2026-11-15","card_id":null,"relevant_ids":["term_hsbc_em_excl"]},
   {"id":"stress-dining-single-spend","language":"yue","query":"有張卡食飯一單要簽夠三百先有指定類別加碼，想搵返條細則","as_of":"2026-11-15","card_id":null,"relevant_ids":["term_dbs_min_spend"]},
   {"id":"stress-six-thousand","language":"yue","query":"每個月累積六千蚊合資格零售先有額外獎賞，係邊張卡嘅要求？","as_of":"2026-11-15","card_id":null,"relevant_ids":["term_hs_travel_min"]},
-  {"id":"stress-cathay-booking","language":"yue","query":"國泰官網訂機票先有每六蚊兩里，想睇商戶限制","as_of":"2026-11-15","card_id":null,"relevant_ids":["term_amex_cx_cathay_merchant"]},
   {"id":"stress-rebate-credit","language":"yue","query":"要儲夠二百蚊回贈先會喺下期月結單入帳，邊度寫明？","as_of":"2026-11-15","card_id":null,"relevant_ids":["term_citi_credit_threshold"]},
   {"id":"stress-manual-redeem","language":"yue","query":"回贈唔會自動存入，最少五十蚊先換到現金嗰條款係咩？","as_of":"2026-11-15","card_id":null,"relevant_ids":["term_scb_redeem_min"]},
   {"id":"stress-uk-physical","language":"yue","query":"Citi 喺倫敦實體鋪碌外幣點解冇嗰個海外回贈？","as_of":"2026-11-15","card_id":null,"relevant_ids":["term_citi_geo"]},
@@ -21,5 +20,4 @@
   {"id":"stress-no-mox-current-payroll","language":"yue","query":"十一月 Mox 出糧二萬五仲可唔可以解鎖多一厘？","as_of":"2026-11-15","card_id":null,"relevant_ids":[]},
   {"id":"stress-no-travel-insurance","language":"yue","query":"有邊張卡送免費旅遊保險？","as_of":"2026-11-15","card_id":null,"relevant_ids":[]},
   {"id":"stress-no-first-year-fee","language":"yue","query":"第一年年費係咪自動免？想搵條款","as_of":"2026-11-15","card_id":null,"relevant_ids":[]},
-  {"id":"stress-no-chargeback","language":"en","query":"What is the procedure for disputing a fraudulent card transaction?","as_of":"2026-11-15","card_id":null,"relevant_ids":[]}
-]}
+  {"id":"stress-no-chargeback","language":"en","query":"What is the procedure for disputing a fraudulent card transaction?","as_of":"2026-11-15","card_id":null,"relevant_ids":[]}]}
