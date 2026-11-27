@@ -21,6 +21,8 @@ Facts live in prod D1 and change only through propose→approve→apply ([ADR 00
 
 Failure returns `{ok:false, error:"invalid_proposal"|"invalid_patch", detail}`; a full pending queue (cap 100) means wait for review, not retry. Success returns `{ok:true, proposal_id}` — it is then pending until the owner decides.
 
+Submit with `packages/mcp-worker/src/submit-proposal.ts`: `MAINTAINER_TOKEN=<token> pnpm --dir packages/mcp-worker exec tsx src/submit-proposal.ts <file.json> [...]` — each file is the JSON above.
+
 ## Patch shape `{op, table, id, key?, set?}`
 
 `table` must be in `FACT_TABLES` (`packages/mcp-worker/src/maintain.ts`): `cards, card_fees, tags, rates, rate_tags, terms, rate_terms, term_merchants, aliases, alias_tags, alias_cards, search_glosses`. `meta`, `reports`, `proposals`, `term_index_dirty` are off-limits. Column names come live from `PRAGMA table_info` — check `packages/mcp-worker/migrations/*.sql` for what exists.

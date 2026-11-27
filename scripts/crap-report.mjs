@@ -64,7 +64,16 @@ const funcCoverage = ({ fns, stmts }, line, col) => {
 const eslint = new ESLint({
   overrideConfigFile: true,
   overrideConfig: [
-    { ignores: ["**/*.test.ts", "**/dist/**", "**/demo.ts", "**/smoke.ts"] },
+    {
+      ignores: [
+        "**/*.test.ts",
+        "**/dist/**",
+        "**/demo.ts",
+        "**/smoke.ts",
+        "**/term-search-prod-eval.ts",
+        "**/submit-proposal.ts",
+      ],
+    },
     {
       files: ["**/*.ts"],
       languageOptions: { parser: tseslint.parser },
