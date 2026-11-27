@@ -1,7 +1,4 @@
-// Maintainer utility: submit a fact-change proposal JSON to POST /maintainer.
-// Usage: MAINTAINER_TOKEN=<token> pnpm tsx src/submit-proposal.mts <file.json> [more.json ...]
-// Payload shape: .agents/skills/fact-proposal (propose_change args). Endpoints:
-//   MAINTAINER_URL (default https://cardex.brandonhk.com/maintainer)
+// Payload shape: .agents/skills/fact-proposal (propose_change args)
 import { readFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/client";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
