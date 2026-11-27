@@ -74,7 +74,7 @@ sequenceDiagram
     Note over S: ids with no surviving row → dropped_ids<br/>revalidation can only shrink, never grow
     Note over S: clause-family grouping (ADR 0019/0020) —<br/>one representative per family, earliest in the<br/>fused order; families need signature-token<br/>overlap AND identical fact columns + text numbers
     S->>DB: active terms' fields → sibling_term_ids<br/>(corpus-wide, gated families)
-    S-->>Q: detail "terms" → full term rows + similarity + sibling_term_ids<br/>detail "candidates" → {term_id, card_id, kind, similarity,<br/>sibling_term_ids}<br/>always: total (family count), dropped_ids, provenance
+    S-->>Q: detail "terms" → full term rows + similarity + sibling_term_ids<br/>detail "candidates" → {term_id, card_id, kind, similarity,<br/>sibling_term_ids}<br/>always: total (surviving-family count — more families may exist<br/>than the page shows; enumeration queries should raise limit, up to total),<br/>dropped_ids, provenance
 ```
 
 ## 3. Index build — offline script
