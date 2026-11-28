@@ -449,7 +449,6 @@ export async function validatePatch(
 }
 
 interface ProposalInput {
-  proposed_by?: string;
   summary?: string;
   evidence_url?: string;
   excerpt?: string;
@@ -520,16 +519,14 @@ async function patchErrors(
   return allErrors;
 }
 
+export const MAINTAINER_IDENTITY = "maintainer";
+
 export async function proposeChange(db: D1Database, input: ProposalInput) {
-  const badInput = proposalInputError(input);
-  if (badInput) return badInput;
   if (await pendingQueueFull(db)) {
     return fail("invalid_proposal", "pending queue is full — wait for review");
   }
-  const allErrors = await patchErrors(db, input.patches ?? []);
-  if (allErrors.length > 0) {
-    return fail("invalid_patch", allErrors.join("; "));
-  }
+  const bad = await proposalContentError(db, input);
+  if (bad) return bad;
 
   const id = `prop_${crypto.randomUUID()}`;
   await db
@@ -539,9 +536,7 @@ export async function proposeChange(db: D1Database, input: ProposalInput) {
     )
     .bind(
       id,
-      // Credential-derived, not caller-supplied — one token, one identity,
-      // so a proposal can never impersonate another proposer.
-      "maintainer",
+      MAINTAINER_IDENTITY,
       input.summary,
       input.evidence_url,
       input.excerpt ?? null,
@@ -551,6 +546,112 @@ export async function proposeChange(db: D1Database, input: ProposalInput) {
     .run();
 
   return { ok: true as const, proposal_id: id };
+}
+
+// Fast-path read only — the conditional writes below are the real guard,
+// the same CAS shape as the decide path: a stale read here cannot rewrite
+// a row the owner has decided or claimed mid-approve.
+async function pendingStatusError(
+  db: D1Database,
+  id: string,
+  owner?: string,
+): Promise<Failure | null> {
+  const row = await db
+    .prepare(`SELECT status, proposed_by FROM proposals WHERE id = ?`)
+    .bind(id)
+    .first<{ status: string; proposed_by: string }>();
+  if (!row || (owner !== undefined && row.proposed_by !== owner)) {
+    return fail("not_found", `proposal:${id}`);
+  }
+  if (row.status !== "pending") {
+    return fail("already_decided", `proposal:${id} is ${row.status}`);
+  }
+  return null;
+}
+
+async function proposalContentError(
+  db: D1Database,
+  input: ProposalInput,
+): Promise<Failure | null> {
+  const badInput = proposalInputError(input);
+  if (badInput) return badInput;
+  const allErrors = await patchErrors(db, input.patches ?? []);
+  return allErrors.length > 0
+    ? fail("invalid_patch", allErrors.join("; "))
+    : null;
+}
+
+export async function amendProposal(
+  db: D1Database,
+  id: string,
+  input: ProposalInput,
+  owner?: string,
+) {
+  const gate = await pendingStatusError(db, id, owner);
+  if (gate) return gate;
+  const bad = await proposalContentError(db, input);
+  if (bad) return bad;
+
+  const res = await db
+    .prepare(
+      `UPDATE proposals SET summary = ?, evidence_url = ?, excerpt = ?, ` +
+        `patches = ? WHERE id = ? AND status = 'pending'`,
+    )
+    .bind(
+      input.summary,
+      input.evidence_url,
+      input.excerpt ?? null,
+      JSON.stringify(input.patches),
+      id,
+    )
+    .run();
+  if (res.meta.changes === 0) {
+    return fail("already_decided", `proposal:${id} is no longer pending`);
+  }
+  return { ok: true as const };
+}
+
+async function rejectPendingProposal(
+  db: D1Database,
+  id: string,
+  decidedBy: string,
+  note: string,
+): Promise<boolean> {
+  const res = await db
+    .prepare(
+      `UPDATE proposals SET status = 'rejected', decided_at = ?, ` +
+        `decided_by = ?, decision_note = ? ` +
+        `WHERE id = ? AND status = 'pending'`,
+    )
+    .bind(new Date().toISOString(), decidedBy, note, id)
+    .run();
+  return res.meta.changes > 0;
+}
+
+const noteError = (note?: string): Failure | null =>
+  note !== undefined && note.length > PROPOSAL_MAX.summary
+    ? fail("invalid_proposal", "note too long")
+    : null;
+
+export async function withdrawProposal(
+  db: D1Database,
+  id: string,
+  input: { note?: string } = {},
+  owner?: string,
+) {
+  const gate = await pendingStatusError(db, id, owner);
+  if (gate) return gate;
+  const bad = noteError(input.note);
+  if (bad) return bad;
+  const done = await rejectPendingProposal(
+    db,
+    id,
+    MAINTAINER_IDENTITY,
+    input.note ?? "withdrawn",
+  );
+  return done
+    ? { ok: true as const, status: "rejected" }
+    : fail("already_decided", `proposal:${id} is no longer pending`);
 }
 
 export async function listReports(
@@ -590,29 +691,30 @@ export async function listReports(
 
 export async function listProposals(
   db: D1Database,
-  input: { status?: string; limit?: number },
+  input: { status?: string; proposed_by?: string; limit?: number },
 ) {
   const limit = Math.min(Math.max(input.limit ?? 50, 1), 100);
-  const rows = input.status
-    ? await db
-        .prepare(
-          `SELECT id, proposed_by, summary, evidence_url, status, ` +
-            `created_at, decided_at, decided_by, decision_note, ` +
-            `json_array_length(patches) AS patch_count ` +
-            `FROM proposals WHERE status = ? ` +
-            `ORDER BY created_at DESC LIMIT ?`,
-        )
-        .bind(input.status, limit)
-        .all()
-    : await db
-        .prepare(
-          `SELECT id, proposed_by, summary, evidence_url, status, ` +
-            `created_at, decided_at, decided_by, decision_note, ` +
-            `json_array_length(patches) AS patch_count ` +
-            `FROM proposals ORDER BY created_at DESC LIMIT ?`,
-        )
-        .bind(limit)
-        .all();
+  const clauses: string[] = [];
+  const binds: string[] = [];
+  if (input.status) {
+    clauses.push("status = ?");
+    binds.push(input.status);
+  }
+  if (input.proposed_by) {
+    clauses.push("proposed_by = ?");
+    binds.push(input.proposed_by);
+  }
+  const where = clauses.length ? `WHERE ${clauses.join(" AND ")} ` : "";
+  const rows = await db
+    .prepare(
+      `SELECT id, proposed_by, summary, evidence_url, status, ` +
+        `created_at, decided_at, decided_by, decision_note, ` +
+        `json_array_length(patches) AS patch_count ` +
+        `FROM proposals ${where}` +
+        `ORDER BY created_at DESC, id DESC LIMIT ?`,
+    )
+    .bind(...binds, limit)
+    .all();
   return { ok: true as const, proposals: rows.results };
 }
 
@@ -653,12 +755,18 @@ async function oldRowFor(db: D1Database, patch: Patch) {
   return fetchRowByKey(db, patch.table, spec, key);
 }
 
-export async function getProposal(db: D1Database, id: string) {
+export async function getProposal(
+  db: D1Database,
+  id: string,
+  owner?: string,
+) {
   const row = await db
     .prepare(`SELECT * FROM proposals WHERE id = ?`)
     .bind(id)
     .first<Record<string, unknown>>();
-  if (!row) return fail("not_found", `proposal:${id}`);
+  if (!row || (owner !== undefined && row.proposed_by !== owner)) {
+    return fail("not_found", `proposal:${id}`);
+  }
 
   type PatchView = (Patch | { op: string; table: string; id: string }) & {
     old: unknown;

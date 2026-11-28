@@ -24,15 +24,15 @@ ADR 0001 made `seed/seed.sql` the source of truth and pull requests the approval
 ### Three surfaces, three credentials
 
 1. `POST /mcp` — public, unauthenticated. Unchanged from 0001.
-2. `POST /maintainer` — a second MCP handler on the same Worker, gated by `Authorization: Bearer` checked against a `MAINTAINER_TOKEN` Worker secret. Originally exposed `list_reports`, `propose_change`, and fact reads — insert-only into `proposals`; it cannot touch facts tables. **Report reads were removed by [ADR 0007](0007-owner-only-report-triage.md).**
+2. `POST /maintainer` — a second MCP handler on the same Worker, gated by `Authorization: Bearer` checked against a `MAINTAINER_TOKEN` Worker secret. Originally exposed `list_reports`, `propose_change`, and fact reads — insert-only into `proposals`; it cannot touch facts tables. **Report reads were removed by [ADR 0007](0007-owner-only-report-triage.md). Proposal reads (`list_proposals`, `get_proposal`) and pending-window `amend_proposal`/`withdraw_proposal` were added later** — writes still reach `proposals` only, and only while a row is `pending`.
 3. `/admin` + `/admin/api/*` — the same Worker serves a minimal portal. Cloudflare Access (email OTP, owner's address only) fronts the path; the Worker also verifies `Cf-Access-Authenticated-User-Email` as a second check. An optional PIN on the approve action is a cheap extra factor — the real separation is the policy split, not the PIN.
-4. The maintenance agent holds **no Cloudflare account credential** — no API token with D1 or Workers scope. Its only credential is `MAINTAINER_TOKEN`, whose only capability is inserting proposals.
+4. The maintenance agent holds **no Cloudflare account credential** — no API token with D1 or Workers scope. Its only credential is `MAINTAINER_TOKEN`, whose only write capability is `proposals` rows — propose, and amend/withdraw while `pending`.
 
 ### Proposals carry structured patches, never raw SQL
 
 1. A proposal is a row in `proposals`: `id`, `proposed_by`, `summary`, `evidence_url`, `excerpt`, `patches` (JSON), `status` (`pending`/`approved`/`rejected`/`applied`), `created_at`, `decided_at`, `decided_by`, `decision_note`.
 2. A patch is a whitelisted operation — `{ op: insert|update|delete, table, id, set: {…} }` — restricted to facts tables and named columns, validated at `propose_change` and again at apply. Raw SQL in a proposal would make the proposal channel itself a write path.
-3. Approve applies the patches in a transaction and marks the row `applied`; reject records `decision_note`. `decided_by` is the authenticated email from Access.
+3. Approve applies the patches in a transaction and marks the row `applied`; reject records `decision_note`. `decided_by` is the authenticated email from Access — or the maintainer identity on a self-withdrawal, which also records `rejected`.
 4. Audit = the `proposals` table (who proposed, the patch, evidence, who decided, when). Rollback = D1 Time Travel. The export snapshot is for dev fidelity, not audit.
 
 ## Consequences

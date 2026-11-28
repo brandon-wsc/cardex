@@ -1,7 +1,14 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
-import { proposeChange } from "./maintain.js";
+import {
+  amendProposal,
+  getProposal,
+  listProposals,
+  MAINTAINER_IDENTITY,
+  proposeChange,
+  withdrawProposal,
+} from "./maintain.js";
 import {
   payload,
   registerReadTools,
@@ -51,6 +58,69 @@ export function buildMaintainerServer(
       }),
     },
     async (args) => payload(await proposeChange(db, args)),
+  );
+
+  server.registerTool(
+    "list_proposals",
+    {
+      description:
+        "List the maintainer's own proposals, newest first — id, summary, status, decided_by, decision_note, patch count. Filter by status to see the pending queue or the owner's decisions.",
+      inputSchema: strictInput({
+        status: z
+          .enum(["pending", "approved", "rejected", "applied"])
+          .optional(),
+        limit: z.number().int().optional(),
+      }),
+    },
+    async (args) =>
+      payload(
+        await listProposals(db, {
+          ...args,
+          proposed_by: MAINTAINER_IDENTITY,
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "get_proposal",
+    {
+      description:
+        "Read one proposal by id — full patches joined to the live target rows (current state, not decided-state), plus status and the owner's decision_note. Use it to learn why a proposal was rejected before resubmitting.",
+      inputSchema: strictInput({ id: z.string() }),
+    },
+    async (args) =>
+      payload(await getProposal(db, args.id, MAINTAINER_IDENTITY)),
+  );
+
+  server.registerTool(
+    "amend_proposal",
+    {
+      description:
+        "Replace a pending proposal's summary, evidence_url, excerpt and patches wholesale — validated exactly like a fresh propose_change. Only pending proposals can be amended: a decided or in-flight proposal fails already_decided. Identity and created_at never change; earlier drafts are not kept.",
+      inputSchema: strictInput({
+        id: z.string(),
+        summary: z.string(),
+        evidence_url: z.string(),
+        excerpt: z.string().optional(),
+        patches: z.array(patch),
+      }),
+    },
+    async (args) =>
+      payload(await amendProposal(db, args.id, args, MAINTAINER_IDENTITY)),
+  );
+
+  server.registerTool(
+    "withdraw_proposal",
+    {
+      description:
+        "Retract a pending proposal — recorded as rejected under the maintainer identity so the audit row survives; the queue slot frees immediately. Only pending proposals can be withdrawn: a decided or in-flight proposal fails already_decided. Optional note explains the withdrawal.",
+      inputSchema: strictInput({
+        id: z.string(),
+        note: z.string().max(500).optional(),
+      }),
+    },
+    async (args) =>
+      payload(await withdrawProposal(db, args.id, args, MAINTAINER_IDENTITY)),
   );
 
   return server;
