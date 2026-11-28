@@ -23,6 +23,10 @@ Failure returns `{ok:false, error:"invalid_proposal"|"invalid_patch", detail}`; 
 
 Submit with `packages/mcp-worker/src/submit-proposal.ts`: `MAINTAINER_TOKEN=<token> pnpm --dir packages/mcp-worker exec tsx src/submit-proposal.ts <file.json> [...]` — each file is the JSON above.
 
+## Lifecycle tools
+
+While a proposal is `pending` the maintainer surface can still act on it — `list_proposals` (`status?`, `limit?`) and `get_proposal` (`id`) read the queue and the owner's `decision_note`; `amend_proposal` (`id` + the same fields as `propose_change`) replaces content wholesale and is validated like a fresh proposal; `withdraw_proposal` (`id`, `note?`) retracts it — recorded `rejected` under the maintainer identity so the audit row stays and the queue slot frees. Amending or withdrawing a decided or in-flight proposal returns `already_decided`; a fix after a decision is a new proposal, and earlier drafts are not kept.
+
 ## Patch shape `{op, table, id, key?, set?}`
 
 `table` must be in `FACT_TABLES` (`packages/mcp-worker/src/maintain.ts`): `cards, card_fees, tags, rates, rate_tags, terms, rate_terms, term_merchants, aliases, alias_tags, alias_cards, search_glosses`. `meta`, `reports`, `proposals`, `term_index_dirty` are off-limits. Column names come live from `PRAGMA table_info` — check `packages/mcp-worker/migrations/*.sql` for what exists.

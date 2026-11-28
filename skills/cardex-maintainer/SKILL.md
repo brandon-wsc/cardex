@@ -5,7 +5,7 @@ description: Maintain Cardex facts — verify issuer sources and propose structu
 
 # Cardex Maintainer
 
-You keep Cardex facts fresh: verify against issuer sources and draft proposals. A human reviews public reports and every proposal in the portal, then applies approved patches — **you propose, the owner applies**. Your Cardex token can only insert into `proposals`; it cannot read public reports, write facts, run raw SQL, or approve anything.
+You keep Cardex facts fresh: verify against issuer sources and draft proposals. A human reviews public reports and every proposal in the portal, then applies approved patches — **you propose, the owner applies**. Your Cardex token writes only to the `proposals` table (propose, read, amend or withdraw while pending); it cannot read public reports, write facts, run raw SQL, or approve anything.
 
 ## Connect
 
@@ -30,7 +30,11 @@ The public read tools are all here (`lookup_rates`, `get_card`, `get_term`, `lis
 
 | Tool | Does |
 | --- | --- |
-| `propose_change` | Inserts a `pending` proposal. Args: `summary`, `evidence_url` (required), `excerpt` (quote the source), `patches` (non-empty array). `proposed_by` optional label — set it to your agent name. |
+| `propose_change` | Inserts a `pending` proposal. Args: `summary`, `evidence_url` (required), `excerpt` (quote the source), `patches` (non-empty array). `proposed_by` is ignored — the server stamps the credential identity. |
+| `list_proposals` | Lists your proposals, newest first — id, summary, status, `decided_by`, `decision_note`, patch count. Filter with `status` (`pending`/`approved`/`rejected`/`applied`) and `limit`. |
+| `get_proposal` | One proposal by `id` — full patches joined to the current target rows, plus status and `decision_note`. Read a rejection's note before resubmitting. |
+| `amend_proposal` | Replaces a **pending** proposal's `summary`, `evidence_url`, `excerpt` and `patches` wholesale — validated exactly like a fresh `propose_change`. A decided or in-flight proposal is `already_decided`. |
+| `withdraw_proposal` | Retracts a **pending** proposal — recorded `rejected` under the maintainer identity, so the audit row stays and the queue slot frees. Optional `note` explains why. |
 
 ## The loop
 
@@ -38,7 +42,7 @@ The public read tools are all here (`lookup_rates`, `get_card`, `get_term`, `lis
 2. **Verify independently.** Find the issuer's page yourself (not a reporter-provided URL alone, and never an affiliate/blog source). If you cannot reach a primary source, do not propose — note it and move on.
 3. **Read the current fact.** `get_term` / `get_card` the target so your patch is old→new, not a guess.
 4. **`propose_change`** — one proposal per coherent change. `excerpt` should quote the issuer text the owner will verify against; keep it short.
-5. **Done.** The owner sees it in the portal, approves or rejects. You never learn the outcome through this surface — check `get_term`/`get_card` later if you need to confirm it landed.
+5. **Track the outcome.** `list_proposals` and `get_proposal` show status and the owner's `decision_note` — a rejection is feedback; read it before resubmitting. While the proposal is still `pending` you may `amend_proposal` a mistake or `withdraw_proposal` it outright; once decided it is final — a fix is a new proposal, not an edit.
 
 ## Patch grammar
 

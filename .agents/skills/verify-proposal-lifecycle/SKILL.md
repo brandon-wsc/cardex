@@ -29,9 +29,9 @@ A missing expected finding, or a `NEW finding` after an edit that did not change
 
 ## Coverage
 
-Checked at commit `a0057400b49b08fdadc30ee5b22ecd99805db2bc`.
+Checked at commit `006e10896b453f9db3fc5ab30fad42188bbf7b36`.
 
-Covers `decideProposal` end to end — the pending read, the fast-path guard, the reject UPDATE, the approve claim UPDATE, apply-time revalidation, the patch batch, and the claim release — plus `proposeChange`'s pending-queue cap and proposals that conflict through shared facts rows (revalidation is modeled as `stale`). Bounds: two proposals, two approvers, `MaxPending = 2`; patches are abstracted to a symmetric conflict relation. It does not cover `validatePatch` internals, patch contents, `term_index_dirty` marks, a failed release wedging at `'approved'`, rate limits, or the HTTP layer. The state space is small on purpose — interleaving bugs show up at the smallest configuration.
+Covers `decideProposal` end to end — the pending read, the fast-path guard, the reject UPDATE, the approve claim UPDATE, apply-time revalidation, the patch batch, and the claim release — plus `proposeChange`'s pending-queue cap and proposals that conflict through shared facts rows (revalidation is modeled as `stale`). Bounds: two proposals, two approvers, `MaxPending = 2`; patches are abstracted to a symmetric conflict relation. It does not cover `validatePatch` internals, patch contents, `term_index_dirty` marks, a failed release wedging at `'approved'`, the maintainer-side `amendProposal`/`withdrawProposal` writes (same `status = 'pending'` CAS shape, modeled only through the `decideProposal` UPDATEs the source check reads), rate limits, or the HTTP layer. The state space is small on purpose — interleaving bugs show up at the smallest configuration.
 
 When `maintain.ts` changes after that commit, run this command again. Move the sync commit only after the check still describes the function at the new commit.
 

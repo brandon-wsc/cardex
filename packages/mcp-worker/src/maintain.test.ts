@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { D1Migration } from "@cloudflare/vitest-plugin";
 import fc from "fast-check";
 import {
+  amendProposal,
   decideProposal,
   getProposal,
   listProposals,
@@ -12,6 +13,7 @@ import {
   proposeChange,
   quoteSqlIdent,
   validatePatch,
+  withdrawProposal,
 } from "./maintain";
 import { getCard, getTerm } from "./query";
 
@@ -411,7 +413,6 @@ describe("validatePatch invariants", () => {
 
 describe("proposeChange", () => {
   const good = {
-    proposed_by: "grokbot",
     summary: "DBS quota raised to 15,000",
     evidence_url: "https://example.invalid/evidence",
     excerpt: "the first 15,000 registered cardholders",
@@ -438,11 +439,8 @@ describe("proposeChange", () => {
     });
   });
 
-  it("records the credential identity, not the caller-supplied name", async () => {
-    const res = await proposeChange(tenv.DB, {
-      ...good,
-      proposed_by: "mallory",
-    });
+  it("stamps the credential identity on the proposal", async () => {
+    const res = await proposeChange(tenv.DB, good);
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     const view = await getProposal(tenv.DB, res.proposal_id);
@@ -602,6 +600,38 @@ describe("listReports / listProposals / getProposal", () => {
     if (!res.ok) return;
     expect(res.proposals.map((p) => p.id)).toEqual(["prop_seed_001"]);
     expect(res.proposals.every((p) => p.status === "pending")).toBe(true);
+  });
+
+  it("listProposals scopes to proposed_by — seed 'grokbot' rows are not the maintainer's", async () => {
+    const proposed = await proposeChange(tenv.DB, {
+      summary: "a real maintainer proposal",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "update" as const,
+          table: "terms",
+          id: "term_dbs_quota",
+          set: { quota_n: 15000 },
+        },
+      ],
+    });
+    expect(proposed.ok).toBe(true);
+
+    const res = await listProposals(tenv.DB, {
+      status: "pending",
+      proposed_by: "maintainer",
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    const ids = res.proposals.map((p) => p.id);
+    expect(ids).not.toContain("prop_seed_001");
+    if (proposed.ok) expect(ids).toContain(proposed.proposal_id);
+  });
+
+  it("getProposal hides rows outside the requested proposer identity", async () => {
+    const res = await getProposal(tenv.DB, "prop_seed_001", "maintainer");
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBe("not_found");
   });
 
   it("getProposal parses patches and joins the current row as old", async () => {
@@ -1635,5 +1665,262 @@ describe("decideProposal index dirty marks", () => {
     expect(res.error).toBe("apply_failed");
     // A rolled-back facts write leaves no dirty marks to reconcile.
     expect(await dirtyIds()).toEqual([]);
+  });
+});
+
+describe("amendProposal", () => {
+  const base = {
+    summary: "DBS quota raised to 15,000",
+    evidence_url: "https://example.invalid/evidence",
+    patches: [
+      {
+        op: "update" as const,
+        table: "terms",
+        id: "term_dbs_quota",
+        set: { quota_n: 15000 },
+      },
+    ],
+  };
+
+  const propose = async () => {
+    const res = await proposeChange(tenv.DB, base);
+    expect(res.ok).toBe(true);
+    if (!res.ok) throw new Error("setup failed");
+    return res.proposal_id;
+  };
+
+  it("replaces a pending proposal's content, keeping identity and created_at", async () => {
+    const id = await propose();
+    const before = await getProposal(tenv.DB, id);
+    if (!before.ok) throw new Error("setup failed");
+
+    const res = await amendProposal(tenv.DB, id, {
+      summary: "DBS quota raised to 18,000",
+      evidence_url: "https://example.invalid/new-evidence",
+      excerpt: "18,000 per the updated page",
+      patches: [
+        {
+          op: "update" as const,
+          table: "terms",
+          id: "term_dbs_quota",
+          set: { quota_n: 18000 },
+        },
+      ],
+    });
+    expect(res.ok).toBe(true);
+
+    const after = await getProposal(tenv.DB, id);
+    expect(after.ok).toBe(true);
+    if (!after.ok) return;
+    expect(after.proposal).toMatchObject({
+      status: "pending",
+      proposed_by: "maintainer",
+      summary: "DBS quota raised to 18,000",
+      evidence_url: "https://example.invalid/new-evidence",
+      excerpt: "18,000 per the updated page",
+      created_at: (before.proposal as Record<string, unknown>).created_at,
+    });
+    expect(after.proposal.patches[0]).toMatchObject({
+      set: { quota_n: 18000 },
+    });
+  });
+
+  it("rejects an amend whose patches fail validation and keeps the row", async () => {
+    const id = await propose();
+    const res = await amendProposal(tenv.DB, id, {
+      ...base,
+      patches: [
+        { op: "update" as const, table: "nope", id: "x", set: { a: 1 } },
+      ],
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBe("invalid_patch");
+
+    const view = await getProposal(tenv.DB, id);
+    if (!view.ok) return;
+    expect(view.proposal.patches[0]).toMatchObject({
+      set: { quota_n: 15000 },
+    });
+  });
+
+  it("rejects an amend that violates proposal bounds", async () => {
+    const id = await propose();
+    for (const input of [
+      { ...base, summary: "s".repeat(501) },
+      { ...base, evidence_url: "javascript:alert(1)" },
+      { ...base, patches: [] },
+    ]) {
+      const res = await amendProposal(tenv.DB, id, input);
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.error).toBe("invalid_proposal");
+    }
+  });
+
+  it("returns not_found for an unknown id", async () => {
+    const res = await amendProposal(tenv.DB, "prop_ghost", base);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBe("not_found");
+  });
+
+  it("fails already_decided once the proposal is decided", async () => {
+    const id = await propose();
+    await decideProposal(tenv.DB, id, {
+      decision: "reject",
+      decided_by: "owner@cardex.dev",
+      note: "no",
+    });
+    const res = await amendProposal(tenv.DB, id, {
+      ...base,
+      summary: "too late",
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBe("already_decided");
+  });
+
+  it("fails already_decided while an approve claim is held", async () => {
+    const id = await propose();
+    await tenv.DB.prepare(
+      "UPDATE proposals SET status = 'approved' WHERE id = ?",
+    )
+      .bind(id)
+      .run();
+    const res = await amendProposal(tenv.DB, id, base);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBe("already_decided");
+  });
+
+  it("returns not_found for a proposal outside the maintainer identity", async () => {
+    const res = await amendProposal(tenv.DB, "prop_seed_001", base, "maintainer");
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBe("not_found");
+  });
+});
+
+describe("withdrawProposal", () => {
+  const propose = async () => {
+    const res = await proposeChange(tenv.DB, {
+      summary: "DBS quota raised to 15,000",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "update" as const,
+          table: "terms",
+          id: "term_dbs_quota",
+          set: { quota_n: 15000 },
+        },
+      ],
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) throw new Error("setup failed");
+    return res.proposal_id;
+  };
+
+  it("marks a pending proposal rejected under the maintainer identity", async () => {
+    const id = await propose();
+    const res = await withdrawProposal(tenv.DB, id, {});
+    expect(res.ok).toBe(true);
+
+    const view = await getProposal(tenv.DB, id);
+    expect(view.ok).toBe(true);
+    if (!view.ok) return;
+    expect(view.proposal).toMatchObject({
+      status: "rejected",
+      decided_by: "maintainer",
+      decision_note: "withdrawn",
+      decided_at: expect.any(String),
+    });
+  });
+
+  it("records the maintainer's note when given", async () => {
+    const id = await propose();
+    const res = await withdrawProposal(tenv.DB, id, {
+      note: "wrong issuer — resubmitting",
+    });
+    expect(res.ok).toBe(true);
+    const view = await getProposal(tenv.DB, id);
+    if (!view.ok) return;
+    expect(view.proposal).toMatchObject({
+      decision_note: "wrong issuer — resubmitting",
+    });
+  });
+
+  it("returns not_found for an unknown id", async () => {
+    const res = await withdrawProposal(tenv.DB, "prop_ghost", {});
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBe("not_found");
+  });
+
+  it("fails already_decided on a decided proposal", async () => {
+    const id = await propose();
+    await decideProposal(tenv.DB, id, {
+      decision: "reject",
+      decided_by: "owner@cardex.dev",
+      note: "no",
+    });
+    const res = await withdrawProposal(tenv.DB, id, {});
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBe("already_decided");
+  });
+
+  it("fails already_decided while an approve claim is held", async () => {
+    const id = await propose();
+    await tenv.DB.prepare(
+      "UPDATE proposals SET status = 'approved' WHERE id = ?",
+    )
+      .bind(id)
+      .run();
+    const res = await withdrawProposal(tenv.DB, id, {});
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBe("already_decided");
+  });
+
+  it("returns not_found for a proposal outside the maintainer identity", async () => {
+    const res = await withdrawProposal(
+      tenv.DB,
+      "prop_seed_001",
+      {},
+      "maintainer",
+    );
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBe("not_found");
+  });
+
+  it("rejects a note over the free-text bound", async () => {
+    const id = await propose();
+    const res = await withdrawProposal(tenv.DB, id, {
+      note: "n".repeat(501),
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBe("invalid_proposal");
+  });
+
+  it("frees the pending-queue slot so a new proposal can land", async () => {
+    const id = await propose();
+    const pending = await tenv.DB
+      .prepare(`SELECT COUNT(*) AS n FROM proposals WHERE status = 'pending'`)
+      .first<{ n: number }>();
+    const fillers = 100 - (pending?.n ?? 0);
+    await tenv.DB.prepare(
+      `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ?1)
+       INSERT INTO proposals (id, proposed_by, summary, evidence_url, patches, status, created_at)
+       SELECT 'prop_fill_' || x, 'grokbot', 's', 'https://e/x', '[]', 'pending', ?2 FROM c`,
+    )
+      .bind(fillers, new Date().toISOString())
+      .run();
+    const res = await withdrawProposal(tenv.DB, id, {});
+    expect(res.ok).toBe(true);
+    const next = await proposeChange(tenv.DB, {
+      summary: "queue has room again",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "update" as const,
+          table: "terms",
+          id: "term_dbs_quota",
+          set: { quota_n: 15000 },
+        },
+      ],
+    });
+    expect(next.ok).toBe(true);
   });
 });
