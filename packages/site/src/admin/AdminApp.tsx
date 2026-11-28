@@ -68,6 +68,8 @@ interface DecideRes {
 
 type Tab = "queue" | "history" | "reports";
 
+const HISTORY_STATUSES = ["applied", "rejected", "approved"] as const;
+
 async function api<T>(path: string, opts?: unknown): Promise<T> {
   const res = await fetch(
     "/admin/api" + path,
@@ -125,6 +127,18 @@ function evidenceLink(url?: string) {
       link ↗
     </a>
   );
+}
+
+const MAINTAINER_IDENTITY = "maintainer";
+
+type DecidedFields = Pick<ProposalRow, "status" | "decided_by">;
+
+function isWithdrawn(p: DecidedFields) {
+  return p.status === "rejected" && p.decided_by === MAINTAINER_IDENTITY;
+}
+
+function statusLabel(p: DecidedFields) {
+  return isWithdrawn(p) ? "withdrawn" : p.status;
 }
 
 function chip(status: string) {
@@ -232,28 +246,38 @@ export default function AdminApp() {
     const meRes = await api<MeRes>("/me");
     setMe(meRes.email || "?");
     setPinRequired(!!meRes.pin_required);
-    const [pending, applied, reportsRes] = await Promise.all([
-      api<ProposalsRes>("/proposals?status=pending"),
-      api<ProposalsRes>("/proposals?status=applied"),
+    const [pending, decidedLists, reportsRes] = await Promise.all([
+      api<ProposalsRes>("/proposals?status=pending&limit=100"),
+      Promise.all(
+        HISTORY_STATUSES.map((s) =>
+          api<ProposalsRes>(`/proposals?status=${s}&limit=100`),
+        ),
+      ),
       api<ReportsRes>("/reports"),
     ]);
-    const rejected = await api<ProposalsRes>("/proposals?status=rejected");
     setQueue(pending.proposals || []);
     setDecided(
-      [...(applied.proposals || []), ...(rejected.proposals || [])].sort(
-        (a, b) => (b.decided_at || "").localeCompare(a.decided_at || ""),
-      ),
+      decidedLists
+        .flatMap((r) => r.proposals ?? [])
+        .sort((a, b) => (b.decided_at || "").localeCompare(a.decided_at || "")),
     );
     setReports(reportsRes.reports || []);
     setReportsTotal(reportsRes.total ?? 0);
   }
 
+  async function fetchProposal(id: string) {
+    const res = await api<DetailRes>(
+      "/proposals/" + encodeURIComponent(id),
+    );
+    return res.ok ? res.proposal : undefined;
+  }
+
   async function openDetail(id: string) {
     setDetailBusy(true);
     setDetail(null);
-    const res = await api<DetailRes>("/proposals/" + encodeURIComponent(id));
+    const fresh = await fetchProposal(id);
     setDetailBusy(false);
-    setDetail(res.ok && res.proposal ? res.proposal : null);
+    setDetail(fresh ?? null);
   }
 
   function showToast(msg: string) {
@@ -269,7 +293,15 @@ export default function AdminApp() {
       { decision, note, pin },
     );
     if (!res.ok) {
+      setConfirm(null);
       showToast("Failed: " + (res.detail || res.error || "unknown"));
+      const fresh = await fetchProposal(detail.id);
+      if (fresh && fresh.status === "pending") {
+        setDetail(fresh);
+      } else {
+        setDetail(null);
+        await refresh();
+      }
       return;
     }
     setConfirm(null);
@@ -326,7 +358,12 @@ export default function AdminApp() {
           {decidedList ? fmtTs(p.decided_at) : fmtAge(p.created_at)}
         </td>
         <td>
-          {chip(p.status)}
+          {chip(statusLabel(p))}
+          {decidedList && p.decided_by ? (
+            <div class="faint" style="margin-top:4px">
+              by {p.decided_by}
+            </div>
+          ) : null}
           {p.decision_note ? (
             <div class="faint" style="margin-top:4px">
               {p.decision_note}
@@ -357,21 +394,24 @@ export default function AdminApp() {
     );
   }
 
-  // Owner-only export: the Access session already authenticated the fetch,
-  // so the download pages through the same /reports endpoint until the
-  // queue is exhausted — no new endpoint, no extra credential. Keyset
-  // paging keeps the export stable if a report lands mid-download.
+  function reportsCursor(last: Report | undefined, offset: number) {
+    if (!last) return "";
+    if (last.reported_at) {
+      return (
+        `&before=${encodeURIComponent(last.reported_at)}` +
+        `&before_id=${encodeURIComponent(last.id)}`
+      );
+    }
+    return `&offset=${offset}`;
+  }
+
   async function fetchAllReports(): Promise<Report[]> {
     const all: Report[] = [];
     for (;;) {
       const last = all[all.length - 1];
-      const cursor = last?.reported_at
-        ? `&before=${encodeURIComponent(last.reported_at)}` +
-          `&before_id=${encodeURIComponent(last.id)}`
-        : last
-          ? `&offset=${all.length}`
-          : "";
-      const res = await api<ReportsRes>(`/reports?limit=100${cursor}`);
+      const res = await api<ReportsRes>(
+        `/reports?limit=100${reportsCursor(last, all.length)}`,
+      );
       const batch = res.reports ?? [];
       all.push(...batch);
       if (batch.length < 100) break;
@@ -450,13 +490,25 @@ export default function AdminApp() {
     setConfirm({ id: detail.id, patches: detail.patches.length });
   }
 
-  function onConfirmApply() {
+  async function onConfirmApply() {
+    if (!detail) return;
     const note = noteRef.current ? noteRef.current.value.trim() : "";
-    void decide(
-      "approve",
-      note || undefined,
-      pinRef.current ? pinRef.current.value : undefined,
-    );
+    const pin = pinRef.current ? pinRef.current.value : undefined;
+    const fresh = await fetchProposal(detail.id);
+    if (!fresh || fresh.status !== "pending") {
+      setConfirm(null);
+      setDetail(null);
+      showToast("No longer pending — queue refreshed");
+      await refresh();
+      return;
+    }
+    if (JSON.stringify(fresh) !== JSON.stringify(detail)) {
+      setConfirm(null);
+      setDetail(fresh);
+      showToast("Proposal or target data changed — review again");
+      return;
+    }
+    void decide("approve", note || undefined, pin);
   }
 
   function detailView() {
@@ -471,14 +523,19 @@ export default function AdminApp() {
         </button>
         <div class="card">
           <div class="faint mono" style="margin-bottom:6px">
-            {p.id} {chip(p.status)} by {p.proposed_by} · {fmtAge(p.created_at)}
+            {p.id} {chip(statusLabel(p))} by {p.proposed_by} ·{" "}
+            {fmtAge(p.created_at)}
           </div>
           <div class="page-title" style="font-size:16px">
             {p.summary}
           </div>
           {p.decided_by ? (
             <p class="muted" style="margin:10px 0 0">
-              Decided by {p.decided_by} at {fmtTs(p.decided_at)}
+              {isWithdrawn(p) ? "Withdrawn by " : "Decided by "}
+              {p.decided_by} at {fmtTs(p.decided_at)}
+              {p.status === "approved"
+                ? " — patches never applied (wedged claim)"
+                : ""}
               {p.decision_note ? " — " + p.decision_note : ""}
             </p>
           ) : null}
@@ -540,7 +597,8 @@ export default function AdminApp() {
         <h2 class="page-title">Pending proposals</h2>
         <p class="page-sub">
           Submitted via /maintainer — approve applies the patches to D1 in one
-          transaction.
+          transaction. The maintainer can still amend or withdraw a proposal
+          while it's pending.
         </p>
         {listTable(queue, false)}
       </>
