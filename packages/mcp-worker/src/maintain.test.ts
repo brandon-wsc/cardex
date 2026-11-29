@@ -1666,6 +1666,61 @@ describe("decideProposal index dirty marks", () => {
     // A rolled-back facts write leaves no dirty marks to reconcile.
     expect(await dirtyIds()).toEqual([]);
   });
+
+  it("sweeps the clause_family row when an applied patch deletes a term", async () => {
+    // clause_family carries no FK on purpose (ADR 0026): the mapping is
+    // derived state, swept by the rebuild that runs after each apply.
+    const proposed = await proposeChange(tenv.DB, {
+      summary: "add a temporary term",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "insert" as const,
+          table: "terms",
+          id: "term_prop_tmp",
+          set: {
+            card_id: "card_dbs",
+            kind: "cap",
+            text: "Illustrative temporary cap term.",
+          },
+        },
+      ],
+    });
+    expect(proposed.ok).toBe(true);
+    if (!proposed.ok) return;
+    const applied = await decideProposal(tenv.DB, proposed.proposal_id, {
+      decision: "approve",
+      decided_by: "owner@cardex.dev",
+    });
+    expect(applied.ok).toBe(true);
+    const mapped = await tenv.DB
+      .prepare(
+        "SELECT family_id FROM clause_family WHERE term_id = 'term_prop_tmp'",
+      )
+      .all<{ family_id: string }>();
+    expect(mapped.results).toHaveLength(1);
+
+    const drop = await proposeChange(tenv.DB, {
+      summary: "drop the temporary term",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        { op: "delete" as const, table: "terms", id: "term_prop_tmp" },
+      ],
+    });
+    expect(drop.ok).toBe(true);
+    if (!drop.ok) return;
+    const res = await decideProposal(tenv.DB, drop.proposal_id, {
+      decision: "approve",
+      decided_by: "owner@cardex.dev",
+    });
+    expect(res.ok).toBe(true);
+    const orphan = await tenv.DB
+      .prepare(
+        "SELECT family_id FROM clause_family WHERE term_id = 'term_prop_tmp'",
+      )
+      .all<{ family_id: string }>();
+    expect(orphan.results).toHaveLength(0);
+  });
 });
 
 describe("amendProposal", () => {

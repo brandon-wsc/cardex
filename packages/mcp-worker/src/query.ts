@@ -276,7 +276,7 @@ function checkAsOf(
 }
 
 // A record is active when its window contains the date; NULL means open-ended.
-function windowContains(column: string): string {
+export function windowContains(column: string): string {
   return `(${column}_from IS NULL OR ${column}_from <= ?) AND (${column}_to IS NULL OR ${column}_to >= ?)`;
 }
 

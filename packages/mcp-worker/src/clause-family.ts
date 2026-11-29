@@ -1,3 +1,5 @@
+import { windowContains } from "./query.js";
+
 function toWords(s: string): string[] {
   return s
     .toLowerCase()
@@ -175,8 +177,7 @@ export async function rebuildClauseFamilies(
         `t.${GATE_FIELDS.join(", t.")}, ` +
         `c.name AS card_name FROM terms t ` +
         `JOIN cards c ON c.id = t.card_id ` +
-        `WHERE (t.effective_from IS NULL OR t.effective_from <= ?) AND ` +
-        `(t.effective_to IS NULL OR t.effective_to >= ?) ORDER BY t.id`,
+        `WHERE ${windowContains("t.effective")} ORDER BY t.id`,
     )
     .bind(asOf, asOf)
     .all<FamilyTerm>();
