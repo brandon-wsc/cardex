@@ -71,14 +71,6 @@ function gateKey(row: FamilyTerm): string {
   ]);
 }
 
-function gatePasses(
-  a: FamilyTerm,
-  b: FamilyTerm,
-  keys: Map<string, string>,
-): boolean {
-  return a.card_id !== b.card_id && keys.get(a.id) === keys.get(b.id);
-}
-
 interface UnionFind {
   parent: Map<string, string>;
   find(x: string): string;
@@ -106,11 +98,10 @@ function tryUnion(
   uf: UnionFind,
   tokens: Map<string, Set<string>>,
   componentCards: Map<string, Set<string>>,
-  keys: Map<string, string>,
 ): void {
   if (
     jaccard(tokens.get(a.id)!, tokens.get(b.id)!) < FAMILY_JACCARD ||
-    !gatePasses(a, b, keys)
+    a.card_id === b.card_id
   ) {
     return;
   }
@@ -160,7 +151,7 @@ export function clauseFamilies(rows: FamilyTerm[]): ClauseFamilyIndex {
   for (const bucket of buckets.values()) {
     for (let i = 0; i < bucket.length; i++) {
       for (let j = i + 1; j < bucket.length; j++) {
-        tryUnion(bucket[i], bucket[j], uf, tokens, componentCards, keys);
+        tryUnion(bucket[i], bucket[j], uf, tokens, componentCards);
       }
     }
   }

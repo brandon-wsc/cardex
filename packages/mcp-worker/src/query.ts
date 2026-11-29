@@ -306,6 +306,12 @@ function inJsonList(column: string): string {
   return `${column} IN (SELECT value FROM json_each(?))`;
 }
 
+function pushMapped<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+  const list = map.get(key) ?? [];
+  list.push(value);
+  map.set(key, list);
+}
+
 async function groupRefsByOwner(
   db: D1Database,
   table: "rate_tags" | "rate_terms" | "alias_tags" | "alias_cards" | "term_merchants",
@@ -323,9 +329,7 @@ async function groupRefsByOwner(
     .bind(JSON.stringify(ownerIds))
     .all<{ owner_id: string; ref_id: string }>();
   for (const row of results) {
-    const list = grouped.get(row.owner_id) ?? [];
-    list.push(row.ref_id);
-    grouped.set(row.owner_id, list);
+    pushMapped(grouped, row.owner_id, row.ref_id);
   }
   return grouped;
 }
@@ -490,15 +494,11 @@ export async function lookupRates(
   };
 }
 
-// The get_card payload minus its envelope — search_cards detail "cards"
-// returns the same shape per hit (ADR 0024).
-async function cardBundle(db: D1Database, card: CardRow) {
-  return (await cardBundles(db, [card])).get(card.id)!;
-}
-
-// Rates and fees for a card set in one batch — fees come back regardless
-// of their effective window: the payload is an audit fetch, and no row at
-// all is the explicit "not researched" answer (ADR 0012).
+// Rates and fees for a card set in one batch — the get_card payload minus
+// its envelope, which search_cards detail "cards" returns per hit
+// (ADR 0024). Fees come back regardless of their effective window: the
+// payload is an audit fetch, and no row at all is the explicit
+// "not researched" answer (ADR 0012).
 async function cardBundles(db: D1Database, cards: CardRow[]) {
   const jsonIds = JSON.stringify(cards.map((card) => card.id));
   const [rateRes, feeRes] = await db.batch([
@@ -522,21 +522,17 @@ async function cardBundles(db: D1Database, cards: CardRow[]) {
   );
   const ratesByCard = new Map<string, typeof rates>();
   for (const rate of rates) {
-    const list = ratesByCard.get(rate.card_id) ?? [];
-    list.push(rate);
-    ratesByCard.set(rate.card_id, list);
+    pushMapped(ratesByCard, rate.card_id, rate);
   }
   const feesByCard = new Map<
     string,
     (FeeRow & { illustrative: boolean })[]
   >();
   for (const fee of feeRes.results as FeeRow[]) {
-    const list = feesByCard.get(fee.card_id) ?? [];
-    list.push({
+    pushMapped(feesByCard, fee.card_id, {
       ...fee,
       illustrative: isIllustrative(fee.source_url, fee.last_verified_at),
     });
-    feesByCard.set(fee.card_id, list);
   }
   return new Map(
     cards.map((card) => {
@@ -562,7 +558,7 @@ export async function getCard(db: D1Database, id: string) {
     .first<CardRow>();
   if (!card) return fail("not_found", id, seed);
 
-  const bundle = await cardBundle(db, card);
+  const bundle = (await cardBundles(db, [card])).get(card.id)!;
   return {
     ok: true as const,
     provenance: provenanceFor([...bundle.rates, ...bundle.fees]),
@@ -1006,9 +1002,7 @@ function evidenceByCard(
   for (const id of termOrder) {
     const cardId = cardByTerm.get(id);
     if (!cardId) continue;
-    const ids = evidence.get(cardId) ?? [];
-    ids.push(id);
-    evidence.set(cardId, ids);
+    pushMapped(evidence, cardId, id);
   }
   return evidence;
 }
