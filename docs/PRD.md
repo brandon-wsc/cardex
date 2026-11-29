@@ -183,7 +183,7 @@ A cleared exclusion is the caller saying "this does not apply", not Cardex decid
 | Unknown tag ids on score | `ok: true`, `unknown_tag_ids` lists them; all-unknown → empty `candidates` |
 | Alias matches nothing | `ok: true`, `matches: []` |
 | `search_terms` with an empty `query` | `ok: false`, `error: "invalid_query"` |
-| `search_terms` retrieval unconfigured or the embed/index call fails | `ok: false`, `error: "search_unavailable"` — never a silent lexical fallback |
+| `search_terms` retrieval unconfigured or the embed/index/hydration call fails | `ok: false`, `error: "search_unavailable"` — never a silent lexical fallback |
 | `search_terms` lexical arm missing, empty, or erroring | `ok: true` — dense-only answer, degradation logged ([ADR 0018](adr/0018-search-terms-lexical-arm.md)) |
 | `search_terms` expansion lookup missing or erroring | `ok: true` — raw-query answer, degradation logged ([ADR 0023](adr/0023-search-terms-query-expansion.md)) |
 | Candidate nominated only by the lexical arm | Returned with `similarity: null`; dropped outright when `min_similarity` is set |

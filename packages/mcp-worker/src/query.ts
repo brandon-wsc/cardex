@@ -884,12 +884,18 @@ export async function searchTerms(
           // eslint-disable-next-line cardex/money-math -- cosine similarity, not money
           (id) => (ranked.scoreById.get(id) ?? 0) >= minSimilarity,
         );
-  const { surviving, droppedIds } = await hydrateTerms(
-    db,
-    order,
-    input.card_id,
-    asOf,
-  );
+  let surviving: HydratedTerm[];
+  let droppedIds: string[];
+  try {
+    ({ surviving, droppedIds } = await hydrateTerms(
+      db,
+      order,
+      input.card_id,
+      asOf,
+    ));
+  } catch {
+    return fail("search_unavailable", "hydration failed", seed);
+  }
 
   const { representatives, siblingIds } = await groupByClauseFamily(
     db,
