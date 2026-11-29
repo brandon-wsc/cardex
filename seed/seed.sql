@@ -8,6 +8,7 @@ DELETE FROM alias_tags;
 DELETE FROM alias_cards;
 DELETE FROM aliases;
 DELETE FROM term_merchants;
+DELETE FROM clause_family;
 DELETE FROM terms;
 DELETE FROM rates;
 DELETE FROM tags;
@@ -18,6 +19,7 @@ DELETE FROM proposals;
 DELETE FROM meta;
 DELETE FROM search_index_dirty;
 DELETE FROM search_glosses;
+DELETE FROM derived_state;
 
 PRAGMA defer_foreign_keys=TRUE;
 INSERT INTO "cards" ("id","name","issuer","network") VALUES('card_hsbc_red','HSBC Red Credit Card','HSBC','visa');

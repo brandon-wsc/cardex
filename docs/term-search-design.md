@@ -1,6 +1,6 @@
 # Term search — current design (visual companion)
 
-> **Status:** Experimental, live in prod. This file only *draws* [ADR 0014](adr/0014-semantic-term-search.md) — the ADR and [PRD](PRD.md) are the contract; if anything here disagrees, they win.
+> **Status:** Experimental, live in prod. This file *draws* the `search_terms` ADR chain — [0014](adr/0014-semantic-term-search.md), [0015](adr/0015-term-index-sync.md), [0018](adr/0018-search-terms-lexical-arm.md), [0019](adr/0019-search-terms-clause-family.md), [0020](adr/0020-search-terms-gated-clause-family.md), [0023](adr/0023-search-terms-query-expansion.md), [0025](adr/0025-search-terms-drop-rerank.md), [0026](adr/0026-materialized-clause-family.md), [0027](adr/0027-fts-rebuild-skip.md), with [0024](adr/0024-card-discovery.md) for the shared index's card docs — the ADRs and [PRD](PRD.md) are the contract; if anything here disagrees, they win.
 > Verified against `cardex.brandonhk.com/mcp` on 2026-11-16.
 
 ## 1. Big picture
@@ -72,10 +72,9 @@ sequenceDiagram
     S->>DB: SELECT * FROM terms WHERE id IN (order)<br/>AND effective window ∋ as_of AND card_id = ?
     DB-->>S: surviving rows (fused order preserved)
     Note over S: ids with no surviving row → dropped_ids<br/>revalidation can only shrink, never grow
-    S->>AI: rerank(expanded query, surviving docs)<br/>(not configured / error → fused order, logged)
-    Note over S: clause-family grouping (ADR 0019/0020) —<br/>one representative per family, earliest in the<br/>reranked order; families need signature-token<br/>overlap AND identical fact columns + text numbers
-    S->>DB: active terms' fields → sibling_term_ids<br/>(corpus-wide, gated families)
-    S-->>Q: detail "terms" → full term rows + similarity + sibling_term_ids<br/>detail "candidates" → {term_id, card_id, kind, similarity,<br/>sibling_term_ids}<br/>always: total (family count), dropped_ids, provenance
+    Note over S: clause-family grouping (ADR 0019/0020, materialized 0026) —<br/>one representative per family, earliest in the<br/>fused order; the clause_family table holds the current<br/>partition, rebuilt on apply + reconcile
+    S->>DB: family members joined to active terms → sibling_term_ids<br/>(corpus-wide within the current partition)
+    S-->>Q: detail "terms" → full term rows + similarity + sibling_term_ids<br/>detail "candidates" → {term_id, card_id, kind, similarity,<br/>sibling_term_ids}<br/>always: total (surviving-family count — more families may exist<br/>than the page shows; enumeration queries should raise limit, up to total),<br/>dropped_ids, provenance
 ```
 
 ## 3. Index build — offline script
@@ -91,9 +90,9 @@ flowchart TD
     DOC --> EMB{--provider}
     EMB -->|default, free| OL[Ollama bge-m3:567m-fp16]
     EMB -->|env creds| CF[Workers AI bge-m3]
-    OL & CF --> ND["terms-vectors.ndjson<br/>{id: term_id, values, metadata:<br/>card_id, kind, effective_from/to, embed_hash}"]
+    OL & CF --> ND["terms-vectors.ndjson<br/>{id: term_id, values, metadata:<br/>doc_kind, card_id, kind, effective_from/to, embed_hash}"]
     ND --> UP[/"wrangler vectorize upsert<br/>cardex-terms --file"/]
-    ND -.->|"--check-stale"| DIFF[list-vectors ids<br/>− live term ids]
+    ND -.->|"--check-stale"| DIFF[list-vectors ids<br/>− live term + card ids]
     DIFF --> DEL[/"wrangler vectorize<br/>delete-vectors --ids"/]
 ```
 
@@ -116,9 +115,8 @@ Metadata is for diffing and debugging — `returnMetadata:"none"` at query time 
 | Bindings missing / embed or index error | `{ok:false, "search_unavailable"}` + `isError` |
 | `terms_fts` missing, empty, or erroring | `ok` dense-only answer; degradation logged, never silent |
 | `search_glosses`/alias lookup missing or erroring | `ok` answer on the raw query; degradation logged, never silent |
-| Reranker not configured or erroring | `ok` answer in fused order; degradation logged, never silent |
 | Candidate nominated only by the lexical arm | returned with `similarity: null`; dropped when `min_similarity` is set |
-| Several candidates in one clause family | reranked-earliest member represents it; the rest list as `sibling_term_ids`, never dropped |
+| Several candidates in one clause family | fused-earliest member represents it; the rest list as `sibling_term_ids`, never dropped |
 | Stale pointer (term deleted, expired, another card's) | id lands in `dropped_ids` |
 | New term approved but not yet indexed | absent — the index cannot invent it |
 | Empty index | `ok` page, `total: 0` |

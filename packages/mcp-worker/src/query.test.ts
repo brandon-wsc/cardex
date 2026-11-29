@@ -4,6 +4,7 @@ import type { D1Migration } from "@cloudflare/vitest-plugin";
 import fc from "fast-check";
 import { ISSUER_ALIASES, NETWORK_ALIASES } from "./aliases";
 import { listReports } from "./maintain";
+import { rebuildClauseFamilies } from "./clause-family";
 import { rebuildTermsFts } from "./term-fts";
 import {
   applyLimit,
@@ -54,7 +55,6 @@ describe("lookup_rates", () => {
     const ids = res.records.map((r) => r.rate_id);
     expect(ids).toContain("rate_hsbc_dining");
     expect(ids).toContain("rate_aeon_dining");
-    // A page under max limit is the whole match set — total counts it all.
     expect(res.records).toHaveLength(res.total);
   });
 
@@ -121,6 +121,18 @@ describe("lookup_rates", () => {
     expect(res.records).toHaveLength(1);
     expect(res.total).toBe(full.records.length);
     expect(res.total).toBe(full.total);
+  });
+
+  it("binds a card_ids filter wider than D1's 100-bind cap", async () => {
+    const cardIds = [
+      "card_hsbc_red",
+      ...Array.from({ length: 150 }, (_, i) => `card_pad_${i}`),
+    ];
+    const res = await lookupRates(tenv.DB, { card_ids: cardIds, limit: 100 });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.records.length).toBeGreaterThan(0);
+    expect(res.records.every((r) => r.card_id === "card_hsbc_red")).toBe(true);
   });
 });
 
@@ -201,6 +213,35 @@ describe("get_card", () => {
     // The expired 2025 schedule still returns: get_card is an audit fetch.
     expect(res.fees[0].effective_to).toBe("2025-12-31");
   });
+
+  it("hydrates rate refs wider than D1's 100-bind cap", async () => {
+    const rateRows = [];
+    const tagRows = [];
+    for (let i = 0; i < 110; i++) {
+      rateRows.push(
+        `('rate_bulk_${i}', 'card_hsbc_red', 'rebate_percent', 1, 'percent', ` +
+          `'https://example.invalid/cardex-seed/bulk', '2026-10-01', ` +
+          `'2026-01-01', NULL)`,
+      );
+      tagRows.push(`('rate_bulk_${i}', 'dining')`);
+    }
+    await tenv.DB.batch([
+      tenv.DB.prepare(
+        "INSERT INTO rates (id, card_id, kind, value, unit, source_url, " +
+          `last_verified_at, effective_from, effective_to) VALUES ${rateRows.join(",")}`,
+      ),
+      tenv.DB.prepare(
+        `INSERT INTO rate_tags (rate_id, tag_id) VALUES ${tagRows.join(",")}`,
+      ),
+    ]);
+    const res = await getCard(tenv.DB, "card_hsbc_red");
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.rates).toHaveLength(112);
+    expect(
+      res.rates.filter((r) => r.tag_ids.includes("dining")),
+    ).toHaveLength(111);
+  });
 });
 
 describe("get_term", () => {
@@ -278,6 +319,29 @@ describe("search_terms", () => {
     expect(res.total).toBe(1);
   });
 
+  it("hydrates a candidate list wider than D1's 100-bind cap", async () => {
+    const rows = [];
+    const hits = [];
+    for (let i = 0; i < 100; i++) {
+      const id = `term_bulk_${String(i).padStart(3, "0")}`;
+      rows.push(`('${id}', 'card_hsbc_red', 'cap', 'bulk term ${i}')`);
+      hits.push({ id, score: 0.9 - i * 0.001 });
+    }
+    await tenv.DB.prepare(
+      `INSERT INTO terms (id, card_id, kind, text) VALUES ${rows.join(",")}`,
+    ).run();
+    const res = await searchTerms(tenv.DB, denseDeps(hits), {
+      query: "zzznomatch",
+      detail: "candidates",
+      limit: 100,
+      as_of: "2026-11-01",
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok || !("candidates" in res)) return;
+    expect(res.candidates).toHaveLength(100);
+    expect(res.total).toBe(100);
+  });
+
   it("rejects an out-of-range min_similarity with invalid_query", async () => {
     for (const min_similarity of [-0.1, 1.5]) {
       const res = await searchTerms(tenv.DB, denseDeps([]), {
@@ -302,7 +366,6 @@ describe("search_terms", () => {
     expect(res.ok).toBe(true);
     if (!res.ok || !("records" in res)) return;
     expect(res.records.map((r) => r.id)).toEqual(["term_hsbc_octopus"]);
-    // The expired term and the id D1 never heard of both surface as dropped.
     expect(res.dropped_ids).toEqual(["term_citi_expired_cap", "term_ghost"]);
     expect(res.total).toBe(1);
   });
@@ -511,6 +574,9 @@ describe("search_terms", () => {
       )
       .run();
 
+  const rebuildFamilies = () =>
+    rebuildClauseFamilies(tenv.DB, "2026-11-01");
+
   const seedClauseFamily = async () => {
     await insertFamilyTerm("term_fam_alpha", "card_hsbc_red",
       "Cross-border fee of 1% on HKD spend outside Hong Kong.");
@@ -520,6 +586,7 @@ describe("search_terms", () => {
       "HKD spend outside Hong Kong attracts a 1% cross-border fee.");
     await insertFamilyTerm("term_fam_expired", "card_aeon",
       "Cross-border fee of 1% on HKD spend outside Hong Kong.", true);
+    await rebuildFamilies();
   };
 
   it("returns one representative per clause family", async () => {
@@ -590,6 +657,7 @@ describe("search_terms", () => {
       "Cross-border fee of 1% on HKD spend outside Hong Kong.");
     await insertFamilyTerm("term_fam_beta", "card_citi_cash",
       "A 1% cross-border fee applies to HKD spend outside Hong Kong.");
+    await rebuildFamilies();
     const res = await searchTerms(
       tenv.DB,
       denseDeps([
@@ -610,6 +678,7 @@ describe("search_terms", () => {
       "Cross-border fee of 1% on HKD spend outside Hong Kong.");
     await insertFamilyTerm("term_fam_delta", "card_citi_cash",
       "Cross-border fee of 2% on HKD spend outside Hong Kong.");
+    await rebuildFamilies();
     const res = await searchTerms(
       tenv.DB,
       denseDeps([
@@ -636,6 +705,7 @@ describe("search_terms", () => {
     await insertFamilyTerm("term_fam_delta", "card_citi_cash",
       "Illustrative rebate cap of HK$300 per month.",
       false, { kind: "cap", cap_hkd: 300, period: "calendar_month" });
+    await rebuildFamilies();
     const res = await searchTerms(
       tenv.DB,
       denseDeps([
@@ -660,6 +730,7 @@ describe("search_terms", () => {
       "Cross-border fee of 1% on HKD spend outside Hong Kong.");
     await insertFamilyTerm("term_fam_delta", "card_hsbc_red",
       "A 1% cross-border fee applies to HKD spend outside Hong Kong.");
+    await rebuildFamilies();
     const res = await searchTerms(
       tenv.DB,
       denseDeps([
@@ -679,7 +750,96 @@ describe("search_terms", () => {
     expect(res.total).toBe(2);
   });
 
-  it("honors limit over surviving rows and reports the pre-limit total", async () => {
+  it("treats a term absent from clause_family as a singleton family", async () => {
+    await insertFamilyTerm("term_fam_alpha", "card_hsbc_red",
+      "Cross-border fee of 1% on HKD spend outside Hong Kong.");
+    await insertFamilyTerm("term_fam_beta", "card_citi_cash",
+      "A 1% cross-border fee applies to HKD spend outside Hong Kong.");
+    const res = await searchTerms(
+      tenv.DB,
+      denseDeps([
+        { id: "term_fam_alpha", score: 0.9 },
+        { id: "term_fam_beta", score: 0.85 },
+      ]),
+      { query: "cross-border fee", as_of: "2026-11-01" },
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok || !("records" in res)) return;
+    expect(res.records.map((r) => r.id)).toEqual([
+      "term_fam_alpha",
+      "term_fam_beta",
+    ]);
+    expect(res.records[0].sibling_term_ids).toEqual([]);
+    expect(res.records[1].sibling_term_ids).toEqual([]);
+    expect(res.total).toBe(2);
+  });
+
+  it("groups hits through the materialized mapping, not live clustering", async () => {
+    await insertFamilyTerm("term_fam_alpha", "card_hsbc_red",
+      "Cross-border fee of 1% on HKD spend outside Hong Kong.");
+    await insertFamilyTerm("term_fam_delta", "card_citi_cash",
+      "Cross-border fee of 2% on HKD spend outside Hong Kong.");
+    await tenv.DB.batch([
+      tenv.DB.prepare(
+        "INSERT INTO clause_family (term_id, family_id) " +
+          "VALUES ('term_fam_alpha', 'term_fam_alpha')",
+      ),
+      tenv.DB.prepare(
+        "INSERT INTO clause_family (term_id, family_id) " +
+          "VALUES ('term_fam_delta', 'term_fam_alpha')",
+      ),
+    ]);
+    const res = await searchTerms(
+      tenv.DB,
+      denseDeps([
+        { id: "term_fam_delta", score: 0.9 },
+        { id: "term_fam_alpha", score: 0.85 },
+      ]),
+      { query: "cross-border fee", as_of: "2026-11-01" },
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok || !("records" in res)) return;
+    expect(res.records.map((r) => r.id)).toEqual(["term_fam_delta"]);
+    expect(res.records[0].sibling_term_ids).toEqual(["term_fam_alpha"]);
+    expect(res.total).toBe(1);
+  });
+
+  it("rebuildClauseFamilies maps active terms to their family root", async () => {
+    await seedClauseFamily();
+    const { results } = await tenv.DB
+      .prepare(
+        "SELECT term_id, family_id FROM clause_family " +
+          "WHERE term_id LIKE 'term_fam_%' ORDER BY term_id",
+      )
+      .all<{ term_id: string; family_id: string }>();
+    const map = new Map(results.map((r) => [r.term_id, r.family_id]));
+    expect(map.get("term_fam_alpha")).toBe("term_fam_alpha");
+    expect(map.get("term_fam_beta")).toBe("term_fam_alpha");
+    expect(map.get("term_fam_gamma")).toBe("term_fam_alpha");
+    expect(map.has("term_fam_expired")).toBe(false);
+  });
+
+  it("rebuildClauseFamilies drops a term that expired since the last rebuild", async () => {
+    await seedClauseFamily();
+    await tenv.DB
+      .prepare(
+        "UPDATE terms SET effective_to = '2026-06-30' " +
+          "WHERE id = 'term_fam_gamma'",
+      )
+      .run();
+    await rebuildFamilies();
+    const { results } = await tenv.DB
+      .prepare(
+        "SELECT term_id, family_id FROM clause_family " +
+          "WHERE term_id LIKE 'term_fam_%' ORDER BY term_id",
+      )
+      .all<{ term_id: string; family_id: string }>();
+    const map = new Map(results.map((r) => [r.term_id, r.family_id]));
+    expect(map.has("term_fam_gamma")).toBe(false);
+    expect(map.get("term_fam_beta")).toBe("term_fam_alpha");
+  });
+
+  it("honors limit over family representatives and reports the pre-limit family total", async () => {
     const res = await searchTerms(
       tenv.DB,
       denseDeps([
@@ -695,86 +855,7 @@ describe("search_terms", () => {
     expect(res.total).toBe(3);
   });
 
-  it("reranks hydrated survivors into reranked order before grouping", async () => {
-    const res = await searchTerms(
-      tenv.DB,
-      denseDeps(
-        [
-          { id: "term_citi_super_cap", score: 0.9 },
-          { id: "term_hsbc_dining_cap", score: 0.8 },
-        ],
-        {
-          rerank: (_query, docs) =>
-            Promise.resolve(docs.map((_doc, i) => i)),
-        },
-      ),
-      { query: "rebate cap", as_of: "2026-11-01" },
-    );
-    expect(res.ok).toBe(true);
-    if (!res.ok || !("records" in res)) return;
-    expect(res.records.map((r) => r.id)).toEqual([
-      "term_hsbc_dining_cap",
-      "term_citi_super_cap",
-    ]);
-    // similarity stays the dense score — rerank only moves rows.
-    expect(res.records[0].similarity).toBe(0.8);
-    expect(res.records[1].similarity).toBe(0.9);
-  });
-
-  it("shows the reranker only rows that survived hydration", async () => {
-    const seenDocs: string[] = [];
-    const res = await searchTerms(
-      tenv.DB,
-      denseDeps(
-        [
-          { id: "term_ghost", score: 0.95 },
-          { id: "term_hsbc_octopus", score: 0.9 },
-          { id: "term_citi_super_cap", score: 0.8 },
-        ],
-        {
-          rerank: (_query, docs) => {
-            seenDocs.push(...docs);
-            return Promise.resolve(docs.map(() => 1));
-          },
-        },
-      ),
-      { query: "octopus top-up", as_of: "2026-11-01" },
-    );
-    expect(res.ok).toBe(true);
-    if (!res.ok) return;
-    // The stale pointer never reaches the reranker — reorder, not membership.
-    expect(seenDocs).toHaveLength(2);
-    expect(res.dropped_ids).toEqual(["term_ghost"]);
-  });
-
-  it("degrades to fused order with a logged error when rerank fails", async () => {
-    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-    const res = await searchTerms(
-      tenv.DB,
-      denseDeps(
-        [
-          { id: "term_citi_super_cap", score: 0.9 },
-          { id: "term_hsbc_dining_cap", score: 0.8 },
-        ],
-        { rerank: () => Promise.reject(new Error("reranker down")) },
-      ),
-      { query: "rebate cap", as_of: "2026-11-01" },
-    );
-    expect(res.ok).toBe(true);
-    expect(spy).toHaveBeenCalledWith(
-      "search_terms: rerank arm failed",
-      expect.any(Error),
-    );
-    spy.mockRestore();
-    if (!res.ok || !("records" in res)) return;
-    expect(res.records.map((r) => r.id)).toEqual([
-      "term_citi_super_cap",
-      "term_hsbc_dining_cap",
-    ]);
-  });
-
-  it("degrades to fused order with a logged error when rerank is unconfigured", async () => {
-    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+  it("groups hydrated survivors in fused order — no post-hydration reorder stage", async () => {
     const res = await searchTerms(
       tenv.DB,
       denseDeps([
@@ -784,14 +865,31 @@ describe("search_terms", () => {
       { query: "rebate cap", as_of: "2026-11-01" },
     );
     expect(res.ok).toBe(true);
-    expect(spy).toHaveBeenCalledWith(
-      "search_terms: rerank arm not configured — fused order",
-    );
-    spy.mockRestore();
     if (!res.ok || !("records" in res)) return;
     expect(res.records.map((r) => r.id)).toEqual([
       "term_citi_super_cap",
       "term_hsbc_dining_cap",
+    ]);
+    expect(res.records[0].similarity).toBe(0.9);
+    expect(res.records[1].similarity).toBe(0.8);
+  });
+
+  it("drops stale pointers at hydration before clause-family grouping", async () => {
+    const res = await searchTerms(
+      tenv.DB,
+      denseDeps([
+        { id: "term_ghost", score: 0.95 },
+        { id: "term_hsbc_octopus", score: 0.9 },
+        { id: "term_citi_super_cap", score: 0.8 },
+      ]),
+      { query: "octopus top-up", as_of: "2026-11-01" },
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok || !("records" in res)) return;
+    expect(res.dropped_ids).toEqual(["term_ghost"]);
+    expect(res.records.map((r) => r.id)).toEqual([
+      "term_hsbc_octopus",
+      "term_citi_super_cap",
     ]);
   });
 
@@ -870,29 +968,6 @@ describe("search_terms", () => {
           "(surface TEXT PRIMARY KEY, gloss TEXT NOT NULL)",
       );
     }
-  });
-
-  it("passes the expanded query to the reranker", async () => {
-    await tenv.DB.prepare(
-      "INSERT INTO search_glosses (surface, gloss) " +
-        "VALUES ('登記', 'register registration')",
-    ).run();
-    const rerank = vi.fn(() => Promise.resolve([0.5, 0.4]));
-    await searchTerms(
-      tenv.DB,
-      denseDeps(
-        [
-          { id: "term_hsbc_octopus", score: 0.8 },
-          { id: "term_citi_fx_fee", score: 0.7 },
-        ],
-        { rerank },
-      ),
-      { query: "要唔要事先登記", as_of: "2026-11-01" },
-    );
-    expect(rerank).toHaveBeenCalledWith(
-      expect.stringContaining("register"),
-      expect.any(Array),
-    );
   });
 
   it("ignores a curated surface shorter than two characters", async () => {

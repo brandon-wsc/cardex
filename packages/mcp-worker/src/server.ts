@@ -49,7 +49,6 @@ export function payload(value: object) {
 const limit = z.number().int().optional();
 
 export const TERM_SEARCH_MODEL = "@cf/baai/bge-m3";
-export const TERM_RERANK_MODEL = "@cf/baai/bge-reranker-base";
 
 // ADR 0014: wire the deployed bindings into the injected deps the query
 // layer uses — a missing binding (or a test calling with no deps) makes the
@@ -82,24 +81,6 @@ export function termSearchDeps(env: Env): TermSearchDeps | null {
         returnMetadata: "none",
       });
       return res.matches.map((match) => ({ id: match.id, score: match.score }));
-    },
-    // ADR 0021: cross-encoder scores query × candidate doc pairs; the
-    // response ids are indexes into the submitted contexts array.
-    rerank: async (query, docs) => {
-      const out = await ai.run(TERM_RERANK_MODEL, {
-        query,
-        contexts: docs.map((text) => ({ text })),
-      });
-      if (!("response" in out) || !Array.isArray(out.response)) {
-        throw new Error("bge-reranker-base returned no scores");
-      }
-      const byId = new Map<number, number>();
-      for (const r of out.response) {
-        if (r.id !== undefined && r.score !== undefined) {
-          byId.set(r.id, r.score);
-        }
-      }
-      return docs.map((_doc, i) => byId.get(i) ?? -Infinity);
     },
   };
 }
@@ -214,7 +195,7 @@ export function registerReadTools(
   server.registerTool(
     "search_terms",
     {
-      description: `EXPERIMENTAL — discovery of relevant terms by free-text query (e.g. 粵語 descriptions of a condition). Candidates come from vector search fused with a lexical arm — the query first gains English tokens from curated glosses and aliases — then revalidated against D1 and reranked by a cross-encoder. Surviving terms are grouped into clause families — one representative per family is returned; sibling_term_ids lists every other active same-family term corpus-wide for a get_term fan-out. detail "terms" (default) returns the terms, "candidates" returns compact {term_id, card_id, kind, similarity, sibling_term_ids} pointers for a get_term follow-up. similarity is the dense score — a raw retrieval signal, not a confidence measure; hits arriving via the lexical arm alone carry similarity: null. No calibrated cutoff exists, and low-scored hits may be plausible-sounding noise. min_similarity (0-1) is an optional caller-side floor on that score, not a relevance guarantee. A hit means "possibly relevant", never that the term applies to a spend; an empty answer means nothing survived revalidation. ${SEED_NOTE}`,
+      description: `EXPERIMENTAL — discovery of relevant terms by free-text query (e.g. 粵語 descriptions of a condition). Candidates come from vector search fused with a lexical arm — the query first gains English tokens from curated glosses and aliases — then revalidated against D1. Surviving terms are grouped into clause families — one representative per family is returned; sibling_term_ids lists every other active same-family term corpus-wide for a get_term fan-out. detail "terms" (default) returns the terms, "candidates" returns compact {term_id, card_id, kind, similarity, sibling_term_ids} pointers for a get_term follow-up. limit counts representatives and total counts the surviving families — total larger than the returned count means more families exist than the page shows; for enumeration-style questions (which cards carry a clause) a larger limit — up to total (limit itself clamps at 100) — covers more of them. similarity is the dense score — a raw retrieval signal, not a confidence measure; hits arriving via the lexical arm alone carry similarity: null. No calibrated cutoff exists, and low-scored hits may be plausible-sounding noise. min_similarity (0-1) is an optional caller-side floor on that score, not a relevance guarantee. A hit means "possibly relevant", never that the term applies to a spend; an empty answer means nothing survived revalidation. ${SEED_NOTE}`,
       inputSchema: strictInput({
         query: z.string(),
         card_id: z.string().optional(),

@@ -10,6 +10,7 @@ DELETE FROM alias_tags;
 DELETE FROM alias_cards;
 DELETE FROM aliases;
 DELETE FROM term_merchants;
+DELETE FROM clause_family;
 DELETE FROM terms;
 DELETE FROM rates;
 DELETE FROM tags;
@@ -19,6 +20,7 @@ DELETE FROM reports;
 DELETE FROM proposals;
 DELETE FROM meta;
 DELETE FROM search_index_dirty;
+DELETE FROM derived_state;
 DELETE FROM search_glosses;
 
 INSERT INTO meta (key, value) VALUES ('seed_as_of', '2026-11-01');

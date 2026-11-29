@@ -7,6 +7,7 @@ import {
   getProposal,
   listProposals,
   listReports,
+  rebuildDerivedState,
 } from "./maintain.js";
 import { buildMaintainerServer } from "./maintainer-server.js";
 import {
@@ -15,7 +16,6 @@ import {
   termIndexDeps,
   termSearchDeps,
 } from "./server.js";
-import { rebuildTermsFts } from "./term-fts.js";
 import { reconcileSearchIndex } from "./term-index-sync.js";
 import {
   beginUsage,
@@ -25,7 +25,7 @@ import {
   type ToolUsage,
 } from "./usage.js";
 
-// These four live in .dev.vars locally and are `wrangler secret put` in
+// These live in .dev.vars locally and are `wrangler secret put` in
 // prod, so generated Env types only see them when .dev.vars exists (CI has
 // none). Declared here as non-optional so the interface merge stays
 // identical whether or not wrangler emitted them; runtime guards below
@@ -77,7 +77,7 @@ const RATE = {
 // clients send neither and stay allowed (auth still applies).
 function portalFetchAllowed(request: Request, url: URL): boolean {
   const site = request.headers.get("Sec-Fetch-Site");
-  if (site !== null && site !== "same-origin" && site !== "same-site") {
+  if (site !== null && site !== "same-origin") {
     return false;
   }
   const origin = request.headers.get("Origin");
@@ -182,6 +182,13 @@ async function handleProposalGet(env: Env, id: string): Promise<Response> {
   return json(res, res.ok ? 200 : 404);
 }
 
+const numParam = (url: URL, key: string) => {
+  const raw = url.searchParams.get(key);
+  if (raw === null) return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.trunc(n) : undefined;
+};
+
 async function handleProposalRoutes(
   request: Request,
   env: Env,
@@ -196,6 +203,7 @@ async function handleProposalRoutes(
     return json(
       await listProposals(env.DB, {
         status: url.searchParams.get("status") ?? undefined,
+        limit: numParam(url, "limit"),
       }),
     );
   }
@@ -212,12 +220,6 @@ async function handleProposalRoutes(
 }
 
 async function handleReportsList(env: Env, url: URL): Promise<Response> {
-  const num = (key: string) => {
-    const raw = url.searchParams.get(key);
-    if (raw === null) return undefined;
-    const n = Number(raw);
-    return Number.isFinite(n) ? n : undefined;
-  };
   const before = url.searchParams.get("before");
   const beforeId = url.searchParams.get("before_id");
   if ((before === null) !== (beforeId === null)) {
@@ -231,8 +233,8 @@ async function handleReportsList(env: Env, url: URL): Promise<Response> {
     );
   }
   const res = await listReports(env.DB, {
-    limit: num("limit"),
-    offset: num("offset"),
+    limit: numParam(url, "limit"),
+    offset: numParam(url, "offset"),
     cursor:
       before !== null && beforeId !== null
         ? { before, beforeId }
@@ -437,9 +439,11 @@ export default {
     ctx: ExecutionContext,
   ): void {
     ctx.waitUntil(
-      rebuildTermsFts(env.DB)
-        .then((n) => console.log(`terms_fts rebuild: ${n} rows`))
-        .catch((e) => console.error("terms_fts rebuild failed:", e)),
+      rebuildDerivedState(
+        env.DB,
+        new Date().toISOString().slice(0, 10),
+        "scheduled",
+      ),
     );
     const deps = termIndexDeps(env);
     if (!deps) {

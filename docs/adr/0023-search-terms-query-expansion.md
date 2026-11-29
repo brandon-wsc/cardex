@@ -18,10 +18,10 @@ Sources measured: existing curated aliases resolved to English (card alias → c
 
 ## Decision
 
-1. **`search_terms` expands the query before retrieval.** Surfaces (≥2 chars) found as substrings of the normalized query contribute space-joined lowercase English tokens, deduplicated and appended: `search_glosses` rows (`{surface, gloss}`), `alias_cards` surfaces → the card's `name`, `alias_tags` surfaces → the tag's `id` + `label`. The same expanded text feeds the dense embed, the FTS `MATCH`, and the reranker's query argument.
+1. **`search_terms` expands the query before retrieval.** Surfaces (≥2 chars) found as substrings of the normalized query contribute space-joined lowercase English tokens, deduplicated and appended: `search_glosses` rows (`{surface, gloss}`), `alias_cards` surfaces → the card's `name`, `alias_tags` surfaces → the tag's `id` + `label`. The same expanded text feeds the dense embed and the FTS `MATCH`.
 2. **Expansion is retrieval input only.** It cannot widen or narrow the surviving set beyond what D1 revalidation already permits — hydration, `min_similarity`, grouping, and `similarity` semantics are unchanged, and expansion internals are never echoed.
 3. **`search_glosses` is curated data.** It rides the propose→approve→apply loop like `aliases` (added to the `FACT_TABLES` whitelist); it is never served as a fact. Gloss values should carry morphological variants (`register registration`) because the FTS index stores exact tokens with no stemming.
-4. **A failed or missing lookup degrades to the raw query, logged.** Same optional-augmentation posture as the lexical arm (0018 §5) and the rerank arm (0021 §4) — a degraded answer is a valid pre-0023 answer.
+4. **A failed or missing lookup degrades to the raw query, logged.** Same optional-augmentation posture as the lexical arm (0018 §5) — a degraded answer is a valid pre-0023 answer.
 5. **Cost is one extra D1 batch (three small reads) per `search_terms` call** — no additional `AI.run`, no index change, no re-embed. The `embed` call's input text grows by a handful of tokens.
 
 ## Consequences

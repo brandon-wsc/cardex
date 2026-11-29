@@ -1,3 +1,5 @@
+import { windowContains } from "./query.js";
+
 function toWords(s: string): string[] {
   return s
     .toLowerCase()
@@ -64,16 +66,11 @@ function numberTokens(text: string): Set<string> {
   );
 }
 
-function setsEqual(a: Set<string>, b: Set<string>): boolean {
-  if (a.size !== b.size) return false;
-  for (const t of a) if (!b.has(t)) return false;
-  return true;
-}
-
-function gatePasses(a: FamilyTerm, b: FamilyTerm): boolean {
-  if (a.card_id === b.card_id) return false;
-  for (const f of GATE_FIELDS) if (a[f] !== b[f]) return false;
-  return setsEqual(numberTokens(a.text), numberTokens(b.text));
+function gateKey(row: FamilyTerm): string {
+  return JSON.stringify([
+    ...GATE_FIELDS.map((f) => row[f]),
+    [...numberTokens(row.text)].sort(),
+  ]);
 }
 
 interface UnionFind {
@@ -106,7 +103,7 @@ function tryUnion(
 ): void {
   if (
     jaccard(tokens.get(a.id)!, tokens.get(b.id)!) < FAMILY_JACCARD ||
-    !gatePasses(a, b)
+    a.card_id === b.card_id
   ) {
     return;
   }
@@ -145,9 +142,18 @@ export function clauseFamilies(rows: FamilyTerm[]): ClauseFamilyIndex {
   const componentCards = new Map(
     rows.map((r) => [r.id, new Set([r.card_id])]),
   );
-  for (let i = 0; i < rows.length; i++) {
-    for (let j = i + 1; j < rows.length; j++) {
-      tryUnion(rows[i], rows[j], uf, tokens, componentCards);
+  const buckets = new Map<string, FamilyTerm[]>();
+  for (const row of rows) {
+    const key = gateKey(row);
+    const bucket = buckets.get(key);
+    if (bucket) bucket.push(row);
+    else buckets.set(key, [row]);
+  }
+  for (const bucket of buckets.values()) {
+    for (let i = 0; i < bucket.length; i++) {
+      for (let j = i + 1; j < bucket.length; j++) {
+        tryUnion(bucket[i], bucket[j], uf, tokens, componentCards);
+      }
     }
   }
   const members = membersByRoot(rows, uf.find);
@@ -155,4 +161,37 @@ export function clauseFamilies(rows: FamilyTerm[]): ClauseFamilyIndex {
     rootOf: (id) => (uf.parent.has(id) ? uf.find(id) : id),
     membersOf: (root) => members.get(root) ?? [],
   };
+}
+
+// ADR 0026: the materialized partition, rebuilt by rebuildDerivedState
+// post-apply and on each reconcile tick. The corpus is terms active at
+// `asOf` — the set a default search_terms request would have clustered
+// under the runtime version.
+export async function rebuildClauseFamilies(
+  db: D1Database,
+  asOf: string,
+): Promise<number> {
+  const { results: rows } = await db
+    .prepare(
+      `SELECT t.id, t.card_id, t.text, ` +
+        `t.${GATE_FIELDS.join(", t.")}, ` +
+        `c.name AS card_name FROM terms t ` +
+        `JOIN cards c ON c.id = t.card_id ` +
+        `WHERE ${windowContains("t.effective")} ORDER BY t.id`,
+    )
+    .bind(asOf, asOf)
+    .all<FamilyTerm>();
+  const index = clauseFamilies(rows);
+  const statements = [db.prepare("DELETE FROM clause_family")];
+  for (const row of rows) {
+    statements.push(
+      db
+        .prepare(
+          "INSERT INTO clause_family (term_id, family_id) VALUES (?, ?)",
+        )
+        .bind(row.id, index.rootOf(row.id)),
+    );
+  }
+  await db.batch(statements);
+  return rows.length;
 }

@@ -58,6 +58,7 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 - **Message Chains**: long `a.b().c().d()` navigation the caller shouldn't depend on. → hide the walk behind one method.
 - **Middle Man**: a function or class that mostly just delegates onward. → cut it, call the real target direct.
 - **Refused Bequest**: an implementer that ignores or overrides most of what it inherits. → drop the inheritance, compose.
+- **Request-Time Derived State**: a read path recomputes over corpus-scale data whose inputs change through a write path or the clock — not per request. The hunk can look clean (indexed query, correct output) and still be wrong: per-request cost must scale with the request's own selectivity, never with corpus size. → materialize at write/reconcile time; the read path does bounded indexed lookups ([ADR 0026](../../../docs/adr/0026-materialized-clause-family.md) is the worked example).
 
 ### 4. Spawn both sub-agents in parallel
 
@@ -89,6 +90,15 @@ separate axes stop one masking the other. End with a one-line summary:
 findings per axis and the worst issue within each axis. A change that
 weakens a hard boundary or misses the spec is blocking — fix before
 stamping.
+
+**Adversarial trigger — advisory, never blocking.** Both axes above are
+read-only: a lifecycle, sequencing, or per-request-cost bug can be
+invisible in a correct-looking diff. When the diff touches
+`packages/mcp-worker/src/` or `packages/mcp-worker/migrations/`, end the
+report with
+`adversarial review triggered — run .agents/skills/interrogate`. The
+stamp does not wait on it — same posture as audit-gate and money-scan
+(ADR 0010/0013).
 
 ### 6. Stamp — branch-diff mode only
 

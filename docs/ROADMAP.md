@@ -55,4 +55,4 @@ Post-v1 work is ADR-gated, not phased — e.g. experimental `search_terms` ([ADR
 
 ## Out of scope
 
-A consumer "which card" app, a wallet, a second approver on the portal, auth on the read path, request-time scraping, and any store of personal data. Embedding search has one bounded exception: `search_terms` does candidate discovery only and revalidates every hit against D1 ([ADR 0014](adr/0014-semantic-term-search.md)).
+A consumer "which card" app, a wallet, a second approver on the portal, auth on the read path, request-time scraping, and any store of personal data. Embedding search has one bounded exception family: `search_terms` and `search_cards` do candidate discovery only and revalidate every hit against D1 ([ADR 0014](adr/0014-semantic-term-search.md), [0024](adr/0024-card-discovery.md)).

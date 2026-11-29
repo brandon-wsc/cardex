@@ -7,10 +7,6 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { D1Migration } from "@cloudflare/vitest-plugin";
 import worker from "./index";
 
-// Wire-level specs for the auth and rate-limit layer in index.ts: bearer
-// failure lockout, PIN attempt lockout, Access-configured header distrust,
-// and same-origin enforcement on admin writes. Per test IP keeps the shared
-// in-memory buckets independent.
 const tenv = env as unknown as {
   DB: D1Database;
   TEST_MIGRATIONS: D1Migration[];
@@ -219,6 +215,9 @@ describe("admin api write checks", () => {
     const ip = { "CF-Connecting-IP": "10.0.0.4" };
     for (const headers of [
       { ...ip, "Sec-Fetch-Site": "cross-site" },
+      // 'same-site' is a different origin on the same site — PRD §6
+      // requires same-origin.
+      { ...ip, "Sec-Fetch-Site": "same-site" },
       { ...ip, Origin: "https://evil.example" },
     ]) {
       const res = await call(

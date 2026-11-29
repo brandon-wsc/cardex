@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { D1Migration } from "@cloudflare/vitest-plugin";
 import fc from "fast-check";
 import {
+  amendProposal,
   decideProposal,
   getProposal,
   listProposals,
@@ -12,6 +13,7 @@ import {
   proposeChange,
   quoteSqlIdent,
   validatePatch,
+  withdrawProposal,
 } from "./maintain";
 import { getCard, getTerm } from "./query";
 
@@ -411,7 +413,6 @@ describe("validatePatch invariants", () => {
 
 describe("proposeChange", () => {
   const good = {
-    proposed_by: "grokbot",
     summary: "DBS quota raised to 15,000",
     evidence_url: "https://example.invalid/evidence",
     excerpt: "the first 15,000 registered cardholders",
@@ -438,11 +439,8 @@ describe("proposeChange", () => {
     });
   });
 
-  it("records the credential identity, not the caller-supplied name", async () => {
-    const res = await proposeChange(tenv.DB, {
-      ...good,
-      proposed_by: "mallory",
-    });
+  it("stamps the credential identity on the proposal", async () => {
+    const res = await proposeChange(tenv.DB, good);
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     const view = await getProposal(tenv.DB, res.proposal_id);
@@ -514,6 +512,367 @@ describe("proposeChange", () => {
     if (res.ok) return;
     expect(res.error).toBe("invalid_patch");
     expect(res.detail).toContain("nope");
+  });
+});
+
+describe("proposeChange idempotency", () => {
+  const base = {
+    summary: "DBS quota raised to 15,000",
+    evidence_url: "https://example.invalid/evidence",
+    excerpt: "the first 15,000 registered cardholders",
+    patches: [
+      {
+        op: "update" as const,
+        table: "terms",
+        id: "term_dbs_quota",
+        set: { quota_n: 15000 },
+      },
+    ],
+  };
+
+  const pendingCount = async () => {
+    const row = await tenv.DB
+      .prepare(`SELECT COUNT(*) AS n FROM proposals WHERE status = 'pending'`)
+      .first<{ n: number }>();
+    return row?.n ?? 0;
+  };
+
+  const statusOf = async (id: string) =>
+    await tenv.DB
+      .prepare(`SELECT status, dedup_key FROM proposals WHERE id = ?`)
+      .bind(id)
+      .first<{ status: string; dedup_key: string | null }>();
+
+  const tagInsert = {
+    summary: "add a probe tag",
+    evidence_url: "https://example.invalid/evidence",
+    patches: [
+      {
+        op: "insert" as const,
+        table: "tags",
+        id: "tag_probe",
+        set: { label: "Probe", kind: "category" },
+      },
+    ],
+  };
+
+  const claimHookedDb = (hook: () => Promise<void>): D1Database => {
+    let fired = false;
+    const wrapRun = (stmt: D1PreparedStatement): D1PreparedStatement =>
+      new Proxy(stmt, {
+        get(target, prop, recv) {
+          if (prop === "run") {
+            return async () => {
+              const res = await target.run();
+              if (!fired) {
+                fired = true;
+                await hook();
+              }
+              return res;
+            };
+          }
+          if (prop === "bind") {
+            return (...args: unknown[]) => wrapRun(target.bind(...args));
+          }
+          return Reflect.get(target, prop, recv);
+        },
+      });
+    return new Proxy(tenv.DB, {
+      get(target, prop, recv) {
+        if (prop === "prepare") {
+          return (sql: string) => {
+            const stmt = target.prepare(sql);
+            return sql.includes("SET status = 'approved'")
+              ? wrapRun(stmt)
+              : stmt;
+          };
+        }
+        return Reflect.get(target, prop, recv);
+      },
+    });
+  };
+
+  it("collapses an identical resubmission while pending", async () => {
+    const before = await pendingCount();
+    const first = await proposeChange(tenv.DB, base);
+    const again = await proposeChange(tenv.DB, { ...base });
+    expect(again.ok).toBe(true);
+    if (!first.ok || !again.ok) return;
+    expect(again.proposal_id).toBe(first.proposal_id);
+    expect(again.deduplicated).toBe(true);
+    expect(again.status).toBe("pending");
+    expect(await pendingCount()).toBe(before + 1);
+  });
+
+  it("returns deduplicated: false and status pending on a fresh proposal", async () => {
+    const res = await proposeChange(tenv.DB, base);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.deduplicated).toBe(false);
+    expect(res.status).toBe("pending");
+  });
+
+  it("treats reordered set and patch fields as identical content", async () => {
+    const first = await proposeChange(tenv.DB, {
+      ...base,
+      patches: [
+        {
+          op: "update" as const,
+          table: "terms",
+          id: "term_dbs_quota",
+          set: { quota_n: 15000, kind: "quota" },
+        },
+      ],
+    });
+    const again = await proposeChange(tenv.DB, {
+      ...base,
+      patches: [
+        {
+          set: { kind: "quota", quota_n: 15000 },
+          id: "term_dbs_quota",
+          table: "terms",
+          op: "update" as const,
+        },
+      ],
+    });
+    expect(again.ok).toBe(true);
+    if (!first.ok || !again.ok) return;
+    expect(again.proposal_id).toBe(first.proposal_id);
+    expect(again.deduplicated).toBe(true);
+  });
+
+  it("treats a reordered patch array as distinct content", async () => {
+    const second = {
+      op: "update" as const,
+      table: "terms",
+      id: "term_dbs_min_spend",
+      set: { cap_hkd: 100 },
+    };
+    const first = await proposeChange(tenv.DB, {
+      ...base,
+      patches: [...base.patches, second],
+    });
+    const again = await proposeChange(tenv.DB, {
+      ...base,
+      patches: [second, ...base.patches],
+    });
+    expect(first.ok && again.ok).toBe(true);
+    if (!first.ok || !again.ok) return;
+    expect(again.proposal_id).not.toBe(first.proposal_id);
+    expect(again.deduplicated).toBe(false);
+  });
+
+  it("lets a burst of distinct proposals through", async () => {
+    const before = await pendingCount();
+    const ids = new Set<string>();
+    for (const summary of [
+      "HSBC fee waiver change",
+      "Citi FX fee term update",
+      "SCB dining rate correction",
+    ]) {
+      const res = await proposeChange(tenv.DB, { ...base, summary });
+      expect(res.ok).toBe(true);
+      if (!res.ok) return;
+      expect(res.deduplicated).toBe(false);
+      ids.add(res.proposal_id);
+    }
+    expect(ids.size).toBe(3);
+    expect(await pendingCount()).toBe(before + 3);
+  });
+
+  it("collapses a retry even when the pending queue is full", async () => {
+    const first = await proposeChange(tenv.DB, base);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+
+    const pending = await pendingCount();
+    await tenv.DB
+      .prepare(
+        `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ?1)
+         INSERT INTO proposals (id, proposed_by, summary, evidence_url, ` +
+          `patches, status, created_at)
+         SELECT 'prop_fill_' || x, 'grokbot', 's', 'https://e/x', '[]', ` +
+          `'pending', ?2 FROM c`,
+      )
+      .bind(100 - pending, new Date().toISOString())
+      .run();
+
+    const again = await proposeChange(tenv.DB, { ...base });
+    expect(again.ok).toBe(true);
+    if (!again.ok) return;
+    expect(again.proposal_id).toBe(first.proposal_id);
+    expect(again.deduplicated).toBe(true);
+  });
+
+  it("treats an identical resubmission after the owner decides as a new proposal", async () => {
+    const first = await proposeChange(tenv.DB, base);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const decided = await decideProposal(tenv.DB, first.proposal_id, {
+      decision: "reject",
+      decided_by: "owner@cardex.dev",
+      note: "source could not be verified",
+    });
+    expect(decided.ok).toBe(true);
+
+    const again = await proposeChange(tenv.DB, { ...base });
+    expect(again.ok).toBe(true);
+    if (!again.ok) return;
+    expect(again.proposal_id).not.toBe(first.proposal_id);
+    expect(again.deduplicated).toBe(false);
+    expect(again.status).toBe("pending");
+  });
+
+  it("collapses concurrent identical submissions to one row", async () => {
+    const before = await pendingCount();
+    const [a, b] = await Promise.all([
+      proposeChange(tenv.DB, base),
+      proposeChange(tenv.DB, { ...base }),
+    ]);
+    expect(a.ok && b.ok).toBe(true);
+    if (!a.ok || !b.ok) return;
+    expect(a.proposal_id).toBe(b.proposal_id);
+    expect(await pendingCount()).toBe(before + 1);
+  });
+
+  it("lands an amended-away resubmission as a new row", async () => {
+    const first = await proposeChange(tenv.DB, base);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const amended = await amendProposal(tenv.DB, first.proposal_id, {
+      ...base,
+      summary: "DBS quota raised to 16,000",
+      patches: [
+        {
+          op: "update" as const,
+          table: "terms",
+          id: "term_dbs_quota",
+          set: { quota_n: 16000 },
+        },
+      ],
+    });
+    expect(amended.ok).toBe(true);
+
+    const again = await proposeChange(tenv.DB, { ...base });
+    expect(again.ok).toBe(true);
+    if (!again.ok) return;
+    expect(again.proposal_id).not.toBe(first.proposal_id);
+    expect(again.deduplicated).toBe(false);
+  });
+
+  it("fails invalid_proposal when amend makes a proposal identical to another pending one", async () => {
+    const a = await proposeChange(tenv.DB, base);
+    const b = await proposeChange(tenv.DB, {
+      ...base,
+      summary: "HSBC fee waiver change",
+    });
+    expect(a.ok && b.ok).toBe(true);
+    if (!a.ok || !b.ok) return;
+
+    const res = await amendProposal(tenv.DB, b.proposal_id, { ...base });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBe("invalid_proposal");
+  });
+
+  it("fails identically on resubmission when the proposal never landed", async () => {
+    const before = await pendingCount();
+    const bad = {
+      ...base,
+      patches: [
+        ...base.patches,
+        { op: "update" as const, table: "nope", id: "x", set: { a: 1 } },
+      ],
+    };
+    for (const res of [
+      await proposeChange(tenv.DB, bad),
+      await proposeChange(tenv.DB, { ...bad }),
+    ]) {
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.error).toBe("invalid_patch");
+    }
+    expect(await pendingCount()).toBe(before);
+  });
+
+  it("dedups a resubmission during the approve claim and releases a failed apply to pending", async () => {
+    const first = await proposeChange(tenv.DB, tagInsert);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+
+    await tenv.DB
+      .prepare(
+        `INSERT INTO tags (id, label, kind) ` +
+          `VALUES ('tag_probe', 'Probe', 'category')`,
+      )
+      .run();
+
+    let twinId: string | null = null;
+    const hooked = claimHookedDb(async () => {
+      const twin = await proposeChange(tenv.DB, tagInsert);
+      expect(twin.ok).toBe(true);
+      if (twin.ok) {
+        twinId = twin.proposal_id;
+        expect(twin.deduplicated).toBe(true);
+        expect(twin.status).toBe("approved");
+      }
+    });
+
+    const res = await decideProposal(hooked, first.proposal_id, {
+      decision: "approve",
+      decided_by: "owner@cardex.dev",
+    });
+
+    expect(twinId).toBe(first.proposal_id);
+    expect(res.ok).toBe(false);
+
+    expect((await statusOf(first.proposal_id))?.status).toBe("pending");
+    const again = await decideProposal(tenv.DB, first.proposal_id, {
+      decision: "reject",
+      decided_by: "owner@cardex.dev",
+      note: "cleanup",
+    });
+    expect(again.ok).toBe(true);
+  });
+
+  it("dedups a resubmission during the approve claim that then applies cleanly", async () => {
+    const before = await pendingCount();
+    const first = await proposeChange(tenv.DB, tagInsert);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+
+    let twinId: string | null = null;
+    const hooked = claimHookedDb(async () => {
+      const twin = await proposeChange(tenv.DB, tagInsert);
+      if (twin.ok) twinId = twin.proposal_id;
+    });
+
+    const res = await decideProposal(hooked, first.proposal_id, {
+      decision: "approve",
+      decided_by: "owner@cardex.dev",
+    });
+
+    expect(res.ok).toBe(true);
+    expect(twinId).toBe(first.proposal_id);
+    expect((await statusOf(first.proposal_id))?.status).toBe("applied");
+    expect(await pendingCount()).toBe(before);
+  });
+
+  it("fails invalid_proposal when amend makes a proposal identical to a claimed one", async () => {
+    const a = await proposeChange(tenv.DB, base);
+    const b = await proposeChange(tenv.DB, {
+      ...base,
+      summary: "HSBC fee waiver change",
+    });
+    expect(a.ok && b.ok).toBe(true);
+    if (!a.ok || !b.ok) return;
+
+    await tenv.DB
+      .prepare(`UPDATE proposals SET status = 'approved' WHERE id = ?`)
+      .bind(a.proposal_id)
+      .run();
+
+    const res = await amendProposal(tenv.DB, b.proposal_id, { ...base });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBe("invalid_proposal");
   });
 });
 
@@ -602,6 +961,38 @@ describe("listReports / listProposals / getProposal", () => {
     if (!res.ok) return;
     expect(res.proposals.map((p) => p.id)).toEqual(["prop_seed_001"]);
     expect(res.proposals.every((p) => p.status === "pending")).toBe(true);
+  });
+
+  it("listProposals scopes to proposed_by — seed 'grokbot' rows are not the maintainer's", async () => {
+    const proposed = await proposeChange(tenv.DB, {
+      summary: "a real maintainer proposal",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "update" as const,
+          table: "terms",
+          id: "term_dbs_quota",
+          set: { quota_n: 15000 },
+        },
+      ],
+    });
+    expect(proposed.ok).toBe(true);
+
+    const res = await listProposals(tenv.DB, {
+      status: "pending",
+      proposed_by: "maintainer",
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    const ids = res.proposals.map((p) => p.id);
+    expect(ids).not.toContain("prop_seed_001");
+    if (proposed.ok) expect(ids).toContain(proposed.proposal_id);
+  });
+
+  it("getProposal hides rows outside the requested proposer identity", async () => {
+    const res = await getProposal(tenv.DB, "prop_seed_001", "maintainer");
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBe("not_found");
   });
 
   it("getProposal parses patches and joins the current row as old", async () => {
@@ -1635,5 +2026,317 @@ describe("decideProposal index dirty marks", () => {
     expect(res.error).toBe("apply_failed");
     // A rolled-back facts write leaves no dirty marks to reconcile.
     expect(await dirtyIds()).toEqual([]);
+  });
+
+  it("sweeps the clause_family row when an applied patch deletes a term", async () => {
+    // clause_family carries no FK on purpose (ADR 0026): the mapping is
+    // derived state, swept by the rebuild that runs after each apply.
+    const proposed = await proposeChange(tenv.DB, {
+      summary: "add a temporary term",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "insert" as const,
+          table: "terms",
+          id: "term_prop_tmp",
+          set: {
+            card_id: "card_dbs",
+            kind: "cap",
+            text: "Illustrative temporary cap term.",
+          },
+        },
+      ],
+    });
+    expect(proposed.ok).toBe(true);
+    if (!proposed.ok) return;
+    const applied = await decideProposal(tenv.DB, proposed.proposal_id, {
+      decision: "approve",
+      decided_by: "owner@cardex.dev",
+    });
+    expect(applied.ok).toBe(true);
+    const mapped = await tenv.DB
+      .prepare(
+        "SELECT family_id FROM clause_family WHERE term_id = 'term_prop_tmp'",
+      )
+      .all<{ family_id: string }>();
+    expect(mapped.results).toHaveLength(1);
+
+    const drop = await proposeChange(tenv.DB, {
+      summary: "drop the temporary term",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        { op: "delete" as const, table: "terms", id: "term_prop_tmp" },
+      ],
+    });
+    expect(drop.ok).toBe(true);
+    if (!drop.ok) return;
+    const res = await decideProposal(tenv.DB, drop.proposal_id, {
+      decision: "approve",
+      decided_by: "owner@cardex.dev",
+    });
+    expect(res.ok).toBe(true);
+    const orphan = await tenv.DB
+      .prepare(
+        "SELECT family_id FROM clause_family WHERE term_id = 'term_prop_tmp'",
+      )
+      .all<{ family_id: string }>();
+    expect(orphan.results).toHaveLength(0);
+  });
+});
+
+describe("amendProposal", () => {
+  const base = {
+    summary: "DBS quota raised to 15,000",
+    evidence_url: "https://example.invalid/evidence",
+    patches: [
+      {
+        op: "update" as const,
+        table: "terms",
+        id: "term_dbs_quota",
+        set: { quota_n: 15000 },
+      },
+    ],
+  };
+
+  const propose = async () => {
+    const res = await proposeChange(tenv.DB, base);
+    expect(res.ok).toBe(true);
+    if (!res.ok) throw new Error("setup failed");
+    return res.proposal_id;
+  };
+
+  it("replaces a pending proposal's content, keeping identity and created_at", async () => {
+    const id = await propose();
+    const before = await getProposal(tenv.DB, id);
+    if (!before.ok) throw new Error("setup failed");
+
+    const res = await amendProposal(tenv.DB, id, {
+      summary: "DBS quota raised to 18,000",
+      evidence_url: "https://example.invalid/new-evidence",
+      excerpt: "18,000 per the updated page",
+      patches: [
+        {
+          op: "update" as const,
+          table: "terms",
+          id: "term_dbs_quota",
+          set: { quota_n: 18000 },
+        },
+      ],
+    });
+    expect(res.ok).toBe(true);
+
+    const after = await getProposal(tenv.DB, id);
+    expect(after.ok).toBe(true);
+    if (!after.ok) return;
+    expect(after.proposal).toMatchObject({
+      status: "pending",
+      proposed_by: "maintainer",
+      summary: "DBS quota raised to 18,000",
+      evidence_url: "https://example.invalid/new-evidence",
+      excerpt: "18,000 per the updated page",
+      created_at: (before.proposal as Record<string, unknown>).created_at,
+    });
+    expect(after.proposal.patches[0]).toMatchObject({
+      set: { quota_n: 18000 },
+    });
+  });
+
+  it("rejects an amend whose patches fail validation and keeps the row", async () => {
+    const id = await propose();
+    const res = await amendProposal(tenv.DB, id, {
+      ...base,
+      patches: [
+        { op: "update" as const, table: "nope", id: "x", set: { a: 1 } },
+      ],
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBe("invalid_patch");
+
+    const view = await getProposal(tenv.DB, id);
+    if (!view.ok) return;
+    expect(view.proposal.patches[0]).toMatchObject({
+      set: { quota_n: 15000 },
+    });
+  });
+
+  it("rejects an amend that violates proposal bounds", async () => {
+    const id = await propose();
+    for (const input of [
+      { ...base, summary: "s".repeat(501) },
+      { ...base, evidence_url: "javascript:alert(1)" },
+      { ...base, patches: [] },
+    ]) {
+      const res = await amendProposal(tenv.DB, id, input);
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.error).toBe("invalid_proposal");
+    }
+  });
+
+  it("returns not_found for an unknown id", async () => {
+    const res = await amendProposal(tenv.DB, "prop_ghost", base);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBe("not_found");
+  });
+
+  it("fails already_decided once the proposal is decided", async () => {
+    const id = await propose();
+    await decideProposal(tenv.DB, id, {
+      decision: "reject",
+      decided_by: "owner@cardex.dev",
+      note: "no",
+    });
+    const res = await amendProposal(tenv.DB, id, {
+      ...base,
+      summary: "too late",
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBe("already_decided");
+  });
+
+  it("fails already_decided while an approve claim is held", async () => {
+    const id = await propose();
+    await tenv.DB.prepare(
+      "UPDATE proposals SET status = 'approved' WHERE id = ?",
+    )
+      .bind(id)
+      .run();
+    const res = await amendProposal(tenv.DB, id, base);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBe("already_decided");
+  });
+
+  it("returns not_found for a proposal outside the maintainer identity", async () => {
+    const res = await amendProposal(tenv.DB, "prop_seed_001", base, "maintainer");
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBe("not_found");
+  });
+});
+
+describe("withdrawProposal", () => {
+  const propose = async () => {
+    const res = await proposeChange(tenv.DB, {
+      summary: "DBS quota raised to 15,000",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "update" as const,
+          table: "terms",
+          id: "term_dbs_quota",
+          set: { quota_n: 15000 },
+        },
+      ],
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) throw new Error("setup failed");
+    return res.proposal_id;
+  };
+
+  it("marks a pending proposal rejected under the maintainer identity", async () => {
+    const id = await propose();
+    const res = await withdrawProposal(tenv.DB, id, {});
+    expect(res.ok).toBe(true);
+
+    const view = await getProposal(tenv.DB, id);
+    expect(view.ok).toBe(true);
+    if (!view.ok) return;
+    expect(view.proposal).toMatchObject({
+      status: "rejected",
+      decided_by: "maintainer",
+      decision_note: "withdrawn",
+      decided_at: expect.any(String),
+    });
+  });
+
+  it("records the maintainer's note when given", async () => {
+    const id = await propose();
+    const res = await withdrawProposal(tenv.DB, id, {
+      note: "wrong issuer — resubmitting",
+    });
+    expect(res.ok).toBe(true);
+    const view = await getProposal(tenv.DB, id);
+    if (!view.ok) return;
+    expect(view.proposal).toMatchObject({
+      decision_note: "wrong issuer — resubmitting",
+    });
+  });
+
+  it("returns not_found for an unknown id", async () => {
+    const res = await withdrawProposal(tenv.DB, "prop_ghost", {});
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBe("not_found");
+  });
+
+  it("fails already_decided on a decided proposal", async () => {
+    const id = await propose();
+    await decideProposal(tenv.DB, id, {
+      decision: "reject",
+      decided_by: "owner@cardex.dev",
+      note: "no",
+    });
+    const res = await withdrawProposal(tenv.DB, id, {});
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBe("already_decided");
+  });
+
+  it("fails already_decided while an approve claim is held", async () => {
+    const id = await propose();
+    await tenv.DB.prepare(
+      "UPDATE proposals SET status = 'approved' WHERE id = ?",
+    )
+      .bind(id)
+      .run();
+    const res = await withdrawProposal(tenv.DB, id, {});
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBe("already_decided");
+  });
+
+  it("returns not_found for a proposal outside the maintainer identity", async () => {
+    const res = await withdrawProposal(
+      tenv.DB,
+      "prop_seed_001",
+      {},
+      "maintainer",
+    );
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBe("not_found");
+  });
+
+  it("rejects a note over the free-text bound", async () => {
+    const id = await propose();
+    const res = await withdrawProposal(tenv.DB, id, {
+      note: "n".repeat(501),
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBe("invalid_proposal");
+  });
+
+  it("frees the pending-queue slot so a new proposal can land", async () => {
+    const id = await propose();
+    const pending = await tenv.DB
+      .prepare(`SELECT COUNT(*) AS n FROM proposals WHERE status = 'pending'`)
+      .first<{ n: number }>();
+    const fillers = 100 - (pending?.n ?? 0);
+    await tenv.DB.prepare(
+      `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ?1)
+       INSERT INTO proposals (id, proposed_by, summary, evidence_url, patches, status, created_at)
+       SELECT 'prop_fill_' || x, 'grokbot', 's', 'https://e/x', '[]', 'pending', ?2 FROM c`,
+    )
+      .bind(fillers, new Date().toISOString())
+      .run();
+    const res = await withdrawProposal(tenv.DB, id, {});
+    expect(res.ok).toBe(true);
+    const next = await proposeChange(tenv.DB, {
+      summary: "queue has room again",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "update" as const,
+          table: "terms",
+          id: "term_dbs_quota",
+          set: { quota_n: 15000 },
+        },
+      ],
+    });
+    expect(next.ok).toBe(true);
   });
 });
