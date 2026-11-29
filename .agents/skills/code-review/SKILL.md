@@ -91,6 +91,15 @@ findings per axis and the worst issue within each axis. A change that
 weakens a hard boundary or misses the spec is blocking — fix before
 stamping.
 
+**Adversarial trigger — advisory, never blocking.** Both axes above are
+read-only: a lifecycle, sequencing, or per-request-cost bug can be
+invisible in a correct-looking diff. When the diff touches
+`packages/mcp-worker/src/` or `packages/mcp-worker/migrations/`, end the
+report with
+`adversarial review triggered — run .agents/skills/interrogate`. The
+stamp does not wait on it — same posture as audit-gate and money-scan
+(ADR 0010/0013).
+
 ### 6. Stamp — branch-diff mode only
 
 Only when the reviewed range was `origin/dev...HEAD` and the report is
