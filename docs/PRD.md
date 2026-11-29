@@ -212,6 +212,7 @@ A cleared exclusion is the caller saying "this does not apply", not Cardex decid
 | Report queue over 500 in 24 h | `ok: false`, `error: "invalid_report"` — try again later |
 | Per-IP budget exceeded (any surface) | HTTP `429` before the tool runs — best-effort, per Worker isolate |
 | Admin API non-GET from a cross-site caller | HTTP `403` — `Sec-Fetch-Site`/`Origin` must say same-origin |
+| Identical `propose_change` while a twin is pending | `ok: true` with the twin's `proposal_id`, `deduplicated: true`, `status` — no second row; after the owner decides, identical content is a new proposal ([ADR 0027](adr/0027-proposal-intake-dedup.md)) |
 
 ## 7. Seed Strategy
 
@@ -226,7 +227,7 @@ Rows still being researched stay `illustrative: true` with the `example.invalid`
 Facts stay true through a loop, not a crawl ([ADR 0002](adr/0002-maintenance-surface.md)):
 
 1. **Triage** — the owner reviews public `report_issue` submissions in `/admin` and independently verifies any leads before assigning work. The maintenance agent (grokbot) may run scheduled checks against issuer sources and work from owner-selected tasks; it cannot read the `reports` quarantine through `/maintainer`.
-2. **Propose** — it calls `propose_change` on the `/maintainer` endpoint with evidence: target id, old → new value, `source_url`, excerpt. The proposal lands as a `pending` row carrying structured patches — never raw SQL. Proposal intake is bounded like `report_issue`: `evidence_url` must be `http:`/`https:` (≤ 2048 chars), `summary` ≤ 500 and `excerpt` ≤ 4000 chars, a proposal carries at most 50 patches, and the queue holds at most 100 pending proposals — over the cap is `invalid_proposal` until the owner reviews. Other violations are `invalid_proposal` too. `proposed_by` is recorded as the maintainer credential's identity — the caller's own claim is ignored, so one token can never impersonate another proposer.
+2. **Propose** — it calls `propose_change` on the `/maintainer` endpoint with evidence: target id, old → new value, `source_url`, excerpt. The proposal lands as a `pending` row carrying structured patches — never raw SQL. Success returns `proposal_id` with `deduplicated` and `status`: a resubmission with identical content — same `summary`, `evidence_url`, `excerpt`, and `patches`, field order aside — while its twin is still `pending` collapses onto the existing row instead of stacking a duplicate, and after the owner decides the same content is a new proposal ([ADR 0027](adr/0027-proposal-intake-dedup.md)). Proposal intake is bounded like `report_issue`: `evidence_url` must be `http:`/`https:` (≤ 2048 chars), `summary` ≤ 500 and `excerpt` ≤ 4000 chars, a proposal carries at most 50 patches, and the queue holds at most 100 pending proposals — over the cap is `invalid_proposal` until the owner reviews. Other violations are `invalid_proposal` too. `proposed_by` is recorded as the maintainer credential's identity — the caller's own claim is ignored, so one token can never impersonate another proposer.
 3. **Approve** — the owner reviews the proposal in the `/admin` portal and approves or rejects it. The approve is the only write path to facts.
 4. **Apply** — on approval the Worker applies the whitelisted patches in a transaction and marks the proposal `applied`.
 
