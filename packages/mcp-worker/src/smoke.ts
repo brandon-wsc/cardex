@@ -124,22 +124,33 @@ try {
       arguments: { query: "年費", detail: "candidates" },
     });
     const body = res.structuredContent as
-      | { ok?: boolean; error?: string; dropped_ids?: string[] }
+      | {
+          ok?: boolean;
+          error?: string;
+          total?: number;
+          dropped_ids?: string[];
+        }
       | undefined;
     if (body?.ok === true) {
       // Card docs leaking past the doc_kind filter means the index's
       // doc_kind metadata index is missing — search_cards answers empty
-      // the same way, and neither arm errors (2026-11 incident).
+      // the same way, and neither arm errors (2026-11 incident). An
+      // ok:true dry arm warns too — it is the same silent signature.
       const leaked = (body.dropped_ids ?? []).filter((id) =>
         id.startsWith("card_"),
       );
       if (leaked.length > 0) {
         warn(
           "search_terms",
-          `card docs leaking into term arm (doc_kind filter dead): ${leaked.join(", ")}`,
+          `card docs leaking into term arm (doc_kind filter not applied): ${leaked.join(", ")}`,
         );
+      } else if ((body.total ?? 0) > 0) {
+        pass("search_terms", `index answering, ${body.total} families`);
       } else {
-        pass("search_terms", "index answering");
+        warn(
+          "search_terms",
+          "ok but zero candidates — cold index or dead doc_kind filter",
+        );
       }
     } else if (body?.error === "search_unavailable") {
       warn("search_terms", "degraded: search_unavailable");
@@ -173,7 +184,7 @@ try {
       if (leaked.length > 0) {
         warn(
           "search_cards",
-          `term docs leaking into card arm (doc_kind filter dead): ${leaked.join(", ")}`,
+          `term docs leaking into card arm (doc_kind filter not applied): ${leaked.join(", ")}`,
         );
       } else if ((body.total ?? 0) > 0) {
         pass("search_cards", `index answering, ${body.total} candidates`);
