@@ -4,6 +4,7 @@
 // structured patches — never raw SQL.
 
 import { isHttpUrl } from "./query.js";
+import { rebuildClauseFamilies } from "./clause-family.js";
 import { rebuildTermsFts } from "./term-fts.js";
 
 export type Scalar = string | number | null;
@@ -999,8 +1000,27 @@ export async function decideProposal(
     await releaseClaim();
     return fail("apply_failed", e instanceof Error ? e.message : String(e));
   }
-  await rebuildTermsFts(db).catch((e) => {
-    console.error(`proposal ${id}: terms_fts rebuild failed`, e);
-  });
+  await rebuildDerivedState(db, now.slice(0, 10), `proposal ${id}`);
   return { ok: true as const, status: "applied" };
+}
+
+// ADR 0015 + 0026: every derived table refreshes here, unconditionally —
+// a cards rename or a gate-column edit can rewire doc text and family
+// membership as surely as a terms patch. Runs post-apply and on each
+// reconcile tick (the tick is what catches passive expiry — a date
+// rolling past effective_to writes nothing). Best-effort per table: a
+// failed rebuild logs and leaves the stale rows for the next run.
+export async function rebuildDerivedState(
+  db: D1Database,
+  asOf: string,
+  tag: string,
+): Promise<void> {
+  await rebuildTermsFts(db).then(
+    (n) => console.log(`${tag}: terms_fts rebuild: ${n} rows`),
+    (e) => console.error(`${tag}: terms_fts rebuild failed`, e),
+  );
+  await rebuildClauseFamilies(db, asOf).then(
+    (n) => console.log(`${tag}: clause_family rebuild: ${n} rows`),
+    (e) => console.error(`${tag}: clause_family rebuild failed`, e),
+  );
 }

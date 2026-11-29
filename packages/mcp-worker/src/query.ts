@@ -1,6 +1,4 @@
 import { ISSUER_ALIASES, NETWORK_ALIASES } from "./aliases";
-import { clauseFamilies, GATE_FIELDS } from "./clause-family";
-import type { FamilyTerm } from "./clause-family";
 import { Dec } from "./decimal";
 import { ftsRankOrEmpty, fuseRankings } from "./term-fts";
 
@@ -278,7 +276,7 @@ function checkAsOf(
 }
 
 // A record is active when its window contains the date; NULL means open-ended.
-function windowContains(column: string): string {
+export function windowContains(column: string): string {
   return `(${column}_from IS NULL OR ${column}_from <= ?) AND (${column}_to IS NULL OR ${column}_to >= ?)`;
 }
 
@@ -707,6 +705,46 @@ async function expandQueryOrOriginal(
   }
 }
 
+async function familyIdsOf(
+  db: D1Database,
+  termIds: string[],
+): Promise<Map<string, string>> {
+  const { results } = await db
+    .prepare(
+      `SELECT term_id, family_id FROM clause_family ` +
+        `WHERE ${inJsonList("term_id")}`,
+    )
+    .bind(JSON.stringify(termIds))
+    .all<{ term_id: string; family_id: string }>();
+  return new Map(results.map((r) => [r.term_id, r.family_id]));
+}
+
+async function activeFamilyMembers(
+  db: D1Database,
+  familyIds: string[],
+  asOf: string,
+): Promise<Map<string, string[]>> {
+  const { results } = await db
+    .prepare(
+      `SELECT cf.family_id, cf.term_id FROM clause_family cf ` +
+        `JOIN terms t ON t.id = cf.term_id ` +
+        `WHERE ${inJsonList("cf.family_id")} AND ` +
+        windowContains("t.effective"),
+    )
+    .bind(JSON.stringify(familyIds), asOf, asOf)
+    .all<{ family_id: string; term_id: string }>();
+  const members = new Map<string, string[]>();
+  for (const { family_id, term_id } of results) {
+    pushMapped(members, family_id, term_id);
+  }
+  for (const list of members.values()) list.sort();
+  return members;
+}
+
+// ADR 0026: grouping reads the materialized clause_family partition
+// instead of clustering the corpus per request — a hit with no row is
+// its own family. Siblings join back to terms so the request's as_of
+// window stays exact even though membership is the current partition.
 async function groupByClauseFamily(
   db: D1Database,
   surviving: HydratedTerm[],
@@ -718,30 +756,19 @@ async function groupByClauseFamily(
   const representatives: HydratedTerm[] = [];
   const siblingIds = new Map<string, string[]>();
   if (surviving.length === 0) return { representatives, siblingIds };
-  const { results: familyRows } = await db
-    .prepare(
-      `SELECT t.id, t.card_id, t.text, ` +
-        `t.${GATE_FIELDS.join(", t.")}, ` +
-        `c.name AS card_name FROM terms t ` +
-        `JOIN cards c ON c.id = t.card_id ` +
-        `WHERE ${windowContains("t.effective")} ORDER BY t.id`,
-    )
-    .bind(asOf, asOf)
-    .all<FamilyTerm>();
-  const index = clauseFamilies(familyRows);
+  const map = await familyIdsOf(db, surviving.map((row) => row.id));
+  const familyOf = (id: string) => map.get(id) ?? id;
   const seen = new Set<string>();
   for (const row of surviving) {
-    const root = index.rootOf(row.id);
-    if (seen.has(root)) continue;
-    seen.add(root);
+    if (seen.has(familyOf(row.id))) continue;
+    seen.add(familyOf(row.id));
     representatives.push(row);
   }
+  const members = await activeFamilyMembers(db, [...seen], asOf);
   for (const row of representatives) {
     siblingIds.set(
       row.id,
-      index
-        .membersOf(index.rootOf(row.id))
-        .filter((id) => id !== row.id),
+      (members.get(familyOf(row.id)) ?? []).filter((id) => id !== row.id),
     );
   }
   return { representatives, siblingIds };

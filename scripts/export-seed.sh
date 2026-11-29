@@ -10,10 +10,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 FACTS_TABLES=(meta cards card_fees tags rates rate_tags terms rate_terms term_merchants aliases alias_tags alias_cards search_glosses)
-# All tables, children before parents, matching migration FK order.
-# search_index_dirty is ops state (ADR 0015, 0024): never dumped, but cleared so a
-# reloaded seed does not carry stale marks into local dev.
-ALL_TABLES=(rate_terms rate_tags alias_tags alias_cards aliases term_merchants terms rates tags card_fees cards reports proposals meta search_index_dirty search_glosses)
+# Tables cleared on seed reload, children before parents in FK order —
+# wider than FACTS_TABLES because ops/derived state (search_index_dirty,
+# clause_family; ADR 0015/0024/0026) is never dumped but must not carry
+# stale rows into local dev.
+RESET_TABLES=(rate_terms rate_tags alias_tags alias_cards aliases term_merchants clause_family terms rates tags card_fees cards reports proposals meta search_index_dirty search_glosses)
 
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
@@ -32,7 +33,7 @@ pnpm --dir packages/mcp-worker exec wrangler "${args[@]}"
   echo "-- Facts dumped from prod D1; reports/proposals are local-dev fixtures"
   echo "-- appended from seed/fixtures.sql. Idempotent: clears and re-inserts."
   echo
-  for t in "${ALL_TABLES[@]}"; do
+  for t in "${RESET_TABLES[@]}"; do
     echo "DELETE FROM $t;"
   done
   echo

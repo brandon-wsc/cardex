@@ -7,6 +7,7 @@ import {
   getProposal,
   listProposals,
   listReports,
+  rebuildDerivedState,
 } from "./maintain.js";
 import { buildMaintainerServer } from "./maintainer-server.js";
 import {
@@ -15,7 +16,6 @@ import {
   termIndexDeps,
   termSearchDeps,
 } from "./server.js";
-import { rebuildTermsFts } from "./term-fts.js";
 import { reconcileSearchIndex } from "./term-index-sync.js";
 import {
   beginUsage,
@@ -439,9 +439,11 @@ export default {
     ctx: ExecutionContext,
   ): void {
     ctx.waitUntil(
-      rebuildTermsFts(env.DB)
-        .then((n) => console.log(`terms_fts rebuild: ${n} rows`))
-        .catch((e) => console.error("terms_fts rebuild failed:", e)),
+      rebuildDerivedState(
+        env.DB,
+        new Date().toISOString().slice(0, 10),
+        "scheduled",
+      ),
     );
     const deps = termIndexDeps(env);
     if (!deps) {

@@ -1,3 +1,5 @@
+import { windowContains } from "./query.js";
+
 function toWords(s: string): string[] {
   return s
     .toLowerCase()
@@ -159,4 +161,37 @@ export function clauseFamilies(rows: FamilyTerm[]): ClauseFamilyIndex {
     rootOf: (id) => (uf.parent.has(id) ? uf.find(id) : id),
     membersOf: (root) => members.get(root) ?? [],
   };
+}
+
+// ADR 0026: the materialized partition, rebuilt by rebuildDerivedState
+// post-apply and on each reconcile tick. The corpus is terms active at
+// `asOf` — the set a default search_terms request would have clustered
+// under the runtime version.
+export async function rebuildClauseFamilies(
+  db: D1Database,
+  asOf: string,
+): Promise<number> {
+  const { results: rows } = await db
+    .prepare(
+      `SELECT t.id, t.card_id, t.text, ` +
+        `t.${GATE_FIELDS.join(", t.")}, ` +
+        `c.name AS card_name FROM terms t ` +
+        `JOIN cards c ON c.id = t.card_id ` +
+        `WHERE ${windowContains("t.effective")} ORDER BY t.id`,
+    )
+    .bind(asOf, asOf)
+    .all<FamilyTerm>();
+  const index = clauseFamilies(rows);
+  const statements = [db.prepare("DELETE FROM clause_family")];
+  for (const row of rows) {
+    statements.push(
+      db
+        .prepare(
+          "INSERT INTO clause_family (term_id, family_id) VALUES (?, ?)",
+        )
+        .bind(row.id, index.rootOf(row.id)),
+    );
+  }
+  await db.batch(statements);
+  return rows.length;
 }
