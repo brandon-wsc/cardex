@@ -140,10 +140,9 @@ export function clauseFamilies(rows: FamilyTerm[]): ClauseFamilyIndex {
   const componentCards = new Map(
     rows.map((r) => [r.id, new Set([r.card_id])]),
   );
-  const keys = new Map(rows.map((r) => [r.id, gateKey(r)]));
   const buckets = new Map<string, FamilyTerm[]>();
   for (const row of rows) {
-    const key = keys.get(row.id)!;
+    const key = gateKey(row);
     const bucket = buckets.get(key);
     if (bucket) bucket.push(row);
     else buckets.set(key, [row]);
