@@ -185,4 +185,32 @@ describe("accessIdentity JWKS fetch and cache", () => {
       expect(await accessIdentity(req(jwt), ENV)).toBeNull();
     }
   });
+
+  it("returns null instead of throwing when the JWKS body has no keys array", async () => {
+    for (const body of [{}, { keys: "x" }]) {
+      const fetchSpy = vi.fn().mockResolvedValue(jwksResponse(body));
+      vi.stubGlobal("fetch", fetchSpy);
+      const jwt = await makeJwt(goodPayload());
+      await expect(accessIdentity(req(jwt), ENV)).resolves.toBeNull();
+      await expect(accessIdentity(req(jwt), ENV)).resolves.toBeNull();
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it("returns null instead of throwing when a matching key is not a usable RSA JWK", async () => {
+    const ec = await crypto.subtle.generateKey(
+      { name: "ECDSA", namedCurve: "P-256" },
+      true,
+      ["sign", "verify"],
+    );
+    const ecJwk = await crypto.subtle.exportKey("jwk", ec.publicKey);
+    for (const key of [{ ...ecJwk, kid: "k1" }, { kid: "k1", kty: "RSA", alg: "RS256" }]) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(jwksResponse({ keys: [key] })),
+      );
+      const jwt = await makeJwt(goodPayload());
+      await expect(accessIdentity(req(jwt), ENV)).resolves.toBeNull();
+    }
+  });
 });
