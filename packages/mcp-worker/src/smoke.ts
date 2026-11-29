@@ -21,7 +21,8 @@ const PROBE = { headers: { "x-cardex-probe": "1" } };
 
 // Loopback targets get a dev identity automatically (DEV_ADMIN_EMAIL in
 // .dev.vars), so a 200 on /admin is intentional there, not an Access hole —
-// warn instead of fail. On any real hostname 200 always means a hole.
+// warn instead of fail. Any real hostname treats 200 as a hole; the
+// ALLOW_DEV_IDENTITY escape (ADR 0008) is an explicit opt-in, not default.
 const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\]|.*\.localhost)$/.test(
   new URL(BASE).hostname,
 );
@@ -129,27 +130,31 @@ try {
           error?: string;
           total?: number;
           dropped_ids?: string[];
+          degraded_arms?: string[];
         }
       | undefined;
     if (body?.ok === true) {
-      // Card docs leaking past the doc_kind filter means the index's
-      // doc_kind metadata index is missing — search_cards answers empty
-      // the same way, and neither arm errors (2026-11 incident). An
-      // ok:true dry arm warns too — it is the same silent signature.
-      const leaked = (body.dropped_ids ?? []).filter((id) =>
-        id.startsWith("card_"),
+      // Foreign doc ids leaking past the doc_kind filter mean the
+      // index's doc_kind metadata index is missing — the equality arm
+      // answers empty the same way, and neither arm errors (2026-11
+      // incident). Negated-prefix so a third doc kind can't slip by.
+      const leaked = (body.dropped_ids ?? []).filter(
+        (id) => !id.startsWith("term_"),
       );
+      const degraded = body.degraded_arms ?? [];
       if (leaked.length > 0) {
         warn(
           "search_terms",
-          `card docs leaking into term arm (doc_kind filter not applied): ${leaked.join(", ")}`,
+          `foreign doc ids leaking into term arm (doc_kind filter not applied): ${leaked.join(", ")}`,
         );
+      } else if (degraded.length > 0) {
+        warn("search_terms", `degraded_arms: ${degraded.join(", ")}`);
       } else if ((body.total ?? 0) > 0) {
         pass("search_terms", `index answering, ${body.total} families`);
       } else {
         warn(
           "search_terms",
-          "ok but zero candidates — cold index or dead doc_kind filter",
+          "ok but zero candidates — cold index or retrieval failure",
         );
       }
     } else if (body?.error === "search_unavailable") {
@@ -175,17 +180,21 @@ try {
           error?: string;
           total?: number;
           dropped_ids?: string[];
+          degraded_arms?: string[];
         }
       | undefined;
     if (body?.ok === true) {
-      const leaked = (body.dropped_ids ?? []).filter((id) =>
-        id.startsWith("term_"),
+      const leaked = (body.dropped_ids ?? []).filter(
+        (id) => !id.startsWith("card_"),
       );
+      const degraded = body.degraded_arms ?? [];
       if (leaked.length > 0) {
         warn(
           "search_cards",
-          `term docs leaking into card arm (doc_kind filter not applied): ${leaked.join(", ")}`,
+          `foreign doc ids leaking into card arm (doc_kind filter not applied): ${leaked.join(", ")}`,
         );
+      } else if (degraded.length > 0) {
+        warn("search_cards", `degraded_arms: ${degraded.join(", ")}`);
       } else if ((body.total ?? 0) > 0) {
         pass("search_cards", `index answering, ${body.total} candidates`);
       } else {
