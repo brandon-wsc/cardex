@@ -12,7 +12,7 @@ const body = `# Cardex
 
 Cardex is a pair: an Agent Skill that teaches an assistant what to check before it answers (caps, registration, exclusions, effective dates), and a public remote MCP server that returns the facts. It is open source under the MIT licence.
 
-Status: pre-alpha. Every figure currently served is illustrative synthetic data, not real issuer terms; responses mark this with \`provenance.illustrative: true\`.
+Status: pre-alpha. Most figures are now cited — verified records link to the issuer's terms with a last-checked date; anything still unverified is marked \`provenance.illustrative: true\`.
 
 ## Set up
 
