@@ -298,6 +298,20 @@ function placeholders(count: number): string {
   return Array.from({ length: count }, () => "?").join(",");
 }
 
+// D1 binds at most 100 parameters per query. A JSON array rides json_each
+// as one bind whatever the list length, so caller- and index-sized IN (?)
+// lists go through it instead of one placeholder per id — an over-long
+// list narrows results, never errors.
+function inJsonList(column: string): string {
+  return `${column} IN (SELECT value FROM json_each(?))`;
+}
+
+function pushMapped<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+  const list = map.get(key) ?? [];
+  list.push(value);
+  map.set(key, list);
+}
+
 async function groupRefsByOwner(
   db: D1Database,
   table: "rate_tags" | "rate_terms" | "alias_tags" | "alias_cards" | "term_merchants",
@@ -310,14 +324,12 @@ async function groupRefsByOwner(
   const { results } = await db
     .prepare(
       `SELECT ${ownerColumn} AS owner_id, ${refColumn} AS ref_id FROM ${table} ` +
-        `WHERE ${ownerColumn} IN (${placeholders(ownerIds.length)}) ORDER BY ${refColumn}`,
+        `WHERE ${inJsonList(ownerColumn)} ORDER BY ${refColumn}`,
     )
-    .bind(...ownerIds)
+    .bind(JSON.stringify(ownerIds))
     .all<{ owner_id: string; ref_id: string }>();
   for (const row of results) {
-    const list = grouped.get(row.owner_id) ?? [];
-    list.push(row.ref_id);
-    grouped.set(row.owner_id, list);
+    pushMapped(grouped, row.owner_id, row.ref_id);
   }
   return grouped;
 }
@@ -448,8 +460,8 @@ export async function lookupRates(
     params.push(input.tag_id);
   }
   if (cardIds) {
-    where.push(`r.card_id IN (${placeholders(cardIds.length)})`);
-    params.push(...cardIds);
+    where.push(inJsonList("r.card_id"));
+    params.push(JSON.stringify(cardIds));
   }
   if (issuer) {
     where.push(`lower(c.issuer) IN (${placeholders(issuer.params.length)})`);
@@ -482,38 +494,60 @@ export async function lookupRates(
   };
 }
 
-// The get_card payload minus its envelope — search_cards detail "cards"
-// returns the same shape per hit (ADR 0024).
-async function cardBundle(db: D1Database, card: CardRow) {
-  const { results } = await db
-    .prepare(
-      `SELECT r.id, r.card_id, r.kind, r.value, r.unit, r.source_url, ` +
-        `r.last_verified_at, r.effective_from, r.effective_to, ` +
-        `r.exclusive_group, r.priority, ? AS card_name, ? AS issuer ` +
-        `FROM rates r WHERE r.card_id = ? ORDER BY r.id`,
-    )
-    .bind(card.name, card.issuer, card.id)
-    .all<RateRow & { card_name: string; issuer: string }>();
-
-  const { results: feeRows } = await db
-    .prepare("SELECT * FROM card_fees WHERE card_id = ? ORDER BY id")
-    .bind(card.id)
-    .all<FeeRow>();
-  // Like the rate rows, fees come back regardless of their effective
-  // window — get_card is an audit fetch, and no row at all is the explicit
-  // "not researched" answer (ADR 0012).
-  const fees = feeRows.map((fee) => ({
-    ...fee,
-    illustrative: isIllustrative(fee.source_url, fee.last_verified_at),
-  }));
-
-  const rates = await rateRowsWithRefs(db, results);
-  return {
-    card,
-    rates,
-    fees,
-    term_ids: [...new Set(rates.flatMap((rate) => rate.term_ids))],
-  };
+// Rates and fees for a card set in one batch — the get_card payload minus
+// its envelope, which search_cards detail "cards" returns per hit
+// (ADR 0024). Fees come back regardless of their effective window: the
+// payload is an audit fetch, and no row at all is the explicit
+// "not researched" answer (ADR 0012).
+async function cardBundles(db: D1Database, cards: CardRow[]) {
+  const jsonIds = JSON.stringify(cards.map((card) => card.id));
+  const [rateRes, feeRes] = await db.batch([
+    db
+      .prepare(
+        `SELECT ${RATE_COLS} ` +
+          `FROM rates r JOIN cards c ON c.id = r.card_id ` +
+          `WHERE ${inJsonList("r.card_id")} ORDER BY r.card_id, r.id`,
+      )
+      .bind(jsonIds),
+    db
+      .prepare(
+        `SELECT * FROM card_fees WHERE ${inJsonList("card_id")} ` +
+          "ORDER BY card_id, id",
+      )
+      .bind(jsonIds),
+  ]);
+  const rates = await rateRowsWithRefs(
+    db,
+    rateRes.results as (RateRow & { card_name: string; issuer: string })[],
+  );
+  const ratesByCard = new Map<string, typeof rates>();
+  for (const rate of rates) {
+    pushMapped(ratesByCard, rate.card_id, rate);
+  }
+  const feesByCard = new Map<
+    string,
+    (FeeRow & { illustrative: boolean })[]
+  >();
+  for (const fee of feeRes.results as FeeRow[]) {
+    pushMapped(feesByCard, fee.card_id, {
+      ...fee,
+      illustrative: isIllustrative(fee.source_url, fee.last_verified_at),
+    });
+  }
+  return new Map(
+    cards.map((card) => {
+      const cardRates = ratesByCard.get(card.id) ?? [];
+      return [
+        card.id,
+        {
+          card,
+          rates: cardRates,
+          fees: feesByCard.get(card.id) ?? [],
+          term_ids: [...new Set(cardRates.flatMap((rate) => rate.term_ids))],
+        },
+      ];
+    }),
+  );
 }
 
 export async function getCard(db: D1Database, id: string) {
@@ -524,7 +558,7 @@ export async function getCard(db: D1Database, id: string) {
     .first<CardRow>();
   if (!card) return fail("not_found", id, seed);
 
-  const bundle = await cardBundle(db, card);
+  const bundle = (await cardBundles(db, [card])).get(card.id)!;
   return {
     ok: true as const,
     provenance: provenanceFor([...bundle.rates, ...bundle.fees]),
@@ -590,11 +624,8 @@ async function hydrateTerms(
   cardId: string | undefined,
   asOf: string,
 ): Promise<{ surviving: HydratedTerm[]; droppedIds: string[] }> {
-  const params: unknown[] = [...order];
-  const where = [
-    order.length ? `t.id IN (${placeholders(order.length)})` : "0",
-    windowContains("t.effective"),
-  ];
+  const params: unknown[] = [JSON.stringify(order)];
+  const where = [inJsonList("t.id"), windowContains("t.effective")];
   params.push(asOf, asOf);
   if (cardId !== undefined) {
     where.push("t.card_id = ?");
@@ -806,11 +837,11 @@ export async function searchTerms(
   try {
     // eslint-disable-next-line cardex/money-math -- topK is a result count, not a money value
     const topK = Math.min(Math.max(page.limit * 4, 32), SEARCH_TOPK_CAP);
-    const dense = await rankedCandidates(deps, expanded, topK);
-    const ftsOrder = await ftsRankOrEmpty(db, expanded, topK);
+    const [dense, ftsOrder] = await Promise.all([
+      rankedCandidates(deps, expanded, topK),
+      ftsRankOrEmpty(db, expanded, topK),
+    ]);
     ranked = {
-      // The fused union can exceed topK; hydration binds it into one
-      // IN (...) clause under D1's 100-parameter limit.
       order: fuseRankings(dense.order, ftsOrder).slice(0, topK),
       scoreById: dense.scoreById,
     };
@@ -906,7 +937,7 @@ export interface CardSearchDeps {
 // as_of applies to the card's rates: a discovery must carry at least one
 // in-window rate. issuer is alias-resolved exactly as lookup_rates does —
 // index-side text is never trusted for scope.
-async function hydrateCards(
+function hydrateCardsStmt(
   db: D1Database,
   order: string[],
   scope: {
@@ -914,10 +945,10 @@ async function hydrateCards(
     tagId: string | undefined;
     asOf: string;
   },
-): Promise<{ surviving: CardRow[]; droppedIds: string[] }> {
-  const params: unknown[] = [...order];
+): D1PreparedStatement {
+  const params: unknown[] = [JSON.stringify(order)];
   const where = [
-    order.length ? `c.id IN (${placeholders(order.length)})` : "0",
+    inJsonList("c.id"),
     `EXISTS (SELECT 1 FROM rates r WHERE r.card_id = c.id AND ${windowContains("r.effective")})`,
   ];
   params.push(scope.asOf, scope.asOf);
@@ -937,40 +968,41 @@ async function hydrateCards(
     );
     params.push(scope.tagId, scope.asOf, scope.asOf);
   }
-  const { results } = await db
+  return db
     .prepare(
       `SELECT c.id, c.name, c.issuer, c.network FROM cards c ` +
         `WHERE ${where.join(" AND ")}`,
     )
-    .bind(...params)
-    .all<CardRow>();
-  return partitionHits(order, results);
+    .bind(...params);
 }
 
 // Evidence hydration: term hits keep rank order per card; stale pointers
 // and out-of-window terms silently vanish — dropped_ids tracks only the
 // card arm, so a failed evidence pointer leaves no echo.
-async function hydrateEvidence(
+function hydrateEvidenceStmt(
   db: D1Database,
   termOrder: string[],
   asOf: string,
-): Promise<Map<string, string[]>> {
-  const { results } = await db
+): D1PreparedStatement {
+  return db
     .prepare(
       `SELECT t.id, t.card_id FROM terms t ` +
-        `WHERE t.id IN (${placeholders(termOrder.length)}) AND ` +
+        `WHERE ${inJsonList("t.id")} AND ` +
         windowContains("t.effective"),
     )
-    .bind(...termOrder, asOf, asOf)
-    .all<{ id: string; card_id: string }>();
-  const cardByTerm = new Map(results.map((row) => [row.id, row.card_id]));
+    .bind(JSON.stringify(termOrder), asOf, asOf);
+}
+
+function evidenceByCard(
+  rows: { id: string; card_id: string }[],
+  termOrder: string[],
+): Map<string, string[]> {
+  const cardByTerm = new Map(rows.map((row) => [row.id, row.card_id]));
   const evidence = new Map<string, string[]>();
   for (const id of termOrder) {
     const cardId = cardByTerm.get(id);
     if (!cardId) continue;
-    const ids = evidence.get(cardId) ?? [];
-    ids.push(id);
-    evidence.set(cardId, ids);
+    pushMapped(evidence, cardId, id);
   }
   return evidence;
 }
@@ -1095,17 +1127,7 @@ async function shapeCardPage<E extends Record<string, unknown>>(
       })),
     };
   }
-  const records = [];
-  for (const card of pageCards) {
-    records.push(
-      await cardRecord(
-        db,
-        card,
-        scoreById.get(card.id) ?? null,
-        evidence.get(card.id) ?? [],
-      ),
-    );
-  }
+  const records = await cardRecords(db, pageCards, scoreById, evidence);
   return {
     ...envelope,
     provenance: provenanceFor(
@@ -1115,27 +1137,38 @@ async function shapeCardPage<E extends Record<string, unknown>>(
   };
 }
 
-async function cardRecord(
+async function cardRecords(
   db: D1Database,
-  card: CardRow,
-  similarity: number | null,
-  matchedTermIds: string[],
+  cards: CardRow[],
+  scoreById: Map<string, number>,
+  evidence: Map<string, string[]>,
 ) {
-  const bundle = await cardBundle(db, card);
-  const termCount = await db
-    .prepare("SELECT count(*) AS n FROM terms WHERE card_id = ?")
-    .bind(card.id)
-    .first<{ n: number }>();
-  return {
-    ...bundle,
-    similarity,
-    matched_evidence: { matched_term_ids: matchedTermIds },
-    fact_counts: {
-      rates: bundle.rates.length,
-      terms: termCount?.n ?? 0,
-      fees: bundle.fees.length,
-    },
-  };
+  const [bundles, countRes] = await Promise.all([
+    cardBundles(db, cards),
+    db
+      .prepare(
+        `SELECT card_id, count(*) AS n FROM terms ` +
+          `WHERE ${inJsonList("card_id")} GROUP BY card_id`,
+      )
+      .bind(JSON.stringify(cards.map((card) => card.id)))
+      .all<{ card_id: string; n: number }>(),
+  ]);
+  const termCountByCard = new Map(
+    countRes.results.map((row) => [row.card_id, row.n]),
+  );
+  return cards.map((card) => {
+    const bundle = bundles.get(card.id)!;
+    return {
+      ...bundle,
+      similarity: scoreById.get(card.id) ?? null,
+      matched_evidence: { matched_term_ids: evidence.get(card.id) ?? [] },
+      fact_counts: {
+        rates: bundle.rates.length,
+        terms: termCountByCard.get(card.id) ?? 0,
+        fees: bundle.fees.length,
+      },
+    };
+  });
 }
 
 // eslint-disable-next-line complexity -- request pipeline: validate → retrieve → hydrate → shape, each step linear
@@ -1228,16 +1261,24 @@ export async function searchCards(
 
   let surviving: CardRow[];
   let droppedIds: string[];
-  let evidence = new Map<string, string[]>();
+  let evidence: Map<string, string[]>;
   try {
-    ({ surviving, droppedIds } = await hydrateCards(db, candidates, {
-      issuerParams: issuer?.params ?? null,
-      tagId: input.tag_id,
-      asOf,
-    }));
-    if (termOrder.length) {
-      evidence = await hydrateEvidence(db, termOrder, asOf);
-    }
+    const [cardRows, evidenceRows] = await db.batch([
+      hydrateCardsStmt(db, candidates, {
+        issuerParams: issuer?.params ?? null,
+        tagId: input.tag_id,
+        asOf,
+      }),
+      hydrateEvidenceStmt(db, termOrder, asOf),
+    ]);
+    ({ surviving, droppedIds } = partitionHits(
+      candidates,
+      cardRows.results as CardRow[],
+    ));
+    evidence = evidenceByCard(
+      evidenceRows.results as { id: string; card_id: string }[],
+      termOrder,
+    );
   } catch {
     return fail("search_unavailable", "hydration failed", seed);
   }
@@ -1533,8 +1574,8 @@ async function resolveScoreScope(
   // never errors the call — the caller gets the rows its known tags earned
   // plus an explicit list of what did not resolve.
   const { results: knownTagRows } = await db
-    .prepare(`SELECT id FROM tags WHERE id IN (${placeholders(tagList.length)})`)
-    .bind(...tagList)
+    .prepare(`SELECT id FROM tags WHERE ${inJsonList("id")}`)
+    .bind(JSON.stringify(tagList))
     .all<{ id: string }>();
   const knownTags = new Set(knownTagRows.map((row) => row.id));
   const unknownTagIds = tagList.filter((id) => !knownTags.has(id)).sort();
@@ -1550,13 +1591,13 @@ async function loadScoreRates(
 ) {
   const where: string[] = [
     `EXISTS (SELECT 1 FROM rate_tags rt WHERE rt.rate_id = r.id ` +
-      `AND rt.tag_id IN (${placeholders(tagList.length)}))`,
+      `AND ${inJsonList("rt.tag_id")})`,
     windowContains("r.effective"),
   ];
-  const params: unknown[] = [...tagList, asOf, asOf];
+  const params: unknown[] = [JSON.stringify(tagList), asOf, asOf];
   if (cardScope.size > 0) {
-    where.push(`r.card_id IN (${placeholders(cardScope.size)})`);
-    params.push(...cardScope);
+    where.push(inJsonList("r.card_id"));
+    params.push(JSON.stringify([...cardScope]));
   }
   const whereSql = `WHERE ${where.join(" AND ")}`;
 
@@ -1582,8 +1623,8 @@ async function loadScoreTerms(db: D1Database, rateIds: string[]) {
   const termsById = new Map<string, TermRow>();
   if (allTermIds.length) {
     const { results: termRows } = await db
-      .prepare(`SELECT * FROM terms WHERE id IN (${placeholders(allTermIds.length)})`)
-      .bind(...allTermIds)
+      .prepare(`SELECT * FROM terms WHERE ${inJsonList("id")}`)
+      .bind(JSON.stringify(allTermIds))
       .all<TermRow>();
     for (const term of termRows) termsById.set(term.id, term);
   }

@@ -121,6 +121,18 @@ describe("lookup_rates", () => {
     expect(res.total).toBe(full.records.length);
     expect(res.total).toBe(full.total);
   });
+
+  it("binds a card_ids filter wider than D1's 100-bind cap", async () => {
+    const cardIds = [
+      "card_hsbc_red",
+      ...Array.from({ length: 150 }, (_, i) => `card_pad_${i}`),
+    ];
+    const res = await lookupRates(tenv.DB, { card_ids: cardIds, limit: 100 });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.records.length).toBeGreaterThan(0);
+    expect(res.records.every((r) => r.card_id === "card_hsbc_red")).toBe(true);
+  });
 });
 
 describe("get_card", () => {
@@ -200,6 +212,35 @@ describe("get_card", () => {
     // The expired 2025 schedule still returns: get_card is an audit fetch.
     expect(res.fees[0].effective_to).toBe("2025-12-31");
   });
+
+  it("hydrates rate refs wider than D1's 100-bind cap", async () => {
+    const rateRows = [];
+    const tagRows = [];
+    for (let i = 0; i < 110; i++) {
+      rateRows.push(
+        `('rate_bulk_${i}', 'card_hsbc_red', 'rebate_percent', 1, 'percent', ` +
+          `'https://example.invalid/cardex-seed/bulk', '2026-10-01', ` +
+          `'2026-01-01', NULL)`,
+      );
+      tagRows.push(`('rate_bulk_${i}', 'dining')`);
+    }
+    await tenv.DB.batch([
+      tenv.DB.prepare(
+        "INSERT INTO rates (id, card_id, kind, value, unit, source_url, " +
+          `last_verified_at, effective_from, effective_to) VALUES ${rateRows.join(",")}`,
+      ),
+      tenv.DB.prepare(
+        `INSERT INTO rate_tags (rate_id, tag_id) VALUES ${tagRows.join(",")}`,
+      ),
+    ]);
+    const res = await getCard(tenv.DB, "card_hsbc_red");
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.rates).toHaveLength(112);
+    expect(
+      res.rates.filter((r) => r.tag_ids.includes("dining")),
+    ).toHaveLength(111);
+  });
 });
 
 describe("get_term", () => {
@@ -275,6 +316,29 @@ describe("search_terms", () => {
     // The floor runs before hydration — it is not a revalidation drop.
     expect(res.dropped_ids).toEqual([]);
     expect(res.total).toBe(1);
+  });
+
+  it("hydrates a candidate list wider than D1's 100-bind cap", async () => {
+    const rows = [];
+    const hits = [];
+    for (let i = 0; i < 100; i++) {
+      const id = `term_bulk_${String(i).padStart(3, "0")}`;
+      rows.push(`('${id}', 'card_hsbc_red', 'cap', 'bulk term ${i}')`);
+      hits.push({ id, score: 0.9 - i * 0.001 });
+    }
+    await tenv.DB.prepare(
+      `INSERT INTO terms (id, card_id, kind, text) VALUES ${rows.join(",")}`,
+    ).run();
+    const res = await searchTerms(tenv.DB, denseDeps(hits), {
+      query: "zzznomatch",
+      detail: "candidates",
+      limit: 100,
+      as_of: "2026-11-01",
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok || !("candidates" in res)) return;
+    expect(res.candidates).toHaveLength(100);
+    expect(res.total).toBe(100);
   });
 
   it("rejects an out-of-range min_similarity with invalid_query", async () => {
