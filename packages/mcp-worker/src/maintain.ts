@@ -6,6 +6,7 @@
 import { isHttpUrl } from "./query.js";
 import { rebuildClauseFamilies } from "./clause-family.js";
 import { rebuildTermsFts } from "./term-fts.js";
+import { embedHash as sha256Hex } from "./term-index-sync.js";
 
 export type Scalar = string | number | null;
 
@@ -509,10 +510,10 @@ function proposalInputError(input: ProposalInput): Failure | null {
 
 async function patchErrors(
   db: D1Database,
-  patches: unknown[],
+  patches: unknown[] | undefined,
 ): Promise<string[]> {
   const allErrors: string[] = [];
-  for (const [i, raw] of patches.entries()) {
+  for (const [i, raw] of (patches ?? []).entries()) {
     for (const e of await validatePatch(db, raw)) {
       allErrors.push(`patch[${i}]: ${e}`);
     }
@@ -522,8 +523,10 @@ async function patchErrors(
 
 export const MAINTAINER_IDENTITY = "maintainer";
 
-// Deterministic JSON: object keys sort recursively, array order stays —
-// patch order is semantic (delete-then-insert is legal), key order is not.
+function proposeOk(proposal_id: string, deduplicated: boolean, status: string) {
+  return { ok: true as const, proposal_id, deduplicated, status };
+}
+
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) {
     return `[${value.map(canonicalJson).join(",")}]`;
@@ -542,16 +545,9 @@ function canonicalJson(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
-// sha-256 hex over the canonical proposal content — the row's dedup
-// identity. proposed_by is hashed in so the identity is "who + what";
-// strings are verbatim, so identical means exactly identical fields.
-async function proposalFingerprint(input: {
-  proposed_by: string;
-  summary?: string;
-  evidence_url?: string;
-  excerpt?: string;
-  patches?: unknown[];
-}): Promise<string> {
+async function proposalFingerprint(
+  input: ProposalInput & { proposed_by: string },
+): Promise<string> {
   const preimage = canonicalJson({
     proposed_by: input.proposed_by,
     summary: input.summary,
@@ -559,33 +555,22 @@ async function proposalFingerprint(input: {
     excerpt: input.excerpt ?? null,
     patches: input.patches,
   });
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(preimage),
-  );
-  return [...new Uint8Array(digest)]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
+  return sha256Hex(preimage);
 }
 
-// Fast-path dedup read, same scope as the constraint: pending rows only.
 async function pendingByFingerprint(
   db: D1Database,
   fp: string,
-): Promise<{ id: string; status: string } | null> {
+): Promise<{ id: string } | null> {
   return db
     .prepare(
-      `SELECT id, status FROM proposals ` +
-        `WHERE dedup_key = ? AND status = 'pending'`,
+      `SELECT id FROM proposals WHERE dedup_key = ? AND status = 'pending'`,
     )
     .bind(fp)
-    .first<{ id: string; status: string }>();
+    .first<{ id: string }>();
 }
 
-// Post-collision lookup, any status — the row that held this fingerprint
-// may have raced to decided between our INSERT and this SELECT. Prefer a
-// pending holder; else the newest decided row answers "who has it now".
-async function fingerprintOwner(
+async function latestFingerprintHolder(
   db: D1Database,
   fp: string,
 ): Promise<{ id: string; status: string } | null> {
@@ -602,28 +587,19 @@ export async function proposeChange(db: D1Database, input: ProposalInput) {
   const badInput = proposalInputError(input);
   if (badInput) return badInput;
 
-  // The dedup read runs before the queue cap and patch validation: a
-  // retry must not see its own row counted toward the cap, and it gets
-  // the stored answer back instead of a verdict re-derived against
-  // today's schema — a migration can flip yesterday-valid content.
   const fp = await proposalFingerprint({
     ...input,
     proposed_by: MAINTAINER_IDENTITY,
   });
   const existing = await pendingByFingerprint(db, fp);
   if (existing) {
-    return {
-      ok: true as const,
-      proposal_id: existing.id,
-      deduplicated: true,
-      status: existing.status,
-    };
+    return proposeOk(existing.id, true, "pending");
   }
 
   if (await pendingQueueFull(db)) {
     return fail("invalid_proposal", "pending queue is full — wait for review");
   }
-  const allErrors = await patchErrors(db, input.patches ?? []);
+  const allErrors = await patchErrors(db, input.patches);
   if (allErrors.length > 0) {
     return fail("invalid_patch", allErrors.join("; "));
   }
@@ -656,26 +632,18 @@ async function insertProposal(
     .run();
 
   if (res.meta.changes === 0) {
-    // Lost the race: a concurrent identical call won the partial index.
-    // The re-SELECT, not an error string, decides what happened — only a
-    // uuid PK collision could leave no fingerprint row, an honest throw.
-    const winner = await fingerprintOwner(db, fp);
-    if (!winner) {
-      throw new Error("proposal insert ignored without a dedup match");
-    }
-    return {
-      ok: true as const,
-      proposal_id: winner.id,
-      deduplicated: true,
-      status: winner.status,
-    };
+    return adoptWinningTwin(db, fp);
   }
-  return {
-    ok: true as const,
-    proposal_id: id,
-    deduplicated: false,
-    status: "pending",
-  };
+  return proposeOk(id, false, "pending");
+}
+
+// The re-SELECT, not an error string, decides what a zero-change insert means.
+async function adoptWinningTwin(db: D1Database, fp: string) {
+  const winner = await latestFingerprintHolder(db, fp);
+  if (!winner) {
+    throw new Error("proposal insert ignored without a dedup match");
+  }
+  return proposeOk(winner.id, true, winner.status);
 }
 
 // Fast-path read only — the conditional writes below are the real guard,
@@ -705,7 +673,7 @@ async function proposalContentError(
 ): Promise<Failure | null> {
   const badInput = proposalInputError(input);
   if (badInput) return badInput;
-  const allErrors = await patchErrors(db, input.patches ?? []);
+  const allErrors = await patchErrors(db, input.patches);
   return allErrors.length > 0
     ? fail("invalid_patch", allErrors.join("; "))
     : null;
@@ -722,10 +690,6 @@ export async function amendProposal(
   const bad = await proposalContentError(db, input);
   if (bad) return bad;
 
-  // The fingerprint rides the same conditional UPDATE so the invariant
-  // "a pending row's dedup_key hashes its current content" survives
-  // amendment — and a rewrite identical to another pending proposal
-  // violates the partial index instead of silently stacking a twin.
   const fp = await proposalFingerprint({
     ...input,
     proposed_by: MAINTAINER_IDENTITY,
@@ -755,17 +719,14 @@ export async function amendProposal(
   return { ok: true as const };
 }
 
-// A thrown UPDATE plus a different pending row holding this fingerprint
-// means the unique index fired — no error-string sniffing. Anything else
-// is a real failure and rethrows.
 async function amendCollision(
   db: D1Database,
   id: string,
   fp: string,
   e: unknown,
 ): Promise<Failure> {
-  const other = await fingerprintOwner(db, fp);
-  if (other && other.id !== id) {
+  const other = await latestFingerprintHolder(db, fp);
+  if (other && other.status === "pending" && other.id !== id) {
     return fail(
       "invalid_proposal",
       `identical to pending proposal:${other.id}`,

@@ -586,6 +586,27 @@ describe("proposeChange idempotency", () => {
     expect(again.deduplicated).toBe(true);
   });
 
+  it("treats a reordered patch array as distinct content", async () => {
+    const second = {
+      op: "update" as const,
+      table: "terms",
+      id: "term_dbs_min_spend",
+      set: { cap_hkd: 100 },
+    };
+    const first = await proposeChange(tenv.DB, {
+      ...base,
+      patches: [...base.patches, second],
+    });
+    const again = await proposeChange(tenv.DB, {
+      ...base,
+      patches: [second, ...base.patches],
+    });
+    expect(first.ok && again.ok).toBe(true);
+    if (!first.ok || !again.ok) return;
+    expect(again.proposal_id).not.toBe(first.proposal_id);
+    expect(again.deduplicated).toBe(false);
+  });
+
   it("lets a burst of distinct proposals through", async () => {
     const before = await pendingCount();
     const ids = new Set<string>();
