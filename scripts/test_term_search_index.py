@@ -36,10 +36,9 @@ class TermSearchIndexTests(unittest.TestCase):
         self.assertEqual(record["id"], term["id"])
         self.assertEqual(record["values"], [0.1, 0.2])
         meta = record["metadata"]
+        self.assertEqual(meta["doc_kind"], "term")
         self.assertEqual(meta["card_id"], term["card_id"])
         self.assertEqual(meta["kind"], term["kind"])
-        # No fact text ever enters the index — metadata is routing/debugging
-        # context plus the diff hash.
         for value in meta.values():
             self.assertNotIn(term["text"], str(value))
         self.assertEqual(
@@ -68,13 +67,19 @@ class TermSearchIndexTests(unittest.TestCase):
         self.assertEqual(indexer.parse_vector_ids("a\nb\n"), ["a", "b"])
         self.assertEqual(indexer.parse_vector_ids(""), [])
 
-    def test_stale_ids_lists_indexed_ids_missing_from_terms(self):
-        live = {t["id"] for t in self.terms}
+    def test_nonempty_live_card_ids_reads_seed(self):
+        ids = indexer.nonempty_live_card_ids("seed")
+        self.assertIn("card_hsbc_red", ids)
+        self.assertTrue(all(i.startswith("card_") for i in ids))
+
+    def test_stale_ids_lists_indexed_ids_missing_from_live_docs(self):
+        live = {t["id"] for t in self.terms} | {"card_live"}
         stale = indexer.stale_ids(
-            [*sorted(live)[:2], "term_ghost", "term_deleted"], self.terms
+            [*sorted(live)[:2], "card_live", "term_ghost", "card_deleted"],
+            live,
         )
-        self.assertEqual(stale, ["term_deleted", "term_ghost"])
-        self.assertEqual(indexer.stale_ids(sorted(live), self.terms), [])
+        self.assertEqual(stale, ["card_deleted", "term_ghost"])
+        self.assertEqual(indexer.stale_ids(sorted(live), live), [])
 
 
 if __name__ == "__main__":

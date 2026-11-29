@@ -90,9 +90,9 @@ flowchart TD
     DOC --> EMB{--provider}
     EMB -->|default, free| OL[Ollama bge-m3:567m-fp16]
     EMB -->|env creds| CF[Workers AI bge-m3]
-    OL & CF --> ND["terms-vectors.ndjson<br/>{id: term_id, values, metadata:<br/>card_id, kind, effective_from/to, embed_hash}"]
+    OL & CF --> ND["terms-vectors.ndjson<br/>{id: term_id, values, metadata:<br/>doc_kind, card_id, kind, effective_from/to, embed_hash}"]
     ND --> UP[/"wrangler vectorize upsert<br/>cardex-terms --file"/]
-    ND -.->|"--check-stale"| DIFF[list-vectors ids<br/>− live term ids]
+    ND -.->|"--check-stale"| DIFF[list-vectors ids<br/>− live term + card ids]
     DIFF --> DEL[/"wrangler vectorize<br/>delete-vectors --ids"/]
 ```
 

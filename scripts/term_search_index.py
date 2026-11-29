@@ -10,10 +10,14 @@ bge-m3, and emits:
 
 (--check-stale diffs against `wrangler vectorize list-vectors`.)
 
-The index holds pointers only — vector id = term id, metadata is
-card_id/kind/effective window/embed_hash for diffing. Fact text never enters
-the index; D1 remains the sole facts store and revalidates every hit at
-request time.
+ADR 0024: the index holds two doc kinds — this script builds the term
+side (card docs come from the Worker's scheduled reconcile), so
+--check-stale diffs index ids against both live sets.
+
+The index holds pointers only — vector id = doc id, metadata is
+doc_kind/card_id/kind/effective window/embed_hash for diffing. Fact text
+never enters the index; D1 remains the sole facts store and revalidates
+every hit at request time.
 """
 
 import argparse
@@ -24,11 +28,14 @@ import sys
 from pathlib import Path
 
 from term_search_eval import (
+    CARDS_SQL,
     MODEL,
     OLLAMA_MODEL,
     ROOT,
+    TERMS_SQL,
     embed,
     embed_ollama,
+    load_card_ids,
     load_terms,
     term_text,
 )
@@ -36,11 +43,6 @@ from term_search_eval import (
 WORKER_DIR = ROOT / "packages/mcp-worker"
 DEFAULT_INDEX = "cardex-terms"
 DEFAULT_OUT = ROOT / "scripts" / "out"
-TERMS_SQL = (
-    "SELECT t.id, t.card_id, c.name AS card_name, t.kind, t.text, "
-    "t.effective_from, t.effective_to FROM terms t "
-    "JOIN cards c ON c.id = t.card_id ORDER BY t.id"
-)
 
 
 def parse_d1_results(body):
@@ -59,12 +61,12 @@ def parse_d1_results(body):
     return rows
 
 
-def d1_terms(remote):
+def d1_query(remote, sql, label):
     flag = "--remote" if remote else "--local"
     proc = subprocess.run(
         [
             "pnpm", "exec", "wrangler", "d1", "execute", "cardex-db",
-            flag, "--json", "--command", TERMS_SQL,
+            flag, "--json", "--command", sql,
         ],
         cwd=WORKER_DIR,
         capture_output=True,
@@ -75,18 +77,27 @@ def d1_terms(remote):
         raise RuntimeError(
             f"wrangler d1 execute {flag} failed: {proc.stderr.strip()[:400]}"
         )
-    terms = parse_d1_results(proc.stdout)
-    if not terms:
+    rows = parse_d1_results(proc.stdout)
+    if not rows:
         raise RuntimeError(
-            f"d1 execute {flag} returned no terms — is the database seeded?"
+            f"d1 execute {flag} returned no {label} — is the database seeded?"
         )
-    return terms
+    return rows
+
+
+def d1_terms(remote):
+    return d1_query(remote, TERMS_SQL, "terms")
+
+
+def d1_cards(remote):
+    return d1_query(remote, CARDS_SQL, "cards")
 
 
 def vector_record(term, vector):
     """One index record: id is the term id; metadata is pointers only —
-    embed_hash lets a later reindex skip rows whose document did not change."""
+    doc_kind for the reconcile's doc-kind sweep, embed_hash for diffing."""
     metadata = {
+        "doc_kind": "term",
         "card_id": term["card_id"],
         "kind": term["kind"],
         "embed_hash": hashlib.sha256(term_text(term).encode()).hexdigest(),
@@ -137,10 +148,22 @@ def parse_vector_ids(text):
     return ids
 
 
-def stale_ids(indexed_ids, terms):
-    """Ids the index holds that no longer exist as Terms — delete candidates."""
-    live = {term["id"] for term in terms}
-    return sorted({i for i in indexed_ids if i not in live})
+def stale_ids(indexed_ids, live_doc_ids):
+    """Index ids no live doc owns — delete candidates. ADR 0024: the live
+    set must cover every doc kind (terms ∪ cards)."""
+    return sorted({i for i in indexed_ids if i not in live_doc_ids})
+
+
+def nonempty_live_card_ids(source):
+    if source == "seed":
+        ids = load_card_ids(ROOT / "seed/seed.sql")
+    else:
+        ids = [row["id"] for row in d1_cards(remote=source == "remote")]
+    if not ids:
+        raise RuntimeError(
+            f"{source} returned no card ids — refusing to emit a stale list"
+        )
+    return set(ids)
 
 
 def list_indexed_ids(index_name):
@@ -185,8 +208,8 @@ def main():
     parser.add_argument(
         "--check-stale",
         action="store_true",
-        help="diff live Term ids against the index via wrangler list-vectors "
-        "and emit a stale-id delete list",
+        help="diff live doc ids (terms + cards) against the index via "
+        "wrangler list-vectors and emit a stale-id delete list",
     )
     args = parser.parse_args()
 
@@ -196,6 +219,10 @@ def main():
     else:
         terms = d1_terms(remote=args.source == "remote")
         origin = f"d1-{args.source}"
+    if not terms:
+        raise RuntimeError(
+            f"{args.source} returned no terms — refusing to build"
+        )
 
     embed_fn = embed_ollama
     if args.provider == "cloudflare":
@@ -229,7 +256,10 @@ def main():
     stale_path = None
     stale = []
     if args.check_stale:
-        stale = stale_ids(list_indexed_ids(args.index_name), terms)
+        live_ids = {term["id"] for term in terms} | nonempty_live_card_ids(
+            args.source
+        )
+        stale = stale_ids(list_indexed_ids(args.index_name), live_ids)
         stale_path = args.out_dir / "stale-vector-ids.txt"
         stale_path.write_text("".join(f"{i}\n" for i in stale))
 
