@@ -562,7 +562,7 @@ async function pendingByFingerprint(
   db: D1Database,
   fp: string,
 ): Promise<{ id: string } | null> {
-  return db
+  return await db
     .prepare(
       `SELECT id FROM proposals WHERE dedup_key = ? AND status = 'pending'`,
     )
@@ -574,7 +574,7 @@ async function latestFingerprintHolder(
   db: D1Database,
   fp: string,
 ): Promise<{ id: string; status: string } | null> {
-  return db
+  return await db
     .prepare(
       `SELECT id, status FROM proposals WHERE dedup_key = ? ` +
         `ORDER BY (status = 'pending') DESC, created_at DESC LIMIT 1`,
