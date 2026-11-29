@@ -493,35 +493,65 @@ export async function lookupRates(
 // The get_card payload minus its envelope — search_cards detail "cards"
 // returns the same shape per hit (ADR 0024).
 async function cardBundle(db: D1Database, card: CardRow) {
-  const { results } = await db
-    .prepare(
-      `SELECT r.id, r.card_id, r.kind, r.value, r.unit, r.source_url, ` +
-        `r.last_verified_at, r.effective_from, r.effective_to, ` +
-        `r.exclusive_group, r.priority, ? AS card_name, ? AS issuer ` +
-        `FROM rates r WHERE r.card_id = ? ORDER BY r.id`,
-    )
-    .bind(card.name, card.issuer, card.id)
-    .all<RateRow & { card_name: string; issuer: string }>();
+  return (await cardBundles(db, [card])).get(card.id)!;
+}
 
-  const { results: feeRows } = await db
-    .prepare("SELECT * FROM card_fees WHERE card_id = ? ORDER BY id")
-    .bind(card.id)
-    .all<FeeRow>();
-  // Like the rate rows, fees come back regardless of their effective
-  // window — get_card is an audit fetch, and no row at all is the explicit
-  // "not researched" answer (ADR 0012).
-  const fees = feeRows.map((fee) => ({
-    ...fee,
-    illustrative: isIllustrative(fee.source_url, fee.last_verified_at),
-  }));
-
-  const rates = await rateRowsWithRefs(db, results);
-  return {
-    card,
-    rates,
-    fees,
-    term_ids: [...new Set(rates.flatMap((rate) => rate.term_ids))],
-  };
+// Rates and fees for a card set in one batch — fees come back regardless
+// of their effective window: the payload is an audit fetch, and no row at
+// all is the explicit "not researched" answer (ADR 0012).
+async function cardBundles(db: D1Database, cards: CardRow[]) {
+  const jsonIds = JSON.stringify(cards.map((card) => card.id));
+  const [rateRes, feeRes] = await db.batch([
+    db
+      .prepare(
+        `SELECT ${RATE_COLS} ` +
+          `FROM rates r JOIN cards c ON c.id = r.card_id ` +
+          `WHERE ${inJsonList("r.card_id")} ORDER BY r.card_id, r.id`,
+      )
+      .bind(jsonIds),
+    db
+      .prepare(
+        `SELECT * FROM card_fees WHERE ${inJsonList("card_id")} ` +
+          "ORDER BY card_id, id",
+      )
+      .bind(jsonIds),
+  ]);
+  const rates = await rateRowsWithRefs(
+    db,
+    rateRes.results as (RateRow & { card_name: string; issuer: string })[],
+  );
+  const ratesByCard = new Map<string, typeof rates>();
+  for (const rate of rates) {
+    const list = ratesByCard.get(rate.card_id) ?? [];
+    list.push(rate);
+    ratesByCard.set(rate.card_id, list);
+  }
+  const feesByCard = new Map<
+    string,
+    (FeeRow & { illustrative: boolean })[]
+  >();
+  for (const fee of feeRes.results as FeeRow[]) {
+    const list = feesByCard.get(fee.card_id) ?? [];
+    list.push({
+      ...fee,
+      illustrative: isIllustrative(fee.source_url, fee.last_verified_at),
+    });
+    feesByCard.set(fee.card_id, list);
+  }
+  return new Map(
+    cards.map((card) => {
+      const cardRates = ratesByCard.get(card.id) ?? [];
+      return [
+        card.id,
+        {
+          card,
+          rates: cardRates,
+          fees: feesByCard.get(card.id) ?? [],
+          term_ids: [...new Set(cardRates.flatMap((rate) => rate.term_ids))],
+        },
+      ];
+    }),
+  );
 }
 
 export async function getCard(db: D1Database, id: string) {
@@ -1119,70 +1149,29 @@ async function cardRecords(
   scoreById: Map<string, number>,
   evidence: Map<string, string[]>,
 ) {
-  const jsonIds = JSON.stringify(cards.map((card) => card.id));
-  const [rateRes, feeRes, countRes] = await db.batch([
-    db
-      .prepare(
-        `SELECT ${RATE_COLS} ` +
-          `FROM rates r JOIN cards c ON c.id = r.card_id ` +
-          `WHERE ${inJsonList("r.card_id")} ORDER BY r.card_id, r.id`,
-      )
-      .bind(jsonIds),
-    db
-      .prepare(
-        `SELECT * FROM card_fees WHERE ${inJsonList("card_id")} ` +
-          "ORDER BY card_id, id",
-      )
-      .bind(jsonIds),
+  const [bundles, countRes] = await Promise.all([
+    cardBundles(db, cards),
     db
       .prepare(
         `SELECT card_id, count(*) AS n FROM terms ` +
           `WHERE ${inJsonList("card_id")} GROUP BY card_id`,
       )
-      .bind(jsonIds),
+      .bind(JSON.stringify(cards.map((card) => card.id)))
+      .all<{ card_id: string; n: number }>(),
   ]);
-  const rates = await rateRowsWithRefs(
-    db,
-    rateRes.results as (RateRow & { card_name: string; issuer: string })[],
-  );
-  const ratesByCard = new Map<string, typeof rates>();
-  for (const rate of rates) {
-    const list = ratesByCard.get(rate.card_id) ?? [];
-    list.push(rate);
-    ratesByCard.set(rate.card_id, list);
-  }
-  const feesByCard = new Map<
-    string,
-    (FeeRow & { illustrative: boolean })[]
-  >();
-  for (const fee of feeRes.results as FeeRow[]) {
-    const list = feesByCard.get(fee.card_id) ?? [];
-    list.push({
-      ...fee,
-      illustrative: isIllustrative(fee.source_url, fee.last_verified_at),
-    });
-    feesByCard.set(fee.card_id, list);
-  }
   const termCountByCard = new Map(
-    (countRes.results as { card_id: string; n: number }[]).map((row) => [
-      row.card_id,
-      row.n,
-    ]),
+    countRes.results.map((row) => [row.card_id, row.n]),
   );
   return cards.map((card) => {
-    const cardRates = ratesByCard.get(card.id) ?? [];
-    const cardFees = feesByCard.get(card.id) ?? [];
+    const bundle = bundles.get(card.id)!;
     return {
-      card,
-      rates: cardRates,
-      fees: cardFees,
-      term_ids: [...new Set(cardRates.flatMap((rate) => rate.term_ids))],
+      ...bundle,
       similarity: scoreById.get(card.id) ?? null,
       matched_evidence: { matched_term_ids: evidence.get(card.id) ?? [] },
       fact_counts: {
-        rates: cardRates.length,
+        rates: bundle.rates.length,
         terms: termCountByCard.get(card.id) ?? 0,
-        fees: cardFees.length,
+        fees: bundle.fees.length,
       },
     };
   });
