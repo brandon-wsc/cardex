@@ -118,8 +118,6 @@ try {
     fail("list_tags", JSON.stringify(tagPayload));
   }
 
-  // Index absent/empty degrades to search_unavailable, which is legal;
-  // only an unexpected failure or a thrown call warns.
   try {
     const res = await client.callTool({
       name: "search_terms",
