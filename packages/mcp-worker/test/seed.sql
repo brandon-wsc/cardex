@@ -10,6 +10,7 @@ DELETE FROM alias_tags;
 DELETE FROM alias_cards;
 DELETE FROM aliases;
 DELETE FROM term_merchants;
+DELETE FROM clause_family;
 DELETE FROM terms;
 DELETE FROM rates;
 DELETE FROM tags;

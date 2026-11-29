@@ -4,6 +4,7 @@
 // structured patches — never raw SQL.
 
 import { isHttpUrl } from "./query.js";
+import { rebuildClauseFamilies } from "./clause-family.js";
 import { rebuildTermsFts } from "./term-fts.js";
 
 export type Scalar = string | number | null;
@@ -1001,6 +1002,12 @@ export async function decideProposal(
   }
   await rebuildTermsFts(db).catch((e) => {
     console.error(`proposal ${id}: terms_fts rebuild failed`, e);
+  });
+  // ADR 0026: the family partition rides the same post-apply rebuild —
+  // unconditional, since a cards rename or a gate-column edit can rewire
+  // families as surely as a terms patch.
+  await rebuildClauseFamilies(db, now.slice(0, 10)).catch((e) => {
+    console.error(`proposal ${id}: clause_family rebuild failed`, e);
   });
   return { ok: true as const, status: "applied" };
 }

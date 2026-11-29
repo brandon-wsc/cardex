@@ -15,6 +15,7 @@ import {
   termIndexDeps,
   termSearchDeps,
 } from "./server.js";
+import { rebuildClauseFamilies } from "./clause-family.js";
 import { rebuildTermsFts } from "./term-fts.js";
 import { reconcileSearchIndex } from "./term-index-sync.js";
 import {
@@ -442,6 +443,14 @@ export default {
       rebuildTermsFts(env.DB)
         .then((n) => console.log(`terms_fts rebuild: ${n} rows`))
         .catch((e) => console.error("terms_fts rebuild failed:", e)),
+    );
+    // ADR 0026: the same tick refreshes the family partition — this run
+    // is what drops bridge terms that expired since the last apply,
+    // because a date rolling past effective_to writes nothing.
+    ctx.waitUntil(
+      rebuildClauseFamilies(env.DB, new Date().toISOString().slice(0, 10))
+        .then((n) => console.log(`clause_family rebuild: ${n} rows`))
+        .catch((e) => console.error("clause_family rebuild failed:", e)),
     );
     const deps = termIndexDeps(env);
     if (!deps) {

@@ -4,6 +4,7 @@ import type { D1Migration } from "@cloudflare/vitest-plugin";
 import fc from "fast-check";
 import { ISSUER_ALIASES, NETWORK_ALIASES } from "./aliases";
 import { listReports } from "./maintain";
+import { rebuildClauseFamilies } from "./clause-family";
 import { rebuildTermsFts } from "./term-fts";
 import {
   applyLimit,
@@ -573,6 +574,9 @@ describe("search_terms", () => {
       )
       .run();
 
+  const rebuildFamilies = () =>
+    rebuildClauseFamilies(tenv.DB, "2026-11-01");
+
   const seedClauseFamily = async () => {
     await insertFamilyTerm("term_fam_alpha", "card_hsbc_red",
       "Cross-border fee of 1% on HKD spend outside Hong Kong.");
@@ -582,6 +586,7 @@ describe("search_terms", () => {
       "HKD spend outside Hong Kong attracts a 1% cross-border fee.");
     await insertFamilyTerm("term_fam_expired", "card_aeon",
       "Cross-border fee of 1% on HKD spend outside Hong Kong.", true);
+    await rebuildFamilies();
   };
 
   it("returns one representative per clause family", async () => {
@@ -652,6 +657,7 @@ describe("search_terms", () => {
       "Cross-border fee of 1% on HKD spend outside Hong Kong.");
     await insertFamilyTerm("term_fam_beta", "card_citi_cash",
       "A 1% cross-border fee applies to HKD spend outside Hong Kong.");
+    await rebuildFamilies();
     const res = await searchTerms(
       tenv.DB,
       denseDeps([
@@ -672,6 +678,7 @@ describe("search_terms", () => {
       "Cross-border fee of 1% on HKD spend outside Hong Kong.");
     await insertFamilyTerm("term_fam_delta", "card_citi_cash",
       "Cross-border fee of 2% on HKD spend outside Hong Kong.");
+    await rebuildFamilies();
     const res = await searchTerms(
       tenv.DB,
       denseDeps([
@@ -698,6 +705,7 @@ describe("search_terms", () => {
     await insertFamilyTerm("term_fam_delta", "card_citi_cash",
       "Illustrative rebate cap of HK$300 per month.",
       false, { kind: "cap", cap_hkd: 300, period: "calendar_month" });
+    await rebuildFamilies();
     const res = await searchTerms(
       tenv.DB,
       denseDeps([
@@ -722,6 +730,7 @@ describe("search_terms", () => {
       "Cross-border fee of 1% on HKD spend outside Hong Kong.");
     await insertFamilyTerm("term_fam_delta", "card_hsbc_red",
       "A 1% cross-border fee applies to HKD spend outside Hong Kong.");
+    await rebuildFamilies();
     const res = await searchTerms(
       tenv.DB,
       denseDeps([
@@ -739,6 +748,99 @@ describe("search_terms", () => {
     expect(res.records[0].sibling_term_ids).toEqual([]);
     expect(res.records[1].sibling_term_ids).toEqual([]);
     expect(res.total).toBe(2);
+  });
+
+  it("treats a term absent from clause_family as a singleton family", async () => {
+    await insertFamilyTerm("term_fam_alpha", "card_hsbc_red",
+      "Cross-border fee of 1% on HKD spend outside Hong Kong.");
+    await insertFamilyTerm("term_fam_beta", "card_citi_cash",
+      "A 1% cross-border fee applies to HKD spend outside Hong Kong.");
+    // No rebuild — neither term has a mapping row, so each is its own
+    // family even though the gated clustering would merge them (ADR 0026 §2).
+    const res = await searchTerms(
+      tenv.DB,
+      denseDeps([
+        { id: "term_fam_alpha", score: 0.9 },
+        { id: "term_fam_beta", score: 0.85 },
+      ]),
+      { query: "cross-border fee", as_of: "2026-11-01" },
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok || !("records" in res)) return;
+    expect(res.records.map((r) => r.id)).toEqual([
+      "term_fam_alpha",
+      "term_fam_beta",
+    ]);
+    expect(res.records[0].sibling_term_ids).toEqual([]);
+    expect(res.records[1].sibling_term_ids).toEqual([]);
+    expect(res.total).toBe(2);
+  });
+
+  it("groups hits through the materialized mapping, not live clustering", async () => {
+    await insertFamilyTerm("term_fam_alpha", "card_hsbc_red",
+      "Cross-border fee of 1% on HKD spend outside Hong Kong.");
+    await insertFamilyTerm("term_fam_delta", "card_citi_cash",
+      "Cross-border fee of 2% on HKD spend outside Hong Kong.");
+    // Different amounts can never share a family under the gate — the merge
+    // below exists only because the table says so (ADR 0026 §4).
+    await tenv.DB.batch([
+      tenv.DB.prepare(
+        "INSERT INTO clause_family (term_id, family_id) " +
+          "VALUES ('term_fam_alpha', 'term_fam_alpha')",
+      ),
+      tenv.DB.prepare(
+        "INSERT INTO clause_family (term_id, family_id) " +
+          "VALUES ('term_fam_delta', 'term_fam_alpha')",
+      ),
+    ]);
+    const res = await searchTerms(
+      tenv.DB,
+      denseDeps([
+        { id: "term_fam_delta", score: 0.9 },
+        { id: "term_fam_alpha", score: 0.85 },
+      ]),
+      { query: "cross-border fee", as_of: "2026-11-01" },
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok || !("records" in res)) return;
+    expect(res.records.map((r) => r.id)).toEqual(["term_fam_delta"]);
+    expect(res.records[0].sibling_term_ids).toEqual(["term_fam_alpha"]);
+    expect(res.total).toBe(1);
+  });
+
+  it("rebuildClauseFamilies maps active terms to their family root", async () => {
+    await seedClauseFamily();
+    const { results } = await tenv.DB
+      .prepare(
+        "SELECT term_id, family_id FROM clause_family " +
+          "WHERE term_id LIKE 'term_fam_%' ORDER BY term_id",
+      )
+      .all<{ term_id: string; family_id: string }>();
+    const map = new Map(results.map((r) => [r.term_id, r.family_id]));
+    expect(map.get("term_fam_alpha")).toBe("term_fam_alpha");
+    expect(map.get("term_fam_beta")).toBe("term_fam_alpha");
+    expect(map.get("term_fam_gamma")).toBe("term_fam_alpha");
+    expect(map.has("term_fam_expired")).toBe(false);
+  });
+
+  it("rebuildClauseFamilies drops a term that expired since the last rebuild", async () => {
+    await seedClauseFamily();
+    await tenv.DB
+      .prepare(
+        "UPDATE terms SET effective_to = '2026-06-30' " +
+          "WHERE id = 'term_fam_gamma'",
+      )
+      .run();
+    await rebuildFamilies();
+    const { results } = await tenv.DB
+      .prepare(
+        "SELECT term_id, family_id FROM clause_family " +
+          "WHERE term_id LIKE 'term_fam_%' ORDER BY term_id",
+      )
+      .all<{ term_id: string; family_id: string }>();
+    const map = new Map(results.map((r) => [r.term_id, r.family_id]));
+    expect(map.has("term_fam_gamma")).toBe(false);
+    expect(map.get("term_fam_beta")).toBe("term_fam_alpha");
   });
 
   it("honors limit over family representatives and reports the pre-limit family total", async () => {

@@ -11,9 +11,10 @@ cd "$(dirname "$0")/.."
 
 FACTS_TABLES=(meta cards card_fees tags rates rate_tags terms rate_terms term_merchants aliases alias_tags alias_cards search_glosses)
 # All tables, children before parents, matching migration FK order.
-# search_index_dirty is ops state (ADR 0015, 0024): never dumped, but cleared so a
-# reloaded seed does not carry stale marks into local dev.
-ALL_TABLES=(rate_terms rate_tags alias_tags alias_cards aliases term_merchants terms rates tags card_fees cards reports proposals meta search_index_dirty search_glosses)
+# search_index_dirty and clause_family are ops/derived state (ADR 0015,
+# 0024, 0026): never dumped, but cleared so a reloaded seed does not carry
+# stale marks or partitions into local dev.
+ALL_TABLES=(rate_terms rate_tags alias_tags alias_cards aliases term_merchants clause_family terms rates tags card_fees cards reports proposals meta search_index_dirty search_glosses)
 
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT

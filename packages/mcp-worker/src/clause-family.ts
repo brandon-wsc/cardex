@@ -160,3 +160,40 @@ export function clauseFamilies(rows: FamilyTerm[]): ClauseFamilyIndex {
     membersOf: (root) => members.get(root) ?? [],
   };
 }
+
+// ADR 0026: the partition is materialized in clause_family instead of
+// being recomputed per request. decideProposal runs this after each
+// apply batch and the scheduled reconcile runs it every tick — the
+// second caller is what catches passive expiry, since a date rolling
+// past effective_to produces no write event. The corpus is the terms
+// active at `asOf` — the same set a default search_terms request would
+// have clustered under the runtime version.
+export async function rebuildClauseFamilies(
+  db: D1Database,
+  asOf: string,
+): Promise<number> {
+  const { results: rows } = await db
+    .prepare(
+      `SELECT t.id, t.card_id, t.text, ` +
+        `t.${GATE_FIELDS.join(", t.")}, ` +
+        `c.name AS card_name FROM terms t ` +
+        `JOIN cards c ON c.id = t.card_id ` +
+        `WHERE (t.effective_from IS NULL OR t.effective_from <= ?) AND ` +
+        `(t.effective_to IS NULL OR t.effective_to >= ?) ORDER BY t.id`,
+    )
+    .bind(asOf, asOf)
+    .all<FamilyTerm>();
+  const index = clauseFamilies(rows);
+  const statements = [db.prepare("DELETE FROM clause_family")];
+  for (const row of rows) {
+    statements.push(
+      db
+        .prepare(
+          "INSERT INTO clause_family (term_id, family_id) VALUES (?, ?)",
+        )
+        .bind(row.id, index.rootOf(row.id)),
+    );
+  }
+  await db.batch(statements);
+  return rows.length;
+}
