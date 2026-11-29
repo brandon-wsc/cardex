@@ -755,8 +755,7 @@ describe("search_terms", () => {
       "Cross-border fee of 1% on HKD spend outside Hong Kong.");
     await insertFamilyTerm("term_fam_beta", "card_citi_cash",
       "A 1% cross-border fee applies to HKD spend outside Hong Kong.");
-    // No rebuild — neither term has a mapping row, so each is its own
-    // family even though the gated clustering would merge them (ADR 0026 §2).
+    // No rebuild — no mapping rows, so each is a singleton family (ADR 0026).
     const res = await searchTerms(
       tenv.DB,
       denseDeps([
@@ -781,8 +780,8 @@ describe("search_terms", () => {
       "Cross-border fee of 1% on HKD spend outside Hong Kong.");
     await insertFamilyTerm("term_fam_delta", "card_citi_cash",
       "Cross-border fee of 2% on HKD spend outside Hong Kong.");
-    // Different amounts can never share a family under the gate — the merge
-    // below exists only because the table says so (ADR 0026 §4).
+    // Different amounts can never merge under the gate — only the table
+    // can produce this family (ADR 0026).
     await tenv.DB.batch([
       tenv.DB.prepare(
         "INSERT INTO clause_family (term_id, family_id) " +

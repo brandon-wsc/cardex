@@ -161,13 +161,10 @@ export function clauseFamilies(rows: FamilyTerm[]): ClauseFamilyIndex {
   };
 }
 
-// ADR 0026: the partition is materialized in clause_family instead of
-// being recomputed per request. decideProposal runs this after each
-// apply batch and the scheduled reconcile runs it every tick — the
-// second caller is what catches passive expiry, since a date rolling
-// past effective_to produces no write event. The corpus is the terms
-// active at `asOf` — the same set a default search_terms request would
-// have clustered under the runtime version.
+// ADR 0026: the materialized partition, rebuilt by rebuildDerivedState
+// post-apply and on each reconcile tick. The corpus is terms active at
+// `asOf` — the set a default search_terms request would have clustered
+// under the runtime version.
 export async function rebuildClauseFamilies(
   db: D1Database,
   asOf: string,

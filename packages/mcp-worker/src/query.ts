@@ -741,13 +741,10 @@ async function activeFamilyMembers(
   return members;
 }
 
-// ADR 0026: grouping reads the materialized clause_family partition —
-// rebuilt on apply and on each reconcile tick — instead of clustering
-// the corpus per request. A surviving hit with no row was inactive at
-// the last rebuild and is its own family. Siblings are the family's
-// members that are active at the request's as_of: the join back to
-// terms keeps the window filter exact even though the partition is the
-// current-corpus one.
+// ADR 0026: grouping reads the materialized clause_family partition
+// instead of clustering the corpus per request — a hit with no row is
+// its own family. Siblings join back to terms so the request's as_of
+// window stays exact even though membership is the current partition.
 async function groupByClauseFamily(
   db: D1Database,
   surviving: HydratedTerm[],
