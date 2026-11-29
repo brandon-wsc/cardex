@@ -107,6 +107,18 @@ describe("verifyAccessJwt", () => {
       await verifyAccessJwt(unsigned, jwks, { aud: AUD, team: TEAM }),
     ).toBeNull();
   });
+
+  it("rejects a JWKS whose keys are not objects", async () => {
+    const jwt = await makeJwt(goodPayload());
+    for (const bad of [{ keys: [null] }, { keys: ["x"] }]) {
+      expect(
+        await verifyAccessJwt(jwt, bad as unknown as typeof jwks, {
+          aud: AUD,
+          team: TEAM,
+        }),
+      ).toBeNull();
+    }
+  });
 });
 
 describe("accessIdentity JWKS fetch and cache", () => {

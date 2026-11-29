@@ -95,7 +95,7 @@ async function signatureValid(
   parsed: ParsedAssertion,
   jwks: AccessJwks,
 ): Promise<boolean> {
-  const jwk = jwks.keys.find((k) => k.kid === parsed.header.kid);
+  const jwk = jwks.keys.find((k) => k?.kid === parsed.header.kid);
   if (!jwk) return false;
   const key = await crypto.subtle
     .importKey(
