@@ -1,7 +1,7 @@
 import { applyD1Migrations, env } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { D1Migration } from "@cloudflare/vitest-plugin";
-import { searchCards } from "./query";
+import { getCard, searchCards } from "./query";
 import type { CardSearchDeps } from "./query";
 
 // Specs are sourced from PRD §4/§6 rows for search_cards (ADR 0024): one
@@ -59,6 +59,31 @@ describe("search_cards", () => {
     expect(res.total).toBe(2);
     expect(res.dropped_ids).toEqual([]);
     expect(res.degraded_arms).toEqual([]);
+  });
+
+  it("carries the get_card payload on every card record", async () => {
+    const res = await searchCards(
+      tenv.DB,
+      cardDeps([
+        { id: "card_hsbc_red", score: 0.9 },
+        { id: "card_citi_cash", score: 0.8 },
+      ]),
+      { query: "rebate", as_of: "2026-11-01" },
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok || !("records" in res)) return;
+    for (const record of res.records) {
+      const full = await getCard(tenv.DB, record.card.id);
+      expect(full.ok).toBe(true);
+      if (!full.ok) return;
+      const { card, rates, fees, term_ids } = record;
+      expect({ card, rates, fees, term_ids }).toEqual({
+        card: full.card,
+        rates: full.rates,
+        fees: full.fees,
+        term_ids: full.term_ids,
+      });
+    }
   });
 
   it("carries fact_counts on every card record", async () => {
@@ -126,7 +151,6 @@ describe("search_cards", () => {
   });
 
   it("hydrates a card hit list wider than D1's 100-bind cap", async () => {
-    // 100 card hits + 2 as_of binds = 102 params — the IN list must chunk.
     const cardRows = [];
     const rateRows = [];
     const hits = [];

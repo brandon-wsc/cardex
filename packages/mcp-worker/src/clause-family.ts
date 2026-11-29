@@ -64,16 +64,15 @@ function numberTokens(text: string): Set<string> {
   );
 }
 
-function setsEqual(a: Set<string>, b: Set<string>): boolean {
-  if (a.size !== b.size) return false;
-  for (const t of a) if (!b.has(t)) return false;
-  return true;
+function gateKey(row: FamilyTerm): string {
+  return JSON.stringify([
+    ...GATE_FIELDS.map((f) => row[f]),
+    [...numberTokens(row.text)].sort(),
+  ]);
 }
 
 function gatePasses(a: FamilyTerm, b: FamilyTerm): boolean {
-  if (a.card_id === b.card_id) return false;
-  for (const f of GATE_FIELDS) if (a[f] !== b[f]) return false;
-  return setsEqual(numberTokens(a.text), numberTokens(b.text));
+  return a.card_id !== b.card_id && gateKey(a) === gateKey(b);
 }
 
 interface UnionFind {
@@ -145,15 +144,9 @@ export function clauseFamilies(rows: FamilyTerm[]): ClauseFamilyIndex {
   const componentCards = new Map(
     rows.map((r) => [r.id, new Set([r.card_id])]),
   );
-  // gatePasses demands identical gate fields and number tokens, so pairs
-  // that can union only ever live in the same bucket — bucketing keeps the
-  // pairwise pass O(Σ bucket²) instead of O(n²) over the whole corpus.
   const buckets = new Map<string, FamilyTerm[]>();
   for (const row of rows) {
-    const key = JSON.stringify([
-      ...GATE_FIELDS.map((f) => row[f]),
-      [...numberTokens(row.text)].sort(),
-    ]);
+    const key = gateKey(row);
     const bucket = buckets.get(key);
     if (bucket) bucket.push(row);
     else buckets.set(key, [row]);

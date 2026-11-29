@@ -816,7 +816,6 @@ export async function searchTerms(
       ftsRankOrEmpty(db, expanded, topK),
     ]);
     ranked = {
-      // The fused union can exceed topK; cap it before hydration.
       order: fuseRankings(dense.order, ftsOrder).slice(0, topK),
       scoreById: dense.scoreById,
     };
@@ -1114,9 +1113,6 @@ async function shapeCardPage<E extends Record<string, unknown>>(
   };
 }
 
-// The get_card payload batched across the whole page — the same per-card
-// shape cardBundle produces, fetched with set queries instead of five
-// round trips per card.
 async function cardRecords(
   db: D1Database,
   cards: CardRow[],
@@ -1284,7 +1280,6 @@ export async function searchCards(
   let droppedIds: string[];
   let evidence: Map<string, string[]>;
   try {
-    // Card and evidence hydration are independent — one batched round trip.
     const [cardRows, evidenceRows] = await db.batch([
       hydrateCardsStmt(db, candidates, {
         issuerParams: issuer?.params ?? null,

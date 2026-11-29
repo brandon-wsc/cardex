@@ -122,8 +122,7 @@ describe("lookup_rates", () => {
     expect(res.total).toBe(full.total);
   });
 
-  it("chunks a card_ids filter wider than D1's 100-bind cap", async () => {
-    // 151 card ids + 2 as_of binds = 153 params — the IN list must chunk.
+  it("binds a card_ids filter wider than D1's 100-bind cap", async () => {
     const cardIds = [
       "card_hsbc_red",
       ...Array.from({ length: 150 }, (_, i) => `card_pad_${i}`),
@@ -215,7 +214,6 @@ describe("get_card", () => {
   });
 
   it("hydrates rate refs wider than D1's 100-bind cap", async () => {
-    // 112 rate ids bound into the rate_tags/rate_terms IN lists must chunk.
     const rateRows = [];
     const tagRows = [];
     for (let i = 0; i < 110; i++) {
@@ -321,7 +319,6 @@ describe("search_terms", () => {
   });
 
   it("hydrates a candidate list wider than D1's 100-bind cap", async () => {
-    // 100 term hits + 2 as_of binds = 102 params — the IN list must chunk.
     const rows = [];
     const hits = [];
     for (let i = 0; i < 100; i++) {
