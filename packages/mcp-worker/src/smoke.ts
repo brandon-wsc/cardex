@@ -34,6 +34,7 @@ const EXPECTED_TOOLS = [
   "report_issue",
   "resolve_alias",
   "score_candidates",
+  "search_cards",
   "search_terms",
 ];
 
@@ -125,10 +126,23 @@ try {
       arguments: { query: "年費", detail: "candidates" },
     });
     const body = res.structuredContent as
-      | { ok?: boolean; error?: string }
+      | { ok?: boolean; error?: string; dropped_ids?: string[] }
       | undefined;
     if (body?.ok === true) {
-      pass("search_terms", "index answering");
+      // Card docs leaking past the doc_kind filter means the index's
+      // doc_kind metadata index is missing — search_cards answers empty
+      // the same way, and neither arm errors (2026-11 incident).
+      const leaked = (body.dropped_ids ?? []).filter((id) =>
+        id.startsWith("card_"),
+      );
+      if (leaked.length > 0) {
+        warn(
+          "search_terms",
+          `card docs leaking into term arm (doc_kind filter dead): ${leaked.join(", ")}`,
+        );
+      } else {
+        pass("search_terms", "index answering");
+      }
     } else if (body?.error === "search_unavailable") {
       warn("search_terms", "degraded: search_unavailable");
     } else {
@@ -136,6 +150,33 @@ try {
     }
   } catch (e) {
     warn("search_terms", `call threw: ${e}`);
+  }
+
+  // search_cards shares the index: ok+empty is legal (cold index, a query
+  // nothing survives) but was also the exact signature of the missing
+  // doc_kind metadata index — warn, never fail, on a dry arm.
+  try {
+    const res = await client.callTool({
+      name: "search_cards",
+      arguments: { query: "年費", detail: "candidates" },
+    });
+    const body = res.structuredContent as
+      | { ok?: boolean; error?: string; total?: number }
+      | undefined;
+    if (body?.ok === true && (body.total ?? 0) > 0) {
+      pass("search_cards", `index answering, ${body.total} candidates`);
+    } else if (body?.ok === true) {
+      warn(
+        "search_cards",
+        "ok but zero candidates — cold index or dead doc_kind filter",
+      );
+    } else if (body?.error === "search_unavailable") {
+      warn("search_cards", "degraded: search_unavailable");
+    } else {
+      warn("search_cards", `unexpected payload ${JSON.stringify(body)}`);
+    }
+  } catch (e) {
+    warn("search_cards", `call threw: ${e}`);
   }
 } catch (e) {
   fail("MCP connect", `${e}`);
