@@ -101,6 +101,16 @@ describe("verifyAccessJwt", () => {
         await verifyAccessJwt(bad, jwks, { aud: AUD, team: TEAM }),
       ).toBeNull();
     }
+    const head = b64(
+      enc.encode(JSON.stringify({ alg: "RS256", kid: "k1", typ: "JWT" })),
+    );
+    const body = b64(enc.encode(JSON.stringify(goodPayload())));
+    expect(
+      await verifyAccessJwt(`${head}.${body}.!!!`, jwks, {
+        aud: AUD,
+        team: TEAM,
+      }),
+    ).toBeNull();
   });
 });
 
@@ -199,6 +209,7 @@ describe("accessIdentity JWKS fetch and cache", () => {
     );
     const ecJwk = await crypto.subtle.exportKey("jwk", ec.publicKey);
     for (const key of [{ ...ecJwk, kid: "k1" }, { kid: "k1", kty: "RSA", alg: "RS256" }]) {
+      resetJwksCache();
       vi.stubGlobal(
         "fetch",
         vi.fn().mockResolvedValue(jwksResponse({ keys: [key] })),

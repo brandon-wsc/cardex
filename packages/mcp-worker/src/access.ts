@@ -101,11 +101,17 @@ async function signatureValid(
     )
     .catch(() => null);
   if (!key) return false;
+  let sig: Uint8Array<ArrayBuffer>;
+  try {
+    sig = b64url(parsed.sig);
+  } catch {
+    return false;
+  }
   return crypto.subtle
     .verify(
       "RSASSA-PKCS1-v1_5",
       key,
-      b64url(parsed.sig),
+      sig,
       new TextEncoder().encode(parsed.signed),
     )
     .catch(() => false);
