@@ -1733,15 +1733,15 @@ function evalCapTerm(term: TermRow, key: string, ev: TermEval, ctx: ScoreCtx): v
   if (ctx.settleIfAsserted(`cap:${term.id}`)) {
     return pushCondition(ev, term, key, "caller_settled");
   }
+  if (term.cap_hkd === null || !Number.isFinite(term.cap_hkd)) {
+    ev.unknown.push(`cap:${term.id}`);
+    return pushCondition(ev, term, key, "unchecked");
+  }
   if (ctx.assumptions.month_to_date_rebate_hkd === undefined) {
     ev.unknown.push(`cap_remaining:${term.id}`);
     return pushCondition(ev, term, key, "unchecked");
   }
-  if (
-    ev.calculated === null ||
-    term.cap_hkd === null ||
-    !Number.isFinite(term.cap_hkd)
-  ) {
+  if (ev.calculated === null) {
     return pushCondition(ev, term, key, "passed");
   }
   const remainingDec = Dec.max(
