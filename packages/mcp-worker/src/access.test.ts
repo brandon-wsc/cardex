@@ -101,15 +101,10 @@ describe("verifyAccessJwt", () => {
         await verifyAccessJwt(bad, jwks, { aud: AUD, team: TEAM }),
       ).toBeNull();
     }
-    const head = b64(
-      enc.encode(JSON.stringify({ alg: "RS256", kid: "k1", typ: "JWT" })),
-    );
-    const body = b64(enc.encode(JSON.stringify(goodPayload())));
+    const jwt = await makeJwt(goodPayload());
+    const unsigned = `${jwt.slice(0, jwt.lastIndexOf("."))}.!!!`;
     expect(
-      await verifyAccessJwt(`${head}.${body}.!!!`, jwks, {
-        aud: AUD,
-        team: TEAM,
-      }),
+      await verifyAccessJwt(unsigned, jwks, { aud: AUD, team: TEAM }),
     ).toBeNull();
   });
 });
@@ -191,7 +186,8 @@ describe("accessIdentity JWKS fetch and cache", () => {
   });
 
   it("returns null instead of throwing when the JWKS body has no keys array", async () => {
-    for (const body of [{}, { keys: "x" }]) {
+    for (const body of [{}, { keys: "x" }, { keys: [null] }]) {
+      resetJwksCache();
       const fetchSpy = vi.fn().mockResolvedValue(jwksResponse(body));
       vi.stubGlobal("fetch", fetchSpy);
       const jwt = await makeJwt(goodPayload());

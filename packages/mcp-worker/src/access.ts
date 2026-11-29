@@ -28,7 +28,13 @@ async function loadJwks(team: string): Promise<AccessJwks | null> {
   );
   if (!res || !res.ok) return null;
   const jwks = (await res.json().catch(() => null)) as AccessJwks | null;
-  if (!jwks || !Array.isArray(jwks.keys)) return null;
+  if (
+    !jwks ||
+    !Array.isArray(jwks.keys) ||
+    !jwks.keys.every((k) => k && typeof k === "object")
+  ) {
+    return null;
+  }
   return jwks;
 }
 
