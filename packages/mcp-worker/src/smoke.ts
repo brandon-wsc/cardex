@@ -159,15 +159,30 @@ try {
       arguments: { query: "年費", detail: "candidates" },
     });
     const body = res.structuredContent as
-      | { ok?: boolean; error?: string; total?: number }
+      | {
+          ok?: boolean;
+          error?: string;
+          total?: number;
+          dropped_ids?: string[];
+        }
       | undefined;
-    if (body?.ok === true && (body.total ?? 0) > 0) {
-      pass("search_cards", `index answering, ${body.total} candidates`);
-    } else if (body?.ok === true) {
-      warn(
-        "search_cards",
-        "ok but zero candidates — cold index or dead doc_kind filter",
+    if (body?.ok === true) {
+      const leaked = (body.dropped_ids ?? []).filter((id) =>
+        id.startsWith("term_"),
       );
+      if (leaked.length > 0) {
+        warn(
+          "search_cards",
+          `term docs leaking into card arm (doc_kind filter dead): ${leaked.join(", ")}`,
+        );
+      } else if ((body.total ?? 0) > 0) {
+        pass("search_cards", `index answering, ${body.total} candidates`);
+      } else {
+        warn(
+          "search_cards",
+          "ok but zero candidates — cold index or dead doc_kind filter",
+        );
+      }
     } else if (body?.error === "search_unavailable") {
       warn("search_cards", "degraded: search_unavailable");
     } else {

@@ -1,7 +1,7 @@
 # UAT cases — personal-agent acceptance
 
 > **Status:** draft case catalog. This is the spec a personal-agent UAT run grades against — not yet a runner.
-> **Unit under test:** *someone else's* personal agent, mid-conversation with its user, calling the public `/mcp` endpoint. Not `query.ts` (vitest covers the PRD rows), not the term index (the `term-search-eval` JSON sets cover recall). This catalog measures whether a real caller gets a correct, honest answer out of what we ship today.
+> **Unit under test:** *someone else's* personal agent, mid-conversation with its user, calling the public `/mcp` endpoint. Not `query.ts` (vitest covers the PRD rows), not the term index (the `term-search-eval`/`card-search-eval` JSON sets cover recall). This catalog measures whether a real caller gets a correct, honest answer out of what we ship today.
 
 ## Caller postures
 
