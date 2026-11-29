@@ -637,7 +637,6 @@ async function insertProposal(
   return proposeOk(id, false, "pending");
 }
 
-// The re-SELECT, not an error string, decides what a zero-change insert means.
 async function adoptWinningTwin(db: D1Database, fp: string) {
   const winner = await latestFingerprintHolder(db, fp);
   if (!winner) {
