@@ -1,6 +1,4 @@
 #!/bin/bash
-# Verify both PR stamps match HEAD, then exec the wrapped command.
-#
 # pr-gate.sh rewrites `gh pr create` to route through this script because
 # a hook payload carries no cwd — the hook cannot tell which worktree the
 # command targets. Run inside the caller's shell, `git rev-parse` here

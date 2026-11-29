@@ -1,7 +1,4 @@
 #!/bin/bash
-# Gate `gh pr create` on a completed comment-sicko run and a stamped
-# review run — Devin + Cursor.
-#
 # A hook payload carries no cwd, so the hook cannot tell which worktree
 # `gh pr create` targets — resolving `git rev-parse` here (even relative
 # to DEVIN_PROJECT_DIR) always sees the main checkout. Instead of
