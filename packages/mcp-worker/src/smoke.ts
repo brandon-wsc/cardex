@@ -2,8 +2,8 @@ import { Client } from "@modelcontextprotocol/client";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 
 // Post-deploy / scheduled smoke check against a deployed Worker (TESTING.md
-// tier "Smoke"). Hard checks gate; search_terms only warns because
-// search_unavailable is a legal degraded state (ADR 0014). Every request
+// tier "Smoke"). Hard checks gate; the search_* checks only warn because
+// search_unavailable is a legal degraded state (ADR 0014, 0024). Every request
 // carries x-cardex-probe so usage counters bucket it as self-traffic
 // (ADR 0016 decision 5 — all owner health checks send it).
 //
@@ -19,9 +19,25 @@ const BASE = (
 
 const PROBE = { headers: { "x-cardex-probe": "1" } };
 
+interface SearchBody {
+  ok?: boolean;
+  error?: string;
+  total?: number;
+  dropped_ids?: string[];
+  degraded_arms?: string[];
+}
+
+function foreignDocIds(
+  droppedIds: string[] | undefined,
+  ownPrefix: string,
+): string[] {
+  return (droppedIds ?? []).filter((id) => !id.startsWith(ownPrefix));
+}
+
 // Loopback targets get a dev identity automatically (DEV_ADMIN_EMAIL in
 // .dev.vars), so a 200 on /admin is intentional there, not an Access hole —
-// warn instead of fail. On any real hostname 200 always means a hole.
+// warn instead of fail. Any real hostname treats 200 as a hole; the
+// ALLOW_DEV_IDENTITY escape (ADR 0008) is an explicit opt-in, not default.
 const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\]|.*\.localhost)$/.test(
   new URL(BASE).hostname,
 );
@@ -34,6 +50,7 @@ const EXPECTED_TOOLS = [
   "report_issue",
   "resolve_alias",
   "score_candidates",
+  "search_cards",
   "search_terms",
 ];
 
@@ -117,18 +134,34 @@ try {
     fail("list_tags", JSON.stringify(tagPayload));
   }
 
-  // Index absent/empty degrades to search_unavailable, which is legal;
-  // only an unexpected failure or a thrown call warns.
   try {
     const res = await client.callTool({
       name: "search_terms",
       arguments: { query: "年費", detail: "candidates" },
     });
-    const body = res.structuredContent as
-      | { ok?: boolean; error?: string }
-      | undefined;
+    const body = res.structuredContent as SearchBody | undefined;
     if (body?.ok === true) {
-      pass("search_terms", "index answering");
+      // Foreign doc ids leaking past the doc_kind filter mean the
+      // index's doc_kind metadata index is missing — the equality arm
+      // answers empty the same way, and neither arm errors (2026-11
+      // incident).
+      const leaked = foreignDocIds(body.dropped_ids, "term_");
+      const degraded = body.degraded_arms ?? [];
+      if (leaked.length > 0) {
+        warn(
+          "search_terms",
+          `foreign doc ids leaking into term arm (doc_kind filter not applied): ${leaked.join(", ")}`,
+        );
+      } else if (degraded.length > 0) {
+        warn("search_terms", `degraded_arms: ${degraded.join(", ")}`);
+      } else if ((body.total ?? 0) > 0) {
+        pass("search_terms", `index answering, ${body.total} families`);
+      } else {
+        warn(
+          "search_terms",
+          "ok but zero candidates — cold index or retrieval failure",
+        );
+      }
     } else if (body?.error === "search_unavailable") {
       warn("search_terms", "degraded: search_unavailable");
     } else {
@@ -136,6 +169,42 @@ try {
     }
   } catch (e) {
     warn("search_terms", `call threw: ${e}`);
+  }
+
+  // search_cards shares the index: ok+empty is legal (cold index, a query
+  // nothing survives) but was also the exact signature of the missing
+  // doc_kind metadata index — warn, never fail, on a dry arm.
+  try {
+    const res = await client.callTool({
+      name: "search_cards",
+      arguments: { query: "年費", detail: "candidates" },
+    });
+    const body = res.structuredContent as SearchBody | undefined;
+    if (body?.ok === true) {
+      const leaked = foreignDocIds(body.dropped_ids, "card_");
+      const degraded = body.degraded_arms ?? [];
+      if (leaked.length > 0) {
+        warn(
+          "search_cards",
+          `foreign doc ids leaking into card arm (doc_kind filter not applied): ${leaked.join(", ")}`,
+        );
+      } else if (degraded.length > 0) {
+        warn("search_cards", `degraded_arms: ${degraded.join(", ")}`);
+      } else if ((body.total ?? 0) > 0) {
+        pass("search_cards", `index answering, ${body.total} candidates`);
+      } else {
+        warn(
+          "search_cards",
+          "ok but zero candidates — cold index or dead doc_kind filter",
+        );
+      }
+    } else if (body?.error === "search_unavailable") {
+      warn("search_cards", "degraded: search_unavailable");
+    } else {
+      warn("search_cards", `unexpected payload ${JSON.stringify(body)}`);
+    }
+  } catch (e) {
+    warn("search_cards", `call threw: ${e}`);
   }
 } catch (e) {
   fail("MCP connect", `${e}`);

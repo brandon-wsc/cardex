@@ -1,6 +1,6 @@
 ---
 name: term-search
-description: Cardex term-search machinery — eval and rebuild the BGE-M3 Vectorize index behind search_terms. Use when working on search_terms, scripts/term_search_*.py, term-index-sync.ts, or the cardex-terms index.
+description: Cardex term-search machinery — eval and rebuild the BGE-M3 Vectorize index behind search_terms and search_cards. Use when working on search_terms, search_cards, scripts/term_search_*.py, scripts/card_search_eval.py, term-index-sync.ts, or the cardex-terms index.
 ---
 
 # Term search — eval and index sync
@@ -15,6 +15,7 @@ Read ADR 0014 (contract) and [ADR 0015](../../../docs/adr/0015-term-index-sync.m
 |-------|-------|
 | Manual eval | `scripts/term_search_eval.py` (+ `term-search-eval-cases.json`, `term-search-eval-stress-cases.json`) |
 | Grouped-pipeline eval | `scripts/term_search_grouping_eval.py` (+ `term-search-grouping-eval-cases.json` — `enum_ids` enumeration cases) — mirrors the shipped fused+grouped path (ADR 0020), reports enum coverage/slot metrics |
+| Card-discovery eval | `scripts/card_search_eval.py` (+ `card-search-eval-cases.json`) — the ADR 0024 spike; offline recall over card summary docs |
 | Shipped-path eval | `packages/mcp-worker/src/term-search-prod-eval.ts` — `pnpm eval:prod` hits a live `/mcp` (`MCP_URL` override; local dev needs `"remote": true` on `TERMS_INDEX`), reports rep vs sibling-reachable recall, per-language, enum coverage |
 | Index builder | `scripts/term_search_index.py` |
 | Offline tests | `python3 -m unittest discover -s scripts -p 'test_term_search*.py'` |
@@ -48,6 +49,7 @@ python3 scripts/term_search_index.py     # reads local D1, emits:
 
 ## Invariants — changing either side breaks sync
 
+- **Provisioning requirement:** `doc_kind` must exist as a metadata index on the index (`wrangler vectorize create-metadata-index cardex-terms --property-name doc_kind --type string`) — both arm filters key on it and Vectorize only filters on indexed properties. An unindexed `doc_kind` still answers `getByIds` — the reconcile reports `unchanged`, nothing errors — but `{doc_kind:"card"}` silently matches nothing (`search_cards` always empty) and `{doc_kind:{$ne:"card"}}` matches everything (card docs leak into the term arm and drop at hydration as `dropped_ids`). Prod hit exactly this in 2026-11.
 - Document `"{card_name} {kind} {text}"` and its sha256-utf8 `embed_hash` are byte-identical between `term_search_eval.py`/`term_search_index.py` and `term-index-sync.ts`; `EMBED_BATCH = 16` on both sides. `doc_kind` in stored metadata must also match what the reconcile expects for that doc's kind — doc-text, hash, or doc-kind drift each make the 15-minute sweep re-embed the doc every run. The card document shape is shared with `scripts/card_search_eval.py`'s `card_doc` (see the `term-index-sync.ts` header).
 - A `cards` rename re-embeds all of that card's terms (card_name is inside the document) — the approve hook marks them in `search_index_dirty`.
 - Coverage is layered: inserts/content-drift reconcile by the cron hash sweep; deletes only by dirty marks; orphan index ids only by `--check-stale`.
