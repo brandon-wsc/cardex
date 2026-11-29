@@ -460,6 +460,23 @@ describe("search_terms", () => {
     }
   });
 
+  it("fails search_unavailable when hydration errors, like search_cards", async () => {
+    await tenv.DB.exec("ALTER TABLE terms RENAME TO terms_away");
+    try {
+      const res = await searchTerms(
+        tenv.DB,
+        denseDeps([{ id: "term_hsbc_octopus", score: 0.8 }]),
+        { query: "octopus", as_of: "2026-11-01" },
+      );
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.error).toBe("search_unavailable");
+      }
+    } finally {
+      await tenv.DB.exec("ALTER TABLE terms_away RENAME TO terms");
+    }
+  });
+
   it("fuses a lexical-only candidate the vector arm missed", async () => {
     await rebuildTermsFts(tenv.DB);
     const res = await searchTerms(

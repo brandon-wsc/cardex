@@ -56,7 +56,7 @@
     "Admin API non-GET from a cross-site caller": "rejects cross-site POSTs via fetch metadata or Origin",
     "Identical `propose_change` while a twin is in flight": "collapses an identical resubmission while pending",
     "`search_terms` with an empty `query`": "rejects an empty query with invalid_query",
-    "`search_terms` retrieval unconfigured or the embed/index call fails": "fails search_unavailable when retrieval is unconfigured",
+    "`search_terms` retrieval unconfigured or the embed/index/hydration call fails": "fails search_unavailable when hydration errors",
     "`search_terms` lexical arm missing, empty, or erroring": "answers from the dense arm alone when the FTS table is missing",
     "`search_terms` expansion lookup missing or erroring": "degrades to the raw query with a logged error when the gloss lookup fails",
     "Candidate nominated only by the lexical arm": "fuses a lexical-only candidate the vector arm missed",
