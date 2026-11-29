@@ -145,9 +145,24 @@ export function clauseFamilies(rows: FamilyTerm[]): ClauseFamilyIndex {
   const componentCards = new Map(
     rows.map((r) => [r.id, new Set([r.card_id])]),
   );
-  for (let i = 0; i < rows.length; i++) {
-    for (let j = i + 1; j < rows.length; j++) {
-      tryUnion(rows[i], rows[j], uf, tokens, componentCards);
+  // gatePasses demands identical gate fields and number tokens, so pairs
+  // that can union only ever live in the same bucket — bucketing keeps the
+  // pairwise pass O(Σ bucket²) instead of O(n²) over the whole corpus.
+  const buckets = new Map<string, FamilyTerm[]>();
+  for (const row of rows) {
+    const key = JSON.stringify([
+      ...GATE_FIELDS.map((f) => row[f]),
+      [...numberTokens(row.text)].sort(),
+    ]);
+    const bucket = buckets.get(key);
+    if (bucket) bucket.push(row);
+    else buckets.set(key, [row]);
+  }
+  for (const bucket of buckets.values()) {
+    for (let i = 0; i < bucket.length; i++) {
+      for (let j = i + 1; j < bucket.length; j++) {
+        tryUnion(bucket[i], bucket[j], uf, tokens, componentCards);
+      }
     }
   }
   const members = membersByRoot(rows, uf.find);

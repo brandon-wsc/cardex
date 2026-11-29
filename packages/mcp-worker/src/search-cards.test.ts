@@ -125,6 +125,65 @@ describe("search_cards", () => {
     ]);
   });
 
+  it("hydrates a card hit list wider than D1's 100-bind cap", async () => {
+    // 100 card hits + 2 as_of binds = 102 params — the IN list must chunk.
+    const cardRows = [];
+    const rateRows = [];
+    const hits = [];
+    for (let i = 0; i < 100; i++) {
+      const cid = `card_bulk_${String(i).padStart(3, "0")}`;
+      cardRows.push(`('${cid}', 'Bulk Card ${i}', 'Bulk Bank', 'visa')`);
+      rateRows.push(
+        `('rate_bulk_${i}', '${cid}', 'rebate_percent', 1, 'percent', ` +
+          `'https://example.invalid/cardex-seed/bulk', '2026-10-01', ` +
+          `'2026-01-01', NULL)`,
+      );
+      hits.push({ id: cid, score: 0.9 - i * 0.001 });
+    }
+    await tenv.DB.batch([
+      tenv.DB.prepare(
+        `INSERT INTO cards (id, name, issuer, network) VALUES ${cardRows.join(",")}`,
+      ),
+      tenv.DB.prepare(
+        "INSERT INTO rates (id, card_id, kind, value, unit, source_url, " +
+          `last_verified_at, effective_from, effective_to) VALUES ${rateRows.join(",")}`,
+      ),
+    ]);
+    const res = await searchCards(tenv.DB, cardDeps(hits), {
+      query: "bulk cards",
+      detail: "candidates",
+      limit: 100,
+      as_of: "2026-11-01",
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok || !("candidates" in res)) return;
+    expect(res.candidates).toHaveLength(100);
+    expect(res.total).toBe(100);
+  });
+
+  it("hydrates term evidence wider than D1's 100-bind cap", async () => {
+    const termHits = [];
+    const rows = [];
+    for (let i = 0; i < 100; i++) {
+      const id = `term_bulk_${String(i).padStart(3, "0")}`;
+      termHits.push({ id, score: 0.9 - i * 0.001 });
+      rows.push(`('${id}', 'card_hsbc_red', 'cap', 'bulk term ${i}')`);
+    }
+    await tenv.DB.prepare(
+      `INSERT INTO terms (id, card_id, kind, text) VALUES ${rows.join(",")}`,
+    ).run();
+    const res = await searchCards(
+      tenv.DB,
+      cardDeps([{ id: "card_hsbc_red", score: 0.9 }], termHits),
+      { query: "bulk terms", detail: "candidates", as_of: "2026-11-01" },
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok || !("candidates" in res)) return;
+    expect(res.candidates[0].matched_evidence.matched_term_ids).toHaveLength(
+      100,
+    );
+  });
+
   it("runs one embed and queries card docs then term docs for evidence", async () => {
     let embedCalls = 0;
     const kinds: string[] = [];
