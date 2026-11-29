@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { accessIdentity, verifyAccessJwt } from "./access";
+import { accessIdentity, resetJwksCache, verifyAccessJwt } from "./access";
 
 // Specs for the admin Access JWT check (ADR 0002): the signed assertion is
 // verified against pinned team keys — aud, iss, exp and signature all gate.
@@ -101,6 +101,23 @@ describe("verifyAccessJwt", () => {
         await verifyAccessJwt(bad, jwks, { aud: AUD, team: TEAM }),
       ).toBeNull();
     }
+    const jwt = await makeJwt(goodPayload());
+    const unsigned = `${jwt.slice(0, jwt.lastIndexOf("."))}.!!!`;
+    expect(
+      await verifyAccessJwt(unsigned, jwks, { aud: AUD, team: TEAM }),
+    ).toBeNull();
+  });
+
+  it("rejects a JWKS whose keys are not objects", async () => {
+    const jwt = await makeJwt(goodPayload());
+    for (const bad of [{ keys: [null] }, { keys: ["x"] }]) {
+      expect(
+        await verifyAccessJwt(jwt, bad as unknown as typeof jwks, {
+          aud: AUD,
+          team: TEAM,
+        }),
+      ).toBeNull();
+    }
   });
 });
 
@@ -113,15 +130,9 @@ describe("accessIdentity JWKS fetch and cache", () => {
   const jwksResponse = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status });
 
-  // jwksCache is module state with no reset hook — advancing fake time
-  // before each test makes the prior entry stale, so every test starts
-  // from a cold cache. The step must clear the TTL plus any in-test
-  // clock advance (a TTL-expiry test pushes the cache timestamp ahead).
-  let now = 0;
   beforeEach(() => {
-    now = Math.max(now, Date.now()) + 7_500_000;
+    resetJwksCache();
     vi.useFakeTimers();
-    vi.setSystemTime(now);
   });
 
   afterEach(() => {
@@ -183,6 +194,36 @@ describe("accessIdentity JWKS fetch and cache", () => {
       vi.stubGlobal("fetch", vi.fn().mockImplementation(impl));
       const jwt = await makeJwt(goodPayload());
       expect(await accessIdentity(req(jwt), ENV)).toBeNull();
+    }
+  });
+
+  it("returns null instead of throwing when the JWKS body has no keys array", async () => {
+    for (const body of [{}, { keys: "x" }, { keys: [null] }]) {
+      resetJwksCache();
+      const fetchSpy = vi.fn().mockResolvedValue(jwksResponse(body));
+      vi.stubGlobal("fetch", fetchSpy);
+      const jwt = await makeJwt(goodPayload());
+      await expect(accessIdentity(req(jwt), ENV)).resolves.toBeNull();
+      await expect(accessIdentity(req(jwt), ENV)).resolves.toBeNull();
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it("returns null instead of throwing when a matching key is not a usable RSA JWK", async () => {
+    const ec = await crypto.subtle.generateKey(
+      { name: "ECDSA", namedCurve: "P-256" },
+      true,
+      ["sign", "verify"],
+    );
+    const ecJwk = await crypto.subtle.exportKey("jwk", ec.publicKey);
+    for (const key of [{ ...ecJwk, kid: "k1" }, { kid: "k1", kty: "RSA", alg: "RS256" }]) {
+      resetJwksCache();
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(jwksResponse({ keys: [key] })),
+      );
+      const jwt = await makeJwt(goodPayload());
+      await expect(accessIdentity(req(jwt), ENV)).resolves.toBeNull();
     }
   });
 });
