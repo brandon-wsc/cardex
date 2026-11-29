@@ -1,4 +1,4 @@
--- Intake dedup for maintainer proposals (ADR 0027). dedup_key is the
+-- Intake dedup for maintainer proposals (ADR 0028). dedup_key is the
 -- sha-256 hex fingerprint of a proposal's canonical submitted content,
 -- written at propose/amend time. The partial unique index scopes
 -- uniqueness to pending rows, so a decision releases the fingerprint with

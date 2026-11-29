@@ -1,4 +1,4 @@
-# ADR 0027 — Proposal intake dedup by content fingerprint
+# ADR 0028 — Proposal intake dedup by content fingerprint
 
 - **Status:** Accepted
 - **Date:** 2026-11-30
