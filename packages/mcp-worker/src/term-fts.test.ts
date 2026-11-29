@@ -46,4 +46,45 @@ describe("terms_fts lexical arm", () => {
     expect(ranked.length).toBeGreaterThan(0);
     expect(ranked.every((id) => id.startsWith("term_hsbc"))).toBe(true);
   });
+
+  it("skips the rewrite when inputs are unchanged", async () => {
+    const first = await rebuildTermsFts(tenv.DB);
+    expect(first.skipped).toBe(false);
+    const second = await rebuildTermsFts(tenv.DB);
+    expect(second.skipped).toBe(true);
+    expect(second.rows).toBe(first.rows);
+    expect(await ftsRank(tenv.DB, "茶餐廳", 32)).toContain(
+      "term_hsbc_dining_cap",
+    );
+  });
+
+  it("rewrites when a fact that feeds a doc changes", async () => {
+    await rebuildTermsFts(tenv.DB);
+    await tenv.DB.batch([
+      tenv.DB.prepare(
+        "INSERT INTO aliases (text) VALUES ('red card alias xyz')",
+      ),
+      tenv.DB.prepare(
+        "INSERT INTO alias_cards (alias_text, card_id) " +
+          "VALUES ('red card alias xyz', 'card_hsbc_red')",
+      ),
+    ]);
+    const res = await rebuildTermsFts(tenv.DB);
+    expect(res.skipped).toBe(false);
+    expect(await ftsRank(tenv.DB, "xyz", 10)).toContain(
+      "term_hsbc_dining_cap",
+    );
+  });
+
+  it("rewrites when terms_fts is truncated despite a matching fingerprint", async () => {
+    await rebuildTermsFts(tenv.DB);
+    await tenv.DB
+      .prepare("DELETE FROM terms_fts WHERE term_id = 'term_hsbc_dining_cap'")
+      .run();
+    const res = await rebuildTermsFts(tenv.DB);
+    expect(res.skipped).toBe(false);
+    expect(await ftsRank(tenv.DB, "茶餐廳", 32)).toContain(
+      "term_hsbc_dining_cap",
+    );
+  });
 });

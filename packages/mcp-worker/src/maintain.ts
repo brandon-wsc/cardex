@@ -1016,7 +1016,11 @@ export async function rebuildDerivedState(
   tag: string,
 ): Promise<void> {
   await rebuildTermsFts(db).then(
-    (n) => console.log(`${tag}: terms_fts rebuild: ${n} rows`),
+    (r) =>
+      console.log(
+        `${tag}: terms_fts rebuild: ${r.rows} rows` +
+          (r.skipped ? " (unchanged — skipped)" : ""),
+      ),
     (e) => console.error(`${tag}: terms_fts rebuild failed`, e),
   );
   await rebuildClauseFamilies(db, asOf).then(

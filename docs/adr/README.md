@@ -29,6 +29,8 @@ Product and architecture decisions. STATUS may point here; **ADRs are the record
 | [0023](./0023-search-terms-query-expansion.md) | Query-side expansion for search_terms | Experimental — extends 0014 |
 | [0024](./0024-card-discovery.md) | Semantic card discovery over card summary docs | Experimental — extends 0014 |
 | [0025](./0025-search-terms-drop-rerank.md) | Drop the search_terms rerank arm | Accepted — supersedes 0021 |
+| [0026](./0026-materialized-clause-family.md) | Materialized clause-family partition | Experimental — supersedes 0019 §1 request-time posture |
+| [0027](./0027-fts-rebuild-skip.md) | terms_fts rebuild skips unchanged inputs | Accepted — amends 0018 §6 |
 
 ## Format
 
