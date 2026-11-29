@@ -1,6 +1,6 @@
 ---
 name: term-search
-description: Cardex term-search machinery — eval and rebuild the BGE-M3 Vectorize index behind search_terms. Use when working on search_terms, scripts/term_search_*.py, term-index-sync.ts, or the cardex-terms index.
+description: Cardex term-search machinery — eval and rebuild the BGE-M3 Vectorize index behind search_terms and search_cards. Use when working on search_terms, search_cards, scripts/term_search_*.py, term-index-sync.ts, or the cardex-terms index.
 ---
 
 # Term search — eval and index sync
