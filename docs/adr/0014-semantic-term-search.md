@@ -1,6 +1,6 @@
 # ADR 0014 — Semantic Term discovery over a derived vector index (experimental)
 
-- **Status:** Experimental — not yet a locked product contract
+- **Status:** Experimental — not yet a locked product contract. Decision 7 is superseded by [0015](0015-term-index-sync.md); decision 1 is amended by [0024](0024-card-discovery.md), which adds Card discovery to the same index. Every other decision stands.
 - **Date:** 2026-11-16
 - **Supersedes:** the "embedding search stays out" boundary in [0002](0002-maintenance-surface.md) (and the matching PRD §11 line) — narrowly, for Term discovery only
 

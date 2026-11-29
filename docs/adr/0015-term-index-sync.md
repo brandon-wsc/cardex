@@ -1,6 +1,6 @@
 # ADR 0015 — Term-index sync via apply-time dirty marks + scheduled reconcile
 
-- **Status:** Accepted
+- **Status:** Accepted — extended to card docs by [0024](0024-card-discovery.md) (marks shipped as `search_index_dirty` with `doc_kind`, migration 0010; this record cites the original `term_index_dirty` name)
 - **Date:** 2026-11-16
 - **Supersedes:** [0014](0014-semantic-term-search.md) decision 7 ("Index sync is a manual offline script, not a write-path hook"). Every other 0014 decision stands — the index still stores pointers only, and the experimental `search_terms` contract is unchanged.
 

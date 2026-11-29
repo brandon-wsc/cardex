@@ -1,6 +1,6 @@
 # Cardex — PRD
 
-Status: Draft v0.6 · Owner: Brandon · Last updated: 2026-11-27
+Status: Draft v0.6 · Owner: Brandon · Last updated: 2026-11-30
 
 Cardex is a pair: a **playbook** that teaches a personal agent how to reason about Hong Kong credit cards, and a **facts backend** — a Cloudflare Worker in `packages/mcp-worker`, a public remote MCP endpoint backed by D1. The playbook ships in `skills/cardex` ([ADR 0001](adr/0001-product-shape.md)); this document specifies the backend and its contract. Query data is a generated export of the prod D1 facts in `seed/seed.sql` — verified rows carry a real `source_url` and `last_verified_at`; rows still being researched are flagged `illustrative` and must not be cited as issuer terms.
 
@@ -231,7 +231,7 @@ Facts stay true through a loop, not a crawl ([ADR 0002](adr/0002-maintenance-sur
 3. **Approve** — the owner reviews the proposal in the `/admin` portal and approves or rejects it. The approve is the only write path to facts.
 4. **Apply** — on approval the Worker applies the whitelisted patches in a transaction and marks the proposal `applied`.
 
-Until the portal ships, steps 3–4 collapse into the owner applying approved changes with `wrangler d1 execute --remote` — the manual path that exists today.
+The apply also maintains derived state: `search_index_dirty` marks land inside the same apply batch ([ADR 0015](adr/0015-term-index-sync.md), [0024](adr/0024-card-discovery.md)), and the `terms_fts`/`clause_family` rebuilds run best-effort alongside it — a miss self-heals on the scheduled reconcile, never a wrong fact ([ADR 0018](adr/0018-search-terms-lexical-arm.md), [0026](adr/0026-materialized-clause-family.md), [0027](adr/0027-fts-rebuild-skip.md)).
 
 While a proposal is `pending` the maintainer can still act on it. `list_proposals` (filterable by `status`, newest first) and `get_proposal` return its own submissions — including `status`, `decided_by`, and `decision_note`, so a rejection is feedback the agent can read rather than guess at. `amend_proposal` replaces `summary`, `evidence_url`, `excerpt`, and `patches` wholesale; the replacement is validated exactly like a fresh `propose_change` — same bounds, same patch rules, same dedup fingerprint — and `proposed_by`/`created_at` never change; colliding with a different `pending` row's fingerprint fails `invalid_proposal`. `withdraw_proposal` retracts the proposal. Both are conditional writes on `status = 'pending'`, like the decide path: a proposal the owner has decided — or has claimed mid-approve — fails `already_decided` rather than racing the decision, and the status gate runs before content validation so a decided row answers `already_decided` whatever the input. Withdrawal records `rejected` with `decided_by` set to the maintainer identity, so the audit row survives and portal history distinguishes a self-withdrawal from an owner rejection; decided proposals are immutable, and a fix after rejection is a new proposal. The `proposals` table is the audit — it holds the row as the owner sees and decides it; earlier drafts are not kept.
 

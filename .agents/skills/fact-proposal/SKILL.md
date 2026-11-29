@@ -29,7 +29,7 @@ While a proposal is `pending` the maintainer surface can still act on it — `li
 
 ## Patch shape `{op, table, id, key?, set?}`
 
-`table` must be in `FACT_TABLES` (`packages/mcp-worker/src/maintain.ts`): `cards, card_fees, tags, rates, rate_tags, terms, rate_terms, term_merchants, aliases, alias_tags, alias_cards, search_glosses`. `meta`, `reports`, `proposals`, `term_index_dirty` are off-limits. Column names come live from `PRAGMA table_info` — check `packages/mcp-worker/migrations/*.sql` for what exists.
+`table` must be in `FACT_TABLES` (`packages/mcp-worker/src/maintain.ts`): `cards, card_fees, tags, rates, rate_tags, terms, rate_terms, term_merchants, aliases, alias_tags, alias_cards, search_glosses`. `meta`, `reports`, `proposals`, `search_index_dirty`, `terms_fts`, `clause_family`, `derived_state` are off-limits — ops and derived tables a proposal can never patch. Column names come live from `PRAGMA table_info` — check `packages/mcp-worker/migrations/*.sql` for what exists.
 
 - **insert** — `set` non-empty, must cover every NOT-NULL column. Single-pk tables: `id` fills the pk if `set` omits it; a `set` pk that differs from `id` is rejected. Multi-pk tables — `rate_tags{rate_id,tag_id}`, `rate_terms{rate_id,term_id}`, `term_merchants{term_id,merchant}`, `alias_tags{alias_text,tag_id}`, `alias_cards{alias_text,card_id}` — take their target row entirely from `set`, which must carry every pk column; `id` is only the row label.
 - **update** — `set` non-empty, may not touch pk columns. Single-pk tables find the row by `id` (`key` must equal `{pk: id}` if given); multi-pk tables must name the full pk in `key`.
@@ -39,7 +39,7 @@ While a proposal is `pending` the maintainer surface can still act on it — `li
 
 `search_glosses` surfaces fire as substrings of the normalized query (ADR 0023) — curate distinctive surfaces. A short ASCII surface like `fee` would fire inside `coffee`; prefer vocabulary unlikely to appear inside unrelated words, and write `gloss` with the morphological variants term text actually uses (unicode61 has no stemming — `register` does not match `registration`).
 
-Apply is atomic per proposal: duplicate inserts or dangling foreign keys inside one proposal roll the whole thing back at decide time (see `decideProposal`). A patch touching `terms` or `cards` also writes a `term_index_dirty` mark on apply — index sync is automatic (ADR 0015), never propose against it directly.
+Apply is atomic per proposal: duplicate inserts or dangling foreign keys inside one proposal roll the whole thing back at decide time (see `decideProposal`). Patches also write `search_index_dirty` marks on apply: a `terms` patch marks its term doc, a `cards` patch marks every term doc under it (a rename rewrites the embedded `card_name`), and `cards`/`card_fees`/`rates`/`rate_tags`/`alias_cards`/`tags` patches mark the owning card doc(s) (ADR 0015, extended by 0024). Index sync is automatic — never propose against it directly.
 
 ## Evidence quality
 
