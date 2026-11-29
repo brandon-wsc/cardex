@@ -19,6 +19,21 @@ const BASE = (
 
 const PROBE = { headers: { "x-cardex-probe": "1" } };
 
+interface SearchBody {
+  ok?: boolean;
+  error?: string;
+  total?: number;
+  dropped_ids?: string[];
+  degraded_arms?: string[];
+}
+
+function foreignDocIds(
+  droppedIds: string[] | undefined,
+  ownPrefix: string,
+): string[] {
+  return (droppedIds ?? []).filter((id) => !id.startsWith(ownPrefix));
+}
+
 // Loopback targets get a dev identity automatically (DEV_ADMIN_EMAIL in
 // .dev.vars), so a 200 on /admin is intentional there, not an Access hole —
 // warn instead of fail. Any real hostname treats 200 as a hole; the
@@ -124,23 +139,13 @@ try {
       name: "search_terms",
       arguments: { query: "年費", detail: "candidates" },
     });
-    const body = res.structuredContent as
-      | {
-          ok?: boolean;
-          error?: string;
-          total?: number;
-          dropped_ids?: string[];
-          degraded_arms?: string[];
-        }
-      | undefined;
+    const body = res.structuredContent as SearchBody | undefined;
     if (body?.ok === true) {
       // Foreign doc ids leaking past the doc_kind filter mean the
       // index's doc_kind metadata index is missing — the equality arm
       // answers empty the same way, and neither arm errors (2026-11
-      // incident). Negated-prefix so a third doc kind can't slip by.
-      const leaked = (body.dropped_ids ?? []).filter(
-        (id) => !id.startsWith("term_"),
-      );
+      // incident).
+      const leaked = foreignDocIds(body.dropped_ids, "term_");
       const degraded = body.degraded_arms ?? [];
       if (leaked.length > 0) {
         warn(
@@ -174,19 +179,9 @@ try {
       name: "search_cards",
       arguments: { query: "年費", detail: "candidates" },
     });
-    const body = res.structuredContent as
-      | {
-          ok?: boolean;
-          error?: string;
-          total?: number;
-          dropped_ids?: string[];
-          degraded_arms?: string[];
-        }
-      | undefined;
+    const body = res.structuredContent as SearchBody | undefined;
     if (body?.ok === true) {
-      const leaked = (body.dropped_ids ?? []).filter(
-        (id) => !id.startsWith("card_"),
-      );
+      const leaked = foreignDocIds(body.dropped_ids, "card_");
       const degraded = body.degraded_arms ?? [];
       if (leaked.length > 0) {
         warn(
