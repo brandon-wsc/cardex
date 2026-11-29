@@ -515,6 +515,230 @@ describe("proposeChange", () => {
   });
 });
 
+describe("proposeChange idempotency", () => {
+  const base = {
+    summary: "DBS quota raised to 15,000",
+    evidence_url: "https://example.invalid/evidence",
+    excerpt: "the first 15,000 registered cardholders",
+    patches: [
+      {
+        op: "update" as const,
+        table: "terms",
+        id: "term_dbs_quota",
+        set: { quota_n: 15000 },
+      },
+    ],
+  };
+
+  const pendingCount = async () => {
+    const row = await tenv.DB
+      .prepare(`SELECT COUNT(*) AS n FROM proposals WHERE status = 'pending'`)
+      .first<{ n: number }>();
+    return row?.n ?? 0;
+  };
+
+  it("collapses an identical resubmission while pending", async () => {
+    const before = await pendingCount();
+    const first = await proposeChange(tenv.DB, base);
+    const again = await proposeChange(tenv.DB, { ...base });
+    expect(again.ok).toBe(true);
+    if (!first.ok || !again.ok) return;
+    expect(again.proposal_id).toBe(first.proposal_id);
+    expect(again.deduplicated).toBe(true);
+    expect(again.status).toBe("pending");
+    expect(await pendingCount()).toBe(before + 1);
+  });
+
+  it("returns deduplicated: false and status pending on a fresh proposal", async () => {
+    const res = await proposeChange(tenv.DB, base);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.deduplicated).toBe(false);
+    expect(res.status).toBe("pending");
+  });
+
+  it("treats reordered set and patch fields as identical content", async () => {
+    const first = await proposeChange(tenv.DB, {
+      ...base,
+      patches: [
+        {
+          op: "update" as const,
+          table: "terms",
+          id: "term_dbs_quota",
+          set: { quota_n: 15000, kind: "quota" },
+        },
+      ],
+    });
+    const again = await proposeChange(tenv.DB, {
+      ...base,
+      patches: [
+        {
+          set: { kind: "quota", quota_n: 15000 },
+          id: "term_dbs_quota",
+          table: "terms",
+          op: "update" as const,
+        },
+      ],
+    });
+    expect(again.ok).toBe(true);
+    if (!first.ok || !again.ok) return;
+    expect(again.proposal_id).toBe(first.proposal_id);
+    expect(again.deduplicated).toBe(true);
+  });
+
+  it("treats a reordered patch array as distinct content", async () => {
+    const second = {
+      op: "update" as const,
+      table: "terms",
+      id: "term_dbs_min_spend",
+      set: { cap_hkd: 100 },
+    };
+    const first = await proposeChange(tenv.DB, {
+      ...base,
+      patches: [...base.patches, second],
+    });
+    const again = await proposeChange(tenv.DB, {
+      ...base,
+      patches: [second, ...base.patches],
+    });
+    expect(first.ok && again.ok).toBe(true);
+    if (!first.ok || !again.ok) return;
+    expect(again.proposal_id).not.toBe(first.proposal_id);
+    expect(again.deduplicated).toBe(false);
+  });
+
+  it("lets a burst of distinct proposals through", async () => {
+    const before = await pendingCount();
+    const ids = new Set<string>();
+    for (const summary of [
+      "HSBC fee waiver change",
+      "Citi FX fee term update",
+      "SCB dining rate correction",
+    ]) {
+      const res = await proposeChange(tenv.DB, { ...base, summary });
+      expect(res.ok).toBe(true);
+      if (!res.ok) return;
+      expect(res.deduplicated).toBe(false);
+      ids.add(res.proposal_id);
+    }
+    expect(ids.size).toBe(3);
+    expect(await pendingCount()).toBe(before + 3);
+  });
+
+  it("collapses a retry even when the pending queue is full", async () => {
+    const first = await proposeChange(tenv.DB, base);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+
+    const pending = await pendingCount();
+    await tenv.DB
+      .prepare(
+        `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ?1)
+         INSERT INTO proposals (id, proposed_by, summary, evidence_url, ` +
+          `patches, status, created_at)
+         SELECT 'prop_fill_' || x, 'grokbot', 's', 'https://e/x', '[]', ` +
+          `'pending', ?2 FROM c`,
+      )
+      .bind(100 - pending, new Date().toISOString())
+      .run();
+
+    const again = await proposeChange(tenv.DB, { ...base });
+    expect(again.ok).toBe(true);
+    if (!again.ok) return;
+    expect(again.proposal_id).toBe(first.proposal_id);
+    expect(again.deduplicated).toBe(true);
+  });
+
+  it("treats an identical resubmission after the owner decides as a new proposal", async () => {
+    const first = await proposeChange(tenv.DB, base);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const decided = await decideProposal(tenv.DB, first.proposal_id, {
+      decision: "reject",
+      decided_by: "owner@cardex.dev",
+      note: "source could not be verified",
+    });
+    expect(decided.ok).toBe(true);
+
+    const again = await proposeChange(tenv.DB, { ...base });
+    expect(again.ok).toBe(true);
+    if (!again.ok) return;
+    expect(again.proposal_id).not.toBe(first.proposal_id);
+    expect(again.deduplicated).toBe(false);
+    expect(again.status).toBe("pending");
+  });
+
+  it("collapses concurrent identical submissions to one row", async () => {
+    const before = await pendingCount();
+    const [a, b] = await Promise.all([
+      proposeChange(tenv.DB, base),
+      proposeChange(tenv.DB, { ...base }),
+    ]);
+    expect(a.ok && b.ok).toBe(true);
+    if (!a.ok || !b.ok) return;
+    expect(a.proposal_id).toBe(b.proposal_id);
+    expect(await pendingCount()).toBe(before + 1);
+  });
+
+  it("lands an amended-away resubmission as a new row", async () => {
+    const first = await proposeChange(tenv.DB, base);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const amended = await amendProposal(tenv.DB, first.proposal_id, {
+      ...base,
+      summary: "DBS quota raised to 16,000",
+      patches: [
+        {
+          op: "update" as const,
+          table: "terms",
+          id: "term_dbs_quota",
+          set: { quota_n: 16000 },
+        },
+      ],
+    });
+    expect(amended.ok).toBe(true);
+
+    const again = await proposeChange(tenv.DB, { ...base });
+    expect(again.ok).toBe(true);
+    if (!again.ok) return;
+    expect(again.proposal_id).not.toBe(first.proposal_id);
+    expect(again.deduplicated).toBe(false);
+  });
+
+  it("fails invalid_proposal when amend makes a proposal identical to another pending one", async () => {
+    const a = await proposeChange(tenv.DB, base);
+    const b = await proposeChange(tenv.DB, {
+      ...base,
+      summary: "HSBC fee waiver change",
+    });
+    expect(a.ok && b.ok).toBe(true);
+    if (!a.ok || !b.ok) return;
+
+    const res = await amendProposal(tenv.DB, b.proposal_id, { ...base });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBe("invalid_proposal");
+  });
+
+  it("fails identically on resubmission when the proposal never landed", async () => {
+    const before = await pendingCount();
+    const bad = {
+      ...base,
+      patches: [
+        ...base.patches,
+        { op: "update" as const, table: "nope", id: "x", set: { a: 1 } },
+      ],
+    };
+    for (const res of [
+      await proposeChange(tenv.DB, bad),
+      await proposeChange(tenv.DB, { ...bad }),
+    ]) {
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.error).toBe("invalid_patch");
+    }
+    expect(await pendingCount()).toBe(before);
+  });
+});
+
 describe("listReports / listProposals / getProposal", () => {
   it("listReports returns the seeded quarantine row", async () => {
     const res = await listReports(tenv.DB, {});

@@ -6,6 +6,7 @@
 import { isHttpUrl } from "./query.js";
 import { rebuildClauseFamilies } from "./clause-family.js";
 import { rebuildTermsFts } from "./term-fts.js";
+import { embedHash as sha256Hex } from "./term-index-sync.js";
 
 export type Scalar = string | number | null;
 
@@ -509,10 +510,10 @@ function proposalInputError(input: ProposalInput): Failure | null {
 
 async function patchErrors(
   db: D1Database,
-  patches: unknown[],
+  patches: unknown[] | undefined,
 ): Promise<string[]> {
   const allErrors: string[] = [];
-  for (const [i, raw] of patches.entries()) {
+  for (const [i, raw] of (patches ?? []).entries()) {
     for (const e of await validatePatch(db, raw)) {
       allErrors.push(`patch[${i}]: ${e}`);
     }
@@ -522,18 +523,101 @@ async function patchErrors(
 
 export const MAINTAINER_IDENTITY = "maintainer";
 
+function proposeOk(proposal_id: string, deduplicated: boolean, status: string) {
+  return { ok: true as const, proposal_id, deduplicated, status };
+}
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalJson).join(",")}]`;
+  }
+  if (typeof value === "object" && value !== null) {
+    const entries = Object.keys(value)
+      .sort()
+      .map(
+        (k) =>
+          `${JSON.stringify(k)}:${canonicalJson(
+            (value as Record<string, unknown>)[k],
+          )}`,
+      );
+    return `{${entries.join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+async function proposalFingerprint(
+  input: ProposalInput & { proposed_by: string },
+): Promise<string> {
+  const preimage = canonicalJson({
+    proposed_by: input.proposed_by,
+    summary: input.summary,
+    evidence_url: input.evidence_url,
+    excerpt: input.excerpt ?? null,
+    patches: input.patches,
+  });
+  return sha256Hex(preimage);
+}
+
+async function pendingByFingerprint(
+  db: D1Database,
+  fp: string,
+): Promise<{ id: string } | null> {
+  return await db
+    .prepare(
+      `SELECT id FROM proposals WHERE dedup_key = ? AND status = 'pending'`,
+    )
+    .bind(fp)
+    .first<{ id: string }>();
+}
+
+async function latestFingerprintHolder(
+  db: D1Database,
+  fp: string,
+): Promise<{ id: string; status: string } | null> {
+  return await db
+    .prepare(
+      `SELECT id, status FROM proposals WHERE dedup_key = ? ` +
+        `ORDER BY (status = 'pending') DESC, created_at DESC LIMIT 1`,
+    )
+    .bind(fp)
+    .first<{ id: string; status: string }>();
+}
+
 export async function proposeChange(db: D1Database, input: ProposalInput) {
+  const badInput = proposalInputError(input);
+  if (badInput) return badInput;
+
+  const fp = await proposalFingerprint({
+    ...input,
+    proposed_by: MAINTAINER_IDENTITY,
+  });
+  const existing = await pendingByFingerprint(db, fp);
+  if (existing) {
+    return proposeOk(existing.id, true, "pending");
+  }
+
   if (await pendingQueueFull(db)) {
     return fail("invalid_proposal", "pending queue is full — wait for review");
   }
-  const bad = await proposalContentError(db, input);
-  if (bad) return bad;
+  const allErrors = await patchErrors(db, input.patches);
+  if (allErrors.length > 0) {
+    return fail("invalid_patch", allErrors.join("; "));
+  }
 
+  return insertProposal(db, input, fp);
+}
+
+async function insertProposal(
+  db: D1Database,
+  input: ProposalInput,
+  fp: string,
+) {
   const id = `prop_${crypto.randomUUID()}`;
-  await db
+  const res = await db
     .prepare(
-      `INSERT INTO proposals (id, proposed_by, summary, evidence_url, ` +
-        `excerpt, patches, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)`,
+      `INSERT OR IGNORE INTO proposals (id, proposed_by, summary, ` +
+        `evidence_url, excerpt, patches, status, created_at, dedup_key) ` +
+        `VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
     )
     .bind(
       id,
@@ -543,10 +627,22 @@ export async function proposeChange(db: D1Database, input: ProposalInput) {
       input.excerpt ?? null,
       JSON.stringify(input.patches),
       new Date().toISOString(),
+      fp,
     )
     .run();
 
-  return { ok: true as const, proposal_id: id };
+  if (res.meta.changes === 0) {
+    return adoptWinningTwin(db, fp);
+  }
+  return proposeOk(id, false, "pending");
+}
+
+async function adoptWinningTwin(db: D1Database, fp: string) {
+  const winner = await latestFingerprintHolder(db, fp);
+  if (!winner) {
+    throw new Error("proposal insert ignored without a dedup match");
+  }
+  return proposeOk(winner.id, true, winner.status);
 }
 
 // Fast-path read only — the conditional writes below are the real guard,
@@ -576,7 +672,7 @@ async function proposalContentError(
 ): Promise<Failure | null> {
   const badInput = proposalInputError(input);
   if (badInput) return badInput;
-  const allErrors = await patchErrors(db, input.patches ?? []);
+  const allErrors = await patchErrors(db, input.patches);
   return allErrors.length > 0
     ? fail("invalid_patch", allErrors.join("; "))
     : null;
@@ -593,23 +689,49 @@ export async function amendProposal(
   const bad = await proposalContentError(db, input);
   if (bad) return bad;
 
-  const res = await db
-    .prepare(
-      `UPDATE proposals SET summary = ?, evidence_url = ?, excerpt = ?, ` +
-        `patches = ? WHERE id = ? AND status = 'pending'`,
-    )
-    .bind(
-      input.summary,
-      input.evidence_url,
-      input.excerpt ?? null,
-      JSON.stringify(input.patches),
-      id,
-    )
-    .run();
+  const fp = await proposalFingerprint({
+    ...input,
+    proposed_by: MAINTAINER_IDENTITY,
+  });
+  let res;
+  try {
+    res = await db
+      .prepare(
+        `UPDATE proposals SET summary = ?, evidence_url = ?, excerpt = ?, ` +
+          `patches = ?, dedup_key = ? WHERE id = ? AND status = 'pending'`,
+      )
+      .bind(
+        input.summary,
+        input.evidence_url,
+        input.excerpt ?? null,
+        JSON.stringify(input.patches),
+        fp,
+        id,
+      )
+      .run();
+  } catch (e) {
+    return amendCollision(db, id, fp, e);
+  }
   if (res.meta.changes === 0) {
     return fail("already_decided", `proposal:${id} is no longer pending`);
   }
   return { ok: true as const };
+}
+
+async function amendCollision(
+  db: D1Database,
+  id: string,
+  fp: string,
+  e: unknown,
+): Promise<Failure> {
+  const other = await latestFingerprintHolder(db, fp);
+  if (other && other.status === "pending" && other.id !== id) {
+    return fail(
+      "invalid_proposal",
+      `identical to pending proposal:${other.id}`,
+    );
+  }
+  throw e;
 }
 
 async function rejectPendingProposal(

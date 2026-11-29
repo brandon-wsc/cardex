@@ -30,7 +30,7 @@ The public read tools are all here (`lookup_rates`, `get_card`, `get_term`, `lis
 
 | Tool | Does |
 | --- | --- |
-| `propose_change` | Inserts a `pending` proposal. Args: `summary`, `evidence_url` (required), `excerpt` (quote the source), `patches` (non-empty array). `proposed_by` is ignored — the server stamps the credential identity. |
+| `propose_change` | Inserts a `pending` proposal. Args: `summary`, `evidence_url` (required), `excerpt` (quote the source), `patches` (non-empty array). `proposed_by` is ignored — the server stamps the credential identity. Returns `proposal_id` with `deduplicated` and `status` — resubmitting identical content while the twin is still `pending` returns the same `proposal_id` with `deduplicated: true`. |
 | `list_proposals` | Lists your proposals, newest first — id, summary, status, `decided_by`, `decision_note`, patch count. Filter with `status` (`pending`/`approved`/`rejected`/`applied`) and `limit`. |
 | `get_proposal` | One proposal by `id` — full patches joined to the current target rows, plus status and `decision_note`. Read a rejection's note before resubmitting. |
 | `amend_proposal` | Replaces a **pending** proposal's `summary`, `evidence_url`, `excerpt` and `patches` wholesale — validated exactly like a fresh `propose_change`. A decided or in-flight proposal is `already_decided`. |
