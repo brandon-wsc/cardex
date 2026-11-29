@@ -2,8 +2,8 @@ import { Client } from "@modelcontextprotocol/client";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 
 // Post-deploy / scheduled smoke check against a deployed Worker (TESTING.md
-// tier "Smoke"). Hard checks gate; search_terms only warns because
-// search_unavailable is a legal degraded state (ADR 0014). Every request
+// tier "Smoke"). Hard checks gate; the search_* checks only warn because
+// search_unavailable is a legal degraded state (ADR 0014, 0024). Every request
 // carries x-cardex-probe so usage counters bucket it as self-traffic
 // (ADR 0016 decision 5 — all owner health checks send it).
 //
