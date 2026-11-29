@@ -69,6 +69,7 @@ const eslint = new ESLint({
         "**/*.test.ts",
         "**/dist/**",
         "**/demo.ts",
+        "**/perf.ts",
         "**/smoke.ts",
         "**/term-search-prod-eval.ts",
         "**/submit-proposal.ts",
