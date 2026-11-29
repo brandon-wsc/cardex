@@ -6,7 +6,7 @@
 // way and OR'd into a MATCH expression.
 
 import type { DocTerm } from "./term-index-sync.js";
-import { TERMS_DOC_SQL, termDocument } from "./term-index-sync.js";
+import { TERMS_DOC_SQL, embedHash, termDocument } from "./term-index-sync.js";
 
 const STOPWORDS = new Set([
   "a", "an", "and", "are", "at", "be", "by", "card", "for", "from",
@@ -59,7 +59,21 @@ function groupBy<K, V>(
   return out;
 }
 
-export async function rebuildTermsFts(db: D1Database): Promise<number> {
+// ADR 0027: a fingerprint of the generated docs gates the rewrite — a
+// zero-change tick or apply writes nothing. The stored hash is trusted
+// only together with the live row count, so a drifted or truncated
+// terms_fts can never skip. FTS_FORMAT folds a doc-shape version into the
+// hash: bumping it after a tokenizer change forces one rebuild.
+const FTS_FORMAT = "ftsdoc-v1";
+
+export interface FtsRebuildResult {
+  rows: number;
+  skipped: boolean;
+}
+
+export async function rebuildTermsFts(
+  db: D1Database,
+): Promise<FtsRebuildResult> {
   const { results: terms } = await db.prepare(TERMS_DOC_SQL).all<DocTerm>();
   const { results: cardRows } = await db
     .prepare("SELECT card_id, alias_text FROM alias_cards")
@@ -78,23 +92,52 @@ export async function rebuildTermsFts(db: D1Database): Promise<number> {
   const tagAliases = groupBy(
     termTagAliasRows.map((r) => ({ key: r.term_id, value: r.alias })),
   );
-  const statements = [db.prepare("DELETE FROM terms_fts")];
-  for (const term of terms) {
-    statements.push(
-      db
-        .prepare("INSERT INTO terms_fts (term_id, doc) VALUES (?, ?)")
-        .bind(
+
+  const docs = terms
+    .map(
+      (term) =>
+        [
           term.id,
           ftsDocument(
             term,
             cardAliases.get(term.card_id) ?? [],
             tagAliases.get(term.id) ?? [],
           ),
-        ),
-    );
+        ] as const,
+    )
+    .sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  const fingerprint = await embedHash(
+    `${FTS_FORMAT}|${JSON.stringify(docs)}`,
+  );
+
+  const [stored, counted] = await Promise.all([
+    db
+      .prepare("SELECT value FROM derived_state WHERE key = 'terms_fts'")
+      .first<{ value: string }>(),
+    db
+      .prepare("SELECT COUNT(*) AS n FROM terms_fts")
+      .first<{ n: number }>(),
+  ]);
+  if (stored?.value === fingerprint && counted?.n === docs.length) {
+    return { rows: docs.length, skipped: true };
   }
+
+  const statements = [
+    db.prepare("DELETE FROM terms_fts"),
+    ...docs.map(([id, doc]) =>
+      db
+        .prepare("INSERT INTO terms_fts (term_id, doc) VALUES (?, ?)")
+        .bind(id, doc),
+    ),
+    db
+      .prepare(
+        "INSERT OR REPLACE INTO derived_state (key, value) " +
+          "VALUES ('terms_fts', ?)",
+      )
+      .bind(fingerprint),
+  ];
   await db.batch(statements);
-  return terms.length;
+  return { rows: docs.length, skipped: false };
 }
 
 export async function ftsRank(
