@@ -15,6 +15,7 @@
     "`points` and `hkd_per_point` is absent": "flags points_value when hkd_per_point is absent",
     "Cap term, month-to-date **absent**": "flags cap_remaining when month-to-date is absent",
     "Cap term, month-to-date **present**": "clamps to the remaining cap when month-to-date is present",
+    "Cap term, `cap_hkd` unset": "flags cap unchecked when cap_hkd is unset",
     "`min_spend`, `per_transaction`, amount **below** `threshold_hkd`": "flags min_spend_unmet when amount is below the per-transaction threshold",
     "`min_spend`, `per_transaction`, amount meets threshold": "clears per-transaction min_spend when the amount meets the threshold",
     "`min_spend`, cumulative, `month_to_date_spend_hkd` **absent**": "surfaces cumulative min_spend when month_to_date_spend_hkd is absent",

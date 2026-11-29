@@ -1209,6 +1209,53 @@ describe("score_candidates", () => {
     );
   });
 
+  it("flags cap unchecked when cap_hkd is unset", async () => {
+    await tenv.DB.prepare(
+      `INSERT INTO terms (id, card_id, kind, text) VALUES ('term_null_cap', 'card_aeon', 'cap', 'Illustrative cap with no amount.')`,
+    ).run();
+    await tenv.DB.prepare(
+      `INSERT INTO rate_terms (rate_id, term_id) VALUES ('rate_aeon_dining', 'term_null_cap')`,
+    ).run();
+    const res = await scoreCandidates(tenv.DB, {
+      amount_hkd: 800,
+      tag_ids: ["dining"],
+      card_ids: ["card_aeon"],
+      assumptions: { month_to_date_rebate_hkd: 10 },
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    const aeon = res.candidates.find((c) => c.rate_id === "rate_aeon_dining");
+    expect(aeon?.unknown_exclusions).toContain("cap:term_null_cap");
+    expect(
+      aeon?.conditions.find((c) => c.term_id === "term_null_cap")?.status,
+    ).toBe("unchecked");
+    expect(aeon?.calculated_rebate_hkd).toBe(24);
+  });
+
+  it("flags cap unchecked even when the rebate is already voided", async () => {
+    await tenv.DB.prepare(
+      `INSERT INTO terms (id, card_id, kind, text) VALUES ('term_null_cap_scb', 'card_scb_simply', 'cap', 'Illustrative cap with no amount.')`,
+    ).run();
+    await tenv.DB.prepare(
+      `INSERT INTO rate_terms (rate_id, term_id) VALUES ('rate_scb_overseas', 'term_null_cap_scb')`,
+    ).run();
+    const res = await scoreCandidates(tenv.DB, {
+      amount_hkd: 800,
+      tag_ids: ["overseas"],
+      card_ids: ["card_scb_simply"],
+      assumptions: { month_to_date_rebate_hkd: 10 },
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    const scb = res.candidates.find((c) => c.rate_id === "rate_scb_overseas");
+    expect(scb?.calculated_rebate_hkd).toBeNull();
+    expect(scb?.unknown_exclusions).toContain("points_value");
+    expect(scb?.unknown_exclusions).toContain("cap:term_null_cap_scb");
+    expect(
+      scb?.conditions.find((c) => c.term_id === "term_null_cap_scb")?.status,
+    ).toBe("unchecked");
+  });
+
   it("lists unchecked exclusions and hides checked ones", async () => {
     const unchecked = await scoreCandidates(tenv.DB, {
       amount_hkd: 800,

@@ -12,6 +12,7 @@ import { buildServer } from "./server.js";
 import type { TermSearchDeps } from "./query.js";
 import {
   argKeys,
+  beginUsage,
   clientBucket,
   rpcMethod,
   trackTool,
@@ -337,6 +338,39 @@ describe("usage data points", () => {
     const row = points.find((p) => p.blobs[0] === "request");
     expect(row?.blobs[3]).toBe("error");
     expect(row?.blobs[9]).toBe("parse_error");
+  });
+
+  it("records stream_error when the SSE body read fails", async () => {
+    const { points, sink } = fakeSink();
+    const usage = beginUsage(req(), sink, "mcp");
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("data: {}\n\n"));
+        controller.error(new Error("boom"));
+      },
+    });
+    const response = new Response(body, {
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+    });
+    await usage.finish(response, 3, { method: "tools/call" });
+
+    const row = points.find((p) => p.blobs[0] === "request");
+    expect(row?.blobs[9]).toBe("stream_error");
+
+    points.length = 0;
+    const usageNoBody = beginUsage(req(), sink, "mcp");
+    await usageNoBody.finish(
+      new Response(null, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      }),
+      1,
+      { method: "tools/call" },
+    );
+    expect(points.find((p) => p.blobs[0] === "request")?.blobs[9]).toBe(
+      "stream_error",
+    );
   });
 
   it("records rejected tool params without a tool_call row", async () => {

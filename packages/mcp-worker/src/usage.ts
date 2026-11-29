@@ -406,9 +406,11 @@ function classifyRpcBody(body: unknown, status: number): string {
   return validationError(body) ?? statusError(status);
 }
 
+const SSE_READ_FAILED = Symbol("sse-read-failed");
+
 async function readSseBuffer(
   reader: ReadableStreamDefaultReader<Uint8Array>,
-): Promise<string> {
+): Promise<string | null> {
   const decoder = new TextDecoder();
   let buffer = "";
   try {
@@ -427,7 +429,7 @@ async function readSseBuffer(
       }
     }
   } catch {
-    return "";
+    return null;
   } finally {
     await reader.cancel().catch(() => undefined);
   }
@@ -436,8 +438,9 @@ async function readSseBuffer(
 
 async function firstSseMessage(response: Response): Promise<unknown> {
   const body = response.clone().body;
-  if (!body) return undefined;
+  if (!body) return SSE_READ_FAILED;
   const buffer = await readSseBuffer(body.getReader());
+  if (buffer === null) return SSE_READ_FAILED;
   const data = buffer
     .split(/\r?\n/)
     .filter((line) => line.startsWith("data:"))
@@ -452,8 +455,11 @@ async function firstSseMessage(response: Response): Promise<unknown> {
 
 async function rpcError(response: Response): Promise<string> {
   const contentType = response.headers.get("content-type") ?? "";
-  if (contentType.includes("text/event-stream"))
-    return classifyRpcBody(await firstSseMessage(response), response.status);
+  if (contentType.includes("text/event-stream")) {
+    const first = await firstSseMessage(response);
+    if (first === SSE_READ_FAILED) return "stream_error";
+    return classifyRpcBody(first, response.status);
+  }
   if (contentType.includes("application/json")) {
     const body = await response.clone().json().catch(() => undefined);
     return classifyRpcBody(body, response.status);

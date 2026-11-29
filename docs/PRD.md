@@ -135,6 +135,7 @@ For each matching rate:
 | `points` and `hkd_per_point` is absent | `calculated_rebate_hkd: null`. `unknown_exclusions` includes `points_value` |
 | Cap term, month-to-date **absent** | Do not clamp. `unknown_exclusions` includes `cap_remaining:<term id>` |
 | Cap term, month-to-date **present** | Clamp to `max(0, cap_hkd − month_to_date)` |
+| Cap term, `cap_hkd` unset | Do not clamp. `unknown_exclusions` includes `cap:<term id>` |
 | `min_spend`, `per_transaction`, amount **below** `threshold_hkd` | `calculated_rebate_hkd: null`. `failed_terms` includes `min_spend_unmet:<term id>` |
 | `min_spend`, `per_transaction`, amount meets threshold | Cleared silently |
 | `min_spend`, cumulative, `month_to_date_spend_hkd` **absent** | `unknown_exclusions` includes `min_spend:<term id>` |

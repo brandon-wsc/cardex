@@ -47,7 +47,7 @@ unchanged, and no superseding is needed.
    | blob7 | client bucket: legacy `params.clientInfo.name` on `initialize`, or modern per-request `params._meta["io.modelcontextprotocol/clientInfo"]`; `-` when absent |
    | blob8 | traffic_class: `self` / `external`, independent of the UA bucket |
    | blob9 | protocol: `2024-11-05` / `2025-03-26` / `2025-06-18` / `2025-11-25` / `2026-07-28` / `other` / `-` |
-   | blob10 | rpc_error: fixed JSON-RPC/HTTP classes (`parse_error` / `invalid_request` / `invalid_params` / `method_not_found` / `method_not_allowed` / `not_acceptable` / `unsupported_media_type` / `payload_too_large` / `unsupported_protocol` / `missing_capability` / `header_mismatch` / `unauthorized` / `not_found` / `rate_limited` / `internal` / `rpc_error` / `-`) |
+   | blob10 | rpc_error: fixed JSON-RPC/HTTP classes (`parse_error` / `invalid_request` / `invalid_params` / `method_not_found` / `method_not_allowed` / `not_acceptable` / `unsupported_media_type` / `payload_too_large` / `unsupported_protocol` / `missing_capability` / `header_mismatch` / `unauthorized` / `not_found` / `rate_limited` / `internal` / `rpc_error` / `stream_error` / `-`) |
    | double1 | latency_ms (bounded body read plus time to response object, not stream drain) |
    | index1 | `req_id` — a random uuid per request, used only as AE's sampling key |
 
@@ -108,7 +108,8 @@ unchanged, and no superseding is needed.
    are written. JSON responses and the first bounded (64 KiB) SSE event are
    inspected only for a numeric JSON-RPC error code or the SDK's fixed input-
    validation marker; messages and data are never recorded. SSE inspection
-   runs via `waitUntil` without draining a long-lived stream. HTTP status and
+   runs via `waitUntil` without draining a long-lived stream; a failed or
+   absent body read records `stream_error` rather than `-`. HTTP status and
    JSON-RPC outcome remain separate dimensions.
 
 9. **Query path.** AE's SQL API — including via Cloudflare's hosted API
