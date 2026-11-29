@@ -1,6 +1,6 @@
 # ADR 0019 — Clause-family grouping for search_terms results
 
-- **Status:** Experimental — extends the still-experimental [0014](0014-semantic-term-search.md); promotes or retires with it. The §1 family definition (identical normalized text) is superseded by [0020](0020-search-terms-gated-clause-family.md); §2–§4 representative/sibling semantics stand.
+- **Status:** Experimental — extends the still-experimental [0014](0014-semantic-term-search.md); promotes or retires with it. The §1 family definition (identical normalized text) is superseded by [0020](0020-search-terms-gated-clause-family.md) and its request-time computation posture by [0026](0026-materialized-clause-family.md); §2–§4 representative/sibling semantics stand.
 - **Date:** 2026-11-22
 
 ## Context

@@ -1,6 +1,6 @@
 # ADR 0002 — Maintenance surface: D1 as truth, proposals + portal, agent at capability distance
 
-- **Status:** Accepted
+- **Status:** Accepted — report reads superseded by [0007](0007-owner-only-report-triage.md)
 - **Date:** 2026-11-01
 - **Supersedes:** [0001](0001-product-shape.md) §"Curated seed, human-approved maintenance" items 3–4, and §"Public remote MCP on Workers and D1" item 4
 

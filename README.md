@@ -84,7 +84,7 @@ Two more surfaces share the Worker ([ADR 0002](docs/adr/0002-maintenance-surface
 - Not a "which card should I use" app with its own rankings. There is no Cardex app and no Cardex verdict — your assistant does the comparing. It does not compete with SwipeWhich, 小斯, or similar products.
 - Not a wallet or card-management product. It stores no user cards, transactions, or personal data.
 - Not a live scraper. Data is curated facts in D1 — nothing is scraped at request time.
-- Not a RAG system. Lookups are structured queries, not embedding search over documents — the one exception is `search_terms`, which uses a derived vector index for candidate *discovery* only and revalidates every hit against D1 before returning it.
+- Not a RAG system. Lookups are structured queries, not embedding search over documents — the one exception family is `search_terms`/`search_cards`, which use a derived vector index for candidate *discovery* only and revalidate every hit against D1 before returning it.
 
 ## Tools
 
@@ -96,6 +96,7 @@ Two more surfaces share the Worker ([ADR 0002](docs/adr/0002-maintenance-surface
 | `list_tags`        | List known spend tags                                                    |
 | `resolve_alias`    | Map a free-text name to canonical tag(s) or card(s)                      |
 | `search_terms`     | Experimental semantic Term discovery — vector candidates, each revalidated against D1 ([ADR 0014](docs/adr/0014-semantic-term-search.md)) |
+| `search_cards`     | Experimental semantic Card discovery — vector candidates, each revalidated against D1 ([ADR 0024](docs/adr/0024-card-discovery.md)) |
 | `score_candidates` | Score cards for a spend under explicit `assumptions`, and report `unknown_exclusions` |
 | `report_issue`     | File a wrong-or-stale fact into the quarantine queue for the maintenance loop |
 

@@ -1,6 +1,6 @@
 # Term search — current design (visual companion)
 
-> **Status:** Experimental, live in prod. This file only *draws* [ADR 0014](adr/0014-semantic-term-search.md) — the ADR and [PRD](PRD.md) are the contract; if anything here disagrees, they win.
+> **Status:** Experimental, live in prod. This file *draws* the `search_terms` ADR chain — [0014](adr/0014-semantic-term-search.md), [0015](adr/0015-term-index-sync.md), [0018](adr/0018-search-terms-lexical-arm.md), [0019](adr/0019-search-terms-clause-family.md), [0020](adr/0020-search-terms-gated-clause-family.md), [0023](adr/0023-search-terms-query-expansion.md), [0025](adr/0025-search-terms-drop-rerank.md), [0026](adr/0026-materialized-clause-family.md), [0027](adr/0027-fts-rebuild-skip.md), with [0024](adr/0024-card-discovery.md) for the shared index's card docs — the ADRs and [PRD](PRD.md) are the contract; if anything here disagrees, they win.
 > Verified against `cardex.brandonhk.com/mcp` on 2026-11-16.
 
 ## 1. Big picture
