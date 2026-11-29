@@ -558,16 +558,17 @@ async function proposalFingerprint(
   return sha256Hex(preimage);
 }
 
-async function pendingByFingerprint(
+async function inflightByFingerprint(
   db: D1Database,
   fp: string,
-): Promise<{ id: string } | null> {
+): Promise<{ id: string; status: string } | null> {
   return await db
     .prepare(
-      `SELECT id FROM proposals WHERE dedup_key = ? AND status = 'pending'`,
+      `SELECT id, status FROM proposals WHERE dedup_key = ? ` +
+        `AND status IN ('pending', 'approved')`,
     )
     .bind(fp)
-    .first<{ id: string }>();
+    .first<{ id: string; status: string }>();
 }
 
 async function latestFingerprintHolder(
@@ -591,9 +592,9 @@ export async function proposeChange(db: D1Database, input: ProposalInput) {
     ...input,
     proposed_by: MAINTAINER_IDENTITY,
   });
-  const existing = await pendingByFingerprint(db, fp);
+  const existing = await inflightByFingerprint(db, fp);
   if (existing) {
-    return proposeOk(existing.id, true, "pending");
+    return proposeOk(existing.id, true, existing.status);
   }
 
   if (await pendingQueueFull(db)) {
@@ -725,10 +726,12 @@ async function amendCollision(
   e: unknown,
 ): Promise<Failure> {
   const other = await latestFingerprintHolder(db, fp);
-  if (other && other.status === "pending" && other.id !== id) {
+  const inFlight =
+    other && (other.status === "pending" || other.status === "approved");
+  if (inFlight && other.id !== id) {
     return fail(
       "invalid_proposal",
-      `identical to pending proposal:${other.id}`,
+      `identical to in-flight proposal:${other.id}`,
     );
   }
   throw e;

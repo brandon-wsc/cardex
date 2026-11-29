@@ -537,6 +537,61 @@ describe("proposeChange idempotency", () => {
     return row?.n ?? 0;
   };
 
+  const statusOf = async (id: string) =>
+    await tenv.DB
+      .prepare(`SELECT status, dedup_key FROM proposals WHERE id = ?`)
+      .bind(id)
+      .first<{ status: string; dedup_key: string | null }>();
+
+  const tagInsert = {
+    summary: "add a probe tag",
+    evidence_url: "https://example.invalid/evidence",
+    patches: [
+      {
+        op: "insert" as const,
+        table: "tags",
+        id: "tag_probe",
+        set: { label: "Probe", kind: "category" },
+      },
+    ],
+  };
+
+  const claimHookedDb = (hook: () => Promise<void>): D1Database => {
+    let fired = false;
+    const wrapRun = (stmt: D1PreparedStatement): D1PreparedStatement =>
+      new Proxy(stmt, {
+        get(target, prop, recv) {
+          if (prop === "run") {
+            return async () => {
+              const res = await target.run();
+              if (!fired) {
+                fired = true;
+                await hook();
+              }
+              return res;
+            };
+          }
+          if (prop === "bind") {
+            return (...args: unknown[]) => wrapRun(target.bind(...args));
+          }
+          return Reflect.get(target, prop, recv);
+        },
+      });
+    return new Proxy(tenv.DB, {
+      get(target, prop, recv) {
+        if (prop === "prepare") {
+          return (sql: string) => {
+            const stmt = target.prepare(sql);
+            return sql.includes("SET status = 'approved'")
+              ? wrapRun(stmt)
+              : stmt;
+          };
+        }
+        return Reflect.get(target, prop, recv);
+      },
+    });
+  };
+
   it("collapses an identical resubmission while pending", async () => {
     const before = await pendingCount();
     const first = await proposeChange(tenv.DB, base);
@@ -736,6 +791,88 @@ describe("proposeChange idempotency", () => {
       if (!res.ok) expect(res.error).toBe("invalid_patch");
     }
     expect(await pendingCount()).toBe(before);
+  });
+
+  it("dedups a resubmission during the approve claim and releases a failed apply to pending", async () => {
+    const first = await proposeChange(tenv.DB, tagInsert);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+
+    await tenv.DB
+      .prepare(
+        `INSERT INTO tags (id, label, kind) ` +
+          `VALUES ('tag_probe', 'Probe', 'category')`,
+      )
+      .run();
+
+    let twinId: string | null = null;
+    const hooked = claimHookedDb(async () => {
+      const twin = await proposeChange(tenv.DB, tagInsert);
+      expect(twin.ok).toBe(true);
+      if (twin.ok) {
+        twinId = twin.proposal_id;
+        expect(twin.deduplicated).toBe(true);
+        expect(twin.status).toBe("approved");
+      }
+    });
+
+    const res = await decideProposal(hooked, first.proposal_id, {
+      decision: "approve",
+      decided_by: "owner@cardex.dev",
+    });
+
+    expect(twinId).toBe(first.proposal_id);
+    expect(res.ok).toBe(false);
+
+    expect((await statusOf(first.proposal_id))?.status).toBe("pending");
+    const again = await decideProposal(tenv.DB, first.proposal_id, {
+      decision: "reject",
+      decided_by: "owner@cardex.dev",
+      note: "cleanup",
+    });
+    expect(again.ok).toBe(true);
+  });
+
+  it("dedups a resubmission during the approve claim that then applies cleanly", async () => {
+    const before = await pendingCount();
+    const first = await proposeChange(tenv.DB, tagInsert);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+
+    let twinId: string | null = null;
+    const hooked = claimHookedDb(async () => {
+      const twin = await proposeChange(tenv.DB, tagInsert);
+      if (twin.ok) twinId = twin.proposal_id;
+    });
+
+    const res = await decideProposal(hooked, first.proposal_id, {
+      decision: "approve",
+      decided_by: "owner@cardex.dev",
+    });
+
+    expect(res.ok).toBe(true);
+    expect(twinId).toBe(first.proposal_id);
+    expect((await statusOf(first.proposal_id))?.status).toBe("applied");
+    expect(await pendingCount()).toBe(before);
+  });
+
+  it("fails invalid_proposal when amend makes a proposal identical to a claimed one", async () => {
+    const a = await proposeChange(tenv.DB, base);
+    const b = await proposeChange(tenv.DB, {
+      ...base,
+      summary: "HSBC fee waiver change",
+    });
+    expect(a.ok && b.ok).toBe(true);
+    if (!a.ok || !b.ok) return;
+
+    await tenv.DB
+      .prepare(`UPDATE proposals SET status = 'approved' WHERE id = ?`)
+      .bind(a.proposal_id)
+      .run();
+
+    const res = await amendProposal(tenv.DB, b.proposal_id, { ...base });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.error).toBe("invalid_proposal");
   });
 });
 

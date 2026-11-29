@@ -48,7 +48,7 @@ export function buildMaintainerServer(
     "propose_change",
     {
       description:
-        "Propose a fact change for owner review. Patches are structured ops — {op: insert|update|delete, table, id, key?, set?} — whitelisted to facts tables and named columns; raw SQL is rejected simultaneously with everything else. Evidence URL is required. Resubmitting identical content while a twin is still pending returns that proposal's proposal_id with deduplicated: true instead of stacking a duplicate. The owner approves or rejects in the portal; nothing here writes facts directly.",
+        "Propose a fact change for owner review. Patches are structured ops — {op: insert|update|delete, table, id, key?, set?} — whitelisted to facts tables and named columns; raw SQL is rejected simultaneously with everything else. Evidence URL is required. Resubmitting identical content while a twin is in flight — pending or mid-approve — returns that proposal's proposal_id with deduplicated: true instead of stacking a duplicate. The owner approves or rejects in the portal; nothing here writes facts directly.",
       inputSchema: strictInput({
         proposed_by: z.string().optional(),
         summary: z.string(),

@@ -54,7 +54,7 @@
     "Report queue over 500 in 24 h": "rejects new reports once the daily intake cap is hit",
     "Per-IP budget exceeded (any surface)": "429s /mcp past the per-IP budget before the tool runs",
     "Admin API non-GET from a cross-site caller": "rejects cross-site POSTs via fetch metadata or Origin",
-    "Identical `propose_change` while a twin is pending": "collapses an identical resubmission while pending",
+    "Identical `propose_change` while a twin is in flight": "collapses an identical resubmission while pending",
     "`search_terms` with an empty `query`": "rejects an empty query with invalid_query",
     "`search_terms` retrieval unconfigured or the embed/index call fails": "fails search_unavailable when retrieval is unconfigured",
     "`search_terms` lexical arm missing, empty, or erroring": "answers from the dense arm alone when the FTS table is missing",
