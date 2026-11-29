@@ -522,18 +522,126 @@ async function patchErrors(
 
 export const MAINTAINER_IDENTITY = "maintainer";
 
+// Deterministic JSON: object keys sort recursively, array order stays —
+// patch order is semantic (delete-then-insert is legal), key order is not.
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalJson).join(",")}]`;
+  }
+  if (typeof value === "object" && value !== null) {
+    const entries = Object.keys(value)
+      .sort()
+      .map(
+        (k) =>
+          `${JSON.stringify(k)}:${canonicalJson(
+            (value as Record<string, unknown>)[k],
+          )}`,
+      );
+    return `{${entries.join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+// sha-256 hex over the canonical proposal content — the row's dedup
+// identity. proposed_by is hashed in so the identity is "who + what";
+// strings are verbatim, so identical means exactly identical fields.
+async function proposalFingerprint(input: {
+  proposed_by: string;
+  summary?: string;
+  evidence_url?: string;
+  excerpt?: string;
+  patches?: unknown[];
+}): Promise<string> {
+  const preimage = canonicalJson({
+    proposed_by: input.proposed_by,
+    summary: input.summary,
+    evidence_url: input.evidence_url,
+    excerpt: input.excerpt ?? null,
+    patches: input.patches,
+  });
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(preimage),
+  );
+  return [...new Uint8Array(digest)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+// Fast-path dedup read, same scope as the constraint: pending rows only.
+async function pendingByFingerprint(
+  db: D1Database,
+  fp: string,
+): Promise<{ id: string; status: string } | null> {
+  return db
+    .prepare(
+      `SELECT id, status FROM proposals ` +
+        `WHERE dedup_key = ? AND status = 'pending'`,
+    )
+    .bind(fp)
+    .first<{ id: string; status: string }>();
+}
+
+// Post-collision lookup, any status — the row that held this fingerprint
+// may have raced to decided between our INSERT and this SELECT. Prefer a
+// pending holder; else the newest decided row answers "who has it now".
+async function fingerprintOwner(
+  db: D1Database,
+  fp: string,
+): Promise<{ id: string; status: string } | null> {
+  return db
+    .prepare(
+      `SELECT id, status FROM proposals WHERE dedup_key = ? ` +
+        `ORDER BY (status = 'pending') DESC, created_at DESC LIMIT 1`,
+    )
+    .bind(fp)
+    .first<{ id: string; status: string }>();
+}
+
 export async function proposeChange(db: D1Database, input: ProposalInput) {
+  const badInput = proposalInputError(input);
+  if (badInput) return badInput;
+
+  // The dedup read runs before the queue cap and patch validation: a
+  // retry must not see its own row counted toward the cap, and it gets
+  // the stored answer back instead of a verdict re-derived against
+  // today's schema — a migration can flip yesterday-valid content.
+  const fp = await proposalFingerprint({
+    ...input,
+    proposed_by: MAINTAINER_IDENTITY,
+  });
+  const existing = await pendingByFingerprint(db, fp);
+  if (existing) {
+    return {
+      ok: true as const,
+      proposal_id: existing.id,
+      deduplicated: true,
+      status: existing.status,
+    };
+  }
+
   if (await pendingQueueFull(db)) {
     return fail("invalid_proposal", "pending queue is full — wait for review");
   }
-  const bad = await proposalContentError(db, input);
-  if (bad) return bad;
+  const allErrors = await patchErrors(db, input.patches ?? []);
+  if (allErrors.length > 0) {
+    return fail("invalid_patch", allErrors.join("; "));
+  }
 
+  return insertProposal(db, input, fp);
+}
+
+async function insertProposal(
+  db: D1Database,
+  input: ProposalInput,
+  fp: string,
+) {
   const id = `prop_${crypto.randomUUID()}`;
-  await db
+  const res = await db
     .prepare(
-      `INSERT INTO proposals (id, proposed_by, summary, evidence_url, ` +
-        `excerpt, patches, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)`,
+      `INSERT OR IGNORE INTO proposals (id, proposed_by, summary, ` +
+        `evidence_url, excerpt, patches, status, created_at, dedup_key) ` +
+        `VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
     )
     .bind(
       id,
@@ -543,10 +651,31 @@ export async function proposeChange(db: D1Database, input: ProposalInput) {
       input.excerpt ?? null,
       JSON.stringify(input.patches),
       new Date().toISOString(),
+      fp,
     )
     .run();
 
-  return { ok: true as const, proposal_id: id };
+  if (res.meta.changes === 0) {
+    // Lost the race: a concurrent identical call won the partial index.
+    // The re-SELECT, not an error string, decides what happened — only a
+    // uuid PK collision could leave no fingerprint row, an honest throw.
+    const winner = await fingerprintOwner(db, fp);
+    if (!winner) {
+      throw new Error("proposal insert ignored without a dedup match");
+    }
+    return {
+      ok: true as const,
+      proposal_id: winner.id,
+      deduplicated: true,
+      status: winner.status,
+    };
+  }
+  return {
+    ok: true as const,
+    proposal_id: id,
+    deduplicated: false,
+    status: "pending",
+  };
 }
 
 // Fast-path read only — the conditional writes below are the real guard,
@@ -593,23 +722,56 @@ export async function amendProposal(
   const bad = await proposalContentError(db, input);
   if (bad) return bad;
 
-  const res = await db
-    .prepare(
-      `UPDATE proposals SET summary = ?, evidence_url = ?, excerpt = ?, ` +
-        `patches = ? WHERE id = ? AND status = 'pending'`,
-    )
-    .bind(
-      input.summary,
-      input.evidence_url,
-      input.excerpt ?? null,
-      JSON.stringify(input.patches),
-      id,
-    )
-    .run();
+  // The fingerprint rides the same conditional UPDATE so the invariant
+  // "a pending row's dedup_key hashes its current content" survives
+  // amendment — and a rewrite identical to another pending proposal
+  // violates the partial index instead of silently stacking a twin.
+  const fp = await proposalFingerprint({
+    ...input,
+    proposed_by: MAINTAINER_IDENTITY,
+  });
+  let res;
+  try {
+    res = await db
+      .prepare(
+        `UPDATE proposals SET summary = ?, evidence_url = ?, excerpt = ?, ` +
+          `patches = ?, dedup_key = ? WHERE id = ? AND status = 'pending'`,
+      )
+      .bind(
+        input.summary,
+        input.evidence_url,
+        input.excerpt ?? null,
+        JSON.stringify(input.patches),
+        fp,
+        id,
+      )
+      .run();
+  } catch (e) {
+    return amendCollision(db, id, fp, e);
+  }
   if (res.meta.changes === 0) {
     return fail("already_decided", `proposal:${id} is no longer pending`);
   }
   return { ok: true as const };
+}
+
+// A thrown UPDATE plus a different pending row holding this fingerprint
+// means the unique index fired — no error-string sniffing. Anything else
+// is a real failure and rethrows.
+async function amendCollision(
+  db: D1Database,
+  id: string,
+  fp: string,
+  e: unknown,
+): Promise<Failure> {
+  const other = await fingerprintOwner(db, fp);
+  if (other && other.id !== id) {
+    return fail(
+      "invalid_proposal",
+      `identical to pending proposal:${other.id}`,
+    );
+  }
+  throw e;
 }
 
 async function rejectPendingProposal(
