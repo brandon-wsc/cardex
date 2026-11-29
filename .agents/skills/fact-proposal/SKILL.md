@@ -19,7 +19,7 @@ Facts live in prod D1 and change only through propose→approve→apply ([ADR 00
 }
 ```
 
-Failure returns `{ok:false, error:"invalid_proposal"|"invalid_patch", detail}`; a full pending queue (cap 100) means wait for review, not retry. Success returns `{ok:true, proposal_id, deduplicated, status}` — resubmitting identical content while the twin is still pending returns that twin's `proposal_id` with `deduplicated: true` instead of a second row (it then stays pending until the owner decides; a resubmission after the decision is a new proposal).
+Failure returns `{ok:false, error:"invalid_proposal"|"invalid_patch", detail}`; a full pending queue (cap 100) means wait for review, not retry. Success returns `{ok:true, proposal_id, deduplicated, status}` — resubmitting identical content while the twin is in flight — pending or claimed mid-approve — returns that twin's `proposal_id` with `deduplicated: true` instead of a second row (a resubmission after the decision is a new proposal).
 
 Submit with `packages/mcp-worker/src/submit-proposal.ts`: `MAINTAINER_TOKEN=<token> pnpm --dir packages/mcp-worker exec tsx src/submit-proposal.ts <file.json> [...]` — each file is the JSON above.
 
