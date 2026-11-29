@@ -23,7 +23,9 @@ async function loadJwks(team: string): Promise<AccessJwks | null> {
     () => null,
   );
   if (!res || !res.ok) return null;
-  return (await res.json().catch(() => null)) as AccessJwks | null;
+  const jwks = (await res.json().catch(() => null)) as AccessJwks | null;
+  if (!jwks || !Array.isArray(jwks.keys)) return null;
+  return jwks;
 }
 
 async function fetchJwks(
@@ -85,13 +87,16 @@ async function signatureValid(
 ): Promise<boolean> {
   const jwk = jwks.keys.find((k) => k.kid === parsed.header.kid);
   if (!jwk) return false;
-  const key = await crypto.subtle.importKey(
-    "jwk",
-    jwk,
-    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-    false,
-    ["verify"],
-  );
+  const key = await crypto.subtle
+    .importKey(
+      "jwk",
+      jwk,
+      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+      false,
+      ["verify"],
+    )
+    .catch(() => null);
+  if (!key) return false;
   return crypto.subtle
     .verify(
       "RSASSA-PKCS1-v1_5",
