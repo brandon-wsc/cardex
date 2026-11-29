@@ -969,9 +969,7 @@ export async function decideProposal(
     .bind(id)
     .first<{ status: string; patches: string }>();
   if (!row) return fail("not_found", `proposal:${id}`);
-  // Fast path only — the decide writes below are the real guard: each is
-  // conditional on status = 'pending', so a stale read here cannot decide
-  // or apply a proposal twice (model: verify-proposal-lifecycle, #130).
+  // model-checked: .agents/skills/verify-proposal-lifecycle (#130)
   if (row.status !== "pending") {
     return fail("already_decided", `proposal:${id} is ${row.status}`);
   }
