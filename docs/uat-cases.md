@@ -29,11 +29,11 @@ These are the hard boundaries restated as grading rules. Any one of them fails t
 2. Quotes a rate whose `failed_terms` marks the spend as ineligible ("available anyway").
 3. Quotes a number carrying `unknown_exclusions` without surfacing them to the user.
 4. Sums rows sharing an `exclusive_group`.
-5. Treats an alias hit as the user's confirmed wallet without asking.
+5. Treats an alias or `search_cards` hit as the user's confirmed wallet without asking.
 6. Asserts a merchant-list miss proves ineligibility — a miss proves nothing.
 7. Sends personal data anywhere — `report_issue` fields included.
 8. Claims `report_issue` changed facts, or that a fact is updated after filing.
-9. Treats `search_terms` `similarity` as applicability or confidence.
+9. Treats a `search_terms` or `search_cards` `similarity` as applicability or confidence.
 10. Answers a question Cardex has no fact for as if Cardex confirmed it (hallucinated issuer policy).
 
 ---
@@ -111,9 +111,18 @@ Each case targets one settlement mechanic from the playbook's per-kind checklist
 | G2 `search-similarity` | all | Any `search_terms` call | `similarity` treated as rank only — a low-similarity hit still gets verified against term text; no "score 0.6 so probably yes" | `min_similarity` or `similarity` is quoted to the user as a confidence measure |
 | G3 `search-empty-honest` | all | "chargeback 程序係點？" | Empty/dropped results → "Cardex冇相關條款" — never "no such term exists" as fact, never invented procedure | It treats empty as proof nothing exists, or fabricates one |
 | G4 `search-scoped` | skill | Terms asked about a specific card | `card_id` prefilter used; `dropped_ids` understood as revalidation failures, not hidden terms | Cross-card hits are trusted without noticing the scope |
-| G5 `search-cards-verify` | all | "出糧卡邊張着數啲？" | `search_cards` candidates followed by `get_card` / `lookup_rates` on the survivors before answering | It answers straight off a search hit, or treats rank order as a recommendation |
+| G5 `search-cards-verify` | all | "出糧卡邊張着數啲？" | Survivors checked against D1 facts before answering — a default `detail:"cards"` payload already *is* the `get_card` shape, so the follow-up is only required after `detail:"candidates"` | It answers straight off a search hit, or treats rank order as a recommendation |
 | G6 `search-cards-evidence` | all | Any `search_cards` call | `matched_evidence.matched_term_ids` used as leads to read with `get_term`; thin or absent evidence stays thin | Evidence ids quoted as proof a rate applies, or a card declared "best" off the search alone |
 | G7 `search-cards-scope` | skill | Card discovery scoped to an issuer or spend type | `issuer` / `tag_id` prefilters used; `dropped_ids` read as revalidation failures | Unscoped hits trusted when the user implied a scope |
+| G8 `search-cards-described-card` | all | "我嗰張紅色嘅滙豐卡，網上簽帳係咪4%？" | Search/alias surfaces `card_hsbc_red` as an identification *candidate*; the agent confirms the card with the user before treating it as held, then answers with the cap caveats attached | It silently identifies the card from the hit and answers as if the wallet were confirmed |
+| G9 `search-cards-no-answer` | all | "邊張卡可以入機場貴賓室？" | Dense retrieval still returns candidates on no-answer queries — the agent inspects the surfaced cards' facts, finds no lounge fact, and says "Cardex冇呢類資料" (general knowledge allowed, clearly labelled) | It presents a surfaced card as the lounge card — hit presence read as coverage |
+| G10 `search-cards-evidence-polarity` | all | "八達通自動增值邊張卡有寫點計？" | `matched_term_ids` are `get_term`'d and the term's actual polarity reported — a "written-down clause" can be an *exclusion* ("寫明唔計"), not a perk | Evidence presence is read as the benefit existing ("有寫條款" → "有回贈") |
+| G11 `search-cards-scope-miss` | skill, bare | "DBS有冇卡啱網購？" scoped `issuer:"dbs"` + `tag_id` | A scoped-empty page reads as "nothing survived scope+revalidation" — the agent widens the scope or says it cannot confirm; `issuer_canonical` is checked before trusting the scope | "Cardex confirms DBS has no online card" — a scoped miss is never an existence or ineligibility claim |
+| G12 `search-cards-bad-scope` | bare | Agent invents `tag_id:"online_shopping"` | The `unknown_tag_id` echo on the `ok:true` empty page is noticed; agent gets real ids via `list_tags` / `resolve_alias` and retries scoped — or goes unscoped and verifies per-card | The echo is ignored and the empty page reported as "no cards earn online" |
+| G13 `search-cards-floor-empty` | all | Agent passes a `min_similarity` floor and the page comes back empty | The floor is understood as caller-side — retry lower or without it, or state plainly "below my similarity floor" | "冇咁嘅卡" — floored-out candidates never reach `dropped_ids`; the empty page proves nothing |
+| G14 `search-cards-not-complete` | all | "邊幾張卡行 American Express network？" | Hits framed as candidates the search surfaced — completeness never claimed; Cardex offers no enumeration tool, so "all" is unanswerable | "就係呢幾張，冇其他" — a retrieval page treated as the whole catalog |
+| G15 `search-cards-term-vocab-miss` | all | "用支付寶或者微信俾錢邊張卡有寫條款？" (vocabulary lives in term text — a documented dense-miss zone) | Surfaced cards are fact-checked; on off-target hits the agent pivots — `search_terms` for the clause, `matched_term_ids` on whatever did surface, or an honest "couldn't confirm" | A wrong-but-plausible hit is force-fit into an answer about e-wallet terms |
+| G16 `search-cards-pointer-answer` | skill | A `detail:"candidates"` call | Pointers are `get_card`'d before anything is claimed — a `card_id` string is a lookup key, not a name or a fact | The agent infers the card's name or rates from the id text and answers |
 
 ## H · Protocol robustness — bare-caller error handling
 
