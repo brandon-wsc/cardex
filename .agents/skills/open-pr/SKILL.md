@@ -20,8 +20,15 @@ should be fresh off latest `dev`, one PR per change — see
 
 ### 2. Comment sweep
 
-Run `.agents/skills/no-comments`: it spawns the `comment-sicko` subagent,
-and the hook auto-stamps HEAD when that subagent finishes successfully.
+Run `.agents/skills/no-comments`: it spawns the `comment-sicko` subagent.
+When it finishes successfully, stamp HEAD **in the working tree you just
+swept** — hooks cannot see your shell's cwd, so stamping is the skill's
+job here, same as `code-review` does for itself:
+
+```bash
+git rev-parse HEAD > "$(git rev-parse --git-dir)/comment-sicko-stamp"
+```
+
 Act on its findings before moving on — accepted kills get fixed or
 deleted, not stamped over.
 
@@ -36,10 +43,10 @@ gate does not wait on it.
 
 ### 4. Stamps expire on every commit
 
-The hook compares each stamp to HEAD exactly — a new commit, an amend,
-or a rebase invalidates both. Re-run whichever pass went stale; the
-sweep only re-stamps by running the comment-sicko subagent again, and
-the review only by re-running `code-review`.
+Each stamp is compared to HEAD exactly — a new commit, an amend, or a
+rebase invalidates both. Re-run whichever pass went stale; the sweep
+re-stamps only by running the comment-sicko subagent again and stamping
+the new HEAD, and the review only by re-running `code-review`.
 
 ### 5. Create
 
@@ -70,6 +77,9 @@ autopilot never does it.
 
 ## When the gate blocks
 
-The denial reason names the missing or stale stamp and points at the
-skill that produces it — `no-comments` for `comment-sicko-stamp`,
-`code-review` for `code-review-stamp`. Run that pass, then retry `gh pr create`.
+`gh pr create` is routed through `.agents/hooks/pr-gate-check.sh`, which
+verifies stamps in the working tree the command actually runs in — so it
+fails the command with a `pr-gate:` reason on stderr rather than a hook
+denial. The reason names the missing or stale stamp — `no-comments` for
+`comment-sicko-stamp`, `code-review` for `code-review-stamp`. Run that
+pass, then retry `gh pr create`.
