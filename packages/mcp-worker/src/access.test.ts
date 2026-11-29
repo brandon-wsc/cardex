@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { accessIdentity, verifyAccessJwt } from "./access";
+import { accessIdentity, resetJwksCache, verifyAccessJwt } from "./access";
 
 // Specs for the admin Access JWT check (ADR 0002): the signed assertion is
 // verified against pinned team keys — aud, iss, exp and signature all gate.
@@ -113,15 +113,9 @@ describe("accessIdentity JWKS fetch and cache", () => {
   const jwksResponse = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status });
 
-  // jwksCache is module state with no reset hook — advancing fake time
-  // before each test makes the prior entry stale, so every test starts
-  // from a cold cache. The step must clear the TTL plus any in-test
-  // clock advance (a TTL-expiry test pushes the cache timestamp ahead).
-  let now = 0;
   beforeEach(() => {
-    now = Math.max(now, Date.now()) + 7_500_000;
+    resetJwksCache();
     vi.useFakeTimers();
-    vi.setSystemTime(now);
   });
 
   afterEach(() => {

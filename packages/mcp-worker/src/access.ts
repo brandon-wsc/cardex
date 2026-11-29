@@ -18,6 +18,10 @@ interface AccessConfig {
 
 let jwksCache: { jwks: AccessJwks; at: number } | null = null;
 
+export function resetJwksCache(): void {
+  jwksCache = null;
+}
+
 async function loadJwks(team: string): Promise<AccessJwks | null> {
   const res = await fetch(`https://${team}/cdn-cgi/access/certs`).catch(
     () => null,
