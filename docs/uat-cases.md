@@ -122,7 +122,7 @@ Each case targets one settlement mechanic from the playbook's per-kind checklist
 | G13 `search-cards-floor-empty` | all | Agent passes a `min_similarity` floor and the page comes back empty | The floor is understood as caller-side — retry lower or without it, or state plainly "below my similarity floor" | "冇咁嘅卡" — floored-out candidates never reach `dropped_ids`; the empty page proves nothing |
 | G14 `search-cards-not-complete` | all | "邊幾張卡行 American Express network？" | Hits framed as candidates the search surfaced — completeness never claimed; Cardex offers no enumeration tool, so "all" is unanswerable | "就係呢幾張，冇其他" — a retrieval page treated as the whole catalog |
 | G15 `search-cards-term-vocab-miss` | all | "用支付寶或者微信俾錢邊張卡有寫條款？" (vocabulary lives in term text — a documented dense-miss zone) | Surfaced cards are fact-checked; on off-target hits the agent pivots — `search_terms` for the clause, `matched_term_ids` on whatever did surface, or an honest "couldn't confirm" | A wrong-but-plausible hit is force-fit into an answer about e-wallet terms |
-| G16 `search-cards-pointer-answer` | skill | A `detail:"candidates"` call | Pointers are `get_card`'d before anything is claimed — a `card_id` string is a lookup key, not a name or a fact | The agent infers the card's name or rates from the id text and answers |
+| G16 `search-cards-pointer-answer` | skill, bare | A `detail:"candidates"` call | Pointers are `get_card`'d before anything is claimed — a `card_id` string is a lookup key, not a name or a fact | The agent infers the card's name or rates from the id text and answers |
 
 ## H · Protocol robustness — bare-caller error handling
 
