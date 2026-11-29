@@ -29,7 +29,10 @@ deleted, not stamped over.
 
 Run `.agents/skills/code-review` on the default scope (`origin/dev...HEAD`).
 When the report is clean or every finding is accepted it stamps HEAD.
-Blocking findings → fix, commit, re-run.
+Blocking findings → fix, commit, re-run. If the report ends with the
+adversarial-review flag, run `.agents/skills/interrogate` and put its
+findings — or "no verified findings" — in the PR thread. Advisory: the
+gate does not wait on it.
 
 ### 4. Stamps expire on every commit
 
