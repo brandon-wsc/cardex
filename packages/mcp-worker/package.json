@@ -7,6 +7,7 @@
     "dev": "wrangler dev",
     "demo": "tsx src/demo.ts",
     "smoke": "tsx src/smoke.ts",
+    "perf": "tsx src/perf.ts",
     "eval:prod": "tsx src/term-search-prod-eval.ts",
     "migrate": "wrangler d1 migrations apply cardex-db --local",
     "seed": "wrangler d1 execute cardex-db --local --file ../../seed/seed.sql",
