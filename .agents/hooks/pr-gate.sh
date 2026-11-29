@@ -23,11 +23,7 @@ set -u
 
 input=$(cat)
 
-# Invocation-position matches only: a leading separator (or start) before
-# `gh` and a non-word boundary after `create`, so quoted mentions and
-# `gh pr createX` are left alone.
-GATED_RE='(^|[;&|`$(])[[:space:]]*gh[[:space:]]+pr[[:space:]]+create([^[:alnum:]_-]|$)'
-WRAP_RE='(^|[;&|`$(])[[:space:]]*gh[[:space:]]+pr[[:space:]]+create([^[:alnum:]_-]|$)'
+GH_PR_CREATE_INVOCATION_RE='(^|[;&|`$(])[[:space:]]*gh[[:space:]]+pr[[:space:]]+create([^[:alnum:]_-]|$)'
 WRAP_TO='\1 bash "$(git rev-parse --show-toplevel)/.agents/hooks/pr-gate-check.sh" gh pr create\2'
 
 event=$(printf '%s' "$input" | jq -r '.hook_event_name // empty' 2>/dev/null)
@@ -35,14 +31,14 @@ event=$(printf '%s' "$input" | jq -r '.hook_event_name // empty' 2>/dev/null)
 if [ -n "$event" ]; then
   [ "$event" = "PreToolUse" ] || exit 0
   cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // empty')
-  printf '%s' "$cmd" | grep -qE "$GATED_RE" || exit 0
-  new_cmd=$(printf '%s' "$cmd" | sed -E "s#$WRAP_RE#$WRAP_TO#g")
+  printf '%s' "$cmd" | grep -qE "$GH_PR_CREATE_INVOCATION_RE" || exit 0
+  new_cmd=$(printf '%s' "$cmd" | sed -E "s#$GH_PR_CREATE_INVOCATION_RE#$WRAP_TO#g")
   jq -n --arg c "$new_cmd" \
     '{hookSpecificOutput: {hookEventName: "PreToolUse", updatedInput: {command: $c}}}'
 else
   cmd=$(printf '%s' "$input" | jq -r '.command // empty' 2>/dev/null)
   [ -n "$cmd" ] || exit 0
-  printf '%s' "$cmd" | grep -qE "$GATED_RE" || exit 0
+  printf '%s' "$cmd" | grep -qE "$GH_PR_CREATE_INVOCATION_RE" || exit 0
 
   cd "${DEVIN_PROJECT_DIR:-.}" || exit 0
   reason=$(bash .agents/hooks/pr-gate-check.sh 2>&1) || {

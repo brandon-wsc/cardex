@@ -26,5 +26,4 @@ for name in comment-sicko code-review; do
   fi
 done
 
-# With arguments, exec the wrapped command; bare, this call was a check only.
 [ $# -eq 0 ] || exec "$@"
