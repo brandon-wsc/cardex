@@ -29,21 +29,38 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def load_terms(seed_path):
+def _seed_db(seed_path):
     connection = sqlite3.connect(":memory:")
     for migration in sorted((ROOT / "packages/mcp-worker/migrations").glob("*.sql")):
         connection.executescript(migration.read_text())
     connection.executescript(seed_path.read_text())
     connection.row_factory = sqlite3.Row
-    terms = [
-        dict(row) for row in connection.execute(
-            "SELECT t.id, t.card_id, c.name AS card_name, t.kind, t.text, "
-            "t.effective_from, t.effective_to FROM terms t "
-            "JOIN cards c ON c.id = t.card_id ORDER BY t.id"
-        )
-    ]
+    return connection
+
+
+TERMS_SQL = (
+    "SELECT t.id, t.card_id, c.name AS card_name, t.kind, t.text, "
+    "t.effective_from, t.effective_to FROM terms t "
+    "JOIN cards c ON c.id = t.card_id ORDER BY t.id"
+)
+
+
+def load_terms(seed_path):
+    connection = _seed_db(seed_path)
+    terms = [dict(row) for row in connection.execute(TERMS_SQL)]
     connection.close()
     return terms, digest(seed_path)
+
+
+# ADR 0024: card docs share the index — card ids are live index ids too.
+CARDS_SQL = "SELECT id FROM cards ORDER BY id"
+
+
+def load_card_ids(seed_path):
+    connection = _seed_db(seed_path)
+    ids = [row["id"] for row in connection.execute(CARDS_SQL)]
+    connection.close()
+    return ids
 
 
 def eligible_terms(terms, as_of, card_id=None):
