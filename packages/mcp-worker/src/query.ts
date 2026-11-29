@@ -3,9 +3,9 @@ import { Dec } from "./decimal";
 import { ftsRankOrEmpty, fuseRankings } from "./term-fts";
 
 // ADR 0005: illustrative is per-record — a rate or term is verified when
-// source_url is a real URL (not the example.invalid placeholder host the
-// synthetic seed fabricates) and last_verified_at is set. The envelope
-// provenance summarizes the fact records each payload returned.
+// source_url is a real URL (not the example.invalid placeholder host) and
+// last_verified_at is set. The envelope provenance summarizes the fact
+// records each payload returned.
 const PLACEHOLDER_HOST = "example.invalid";
 
 export interface Provenance {
@@ -17,7 +17,7 @@ export interface Provenance {
 const PROVENANCE: Provenance = {
   kind: "synthetic-seed",
   illustrative: true,
-  note: "Invented numbers for tool shape. Not current issuer terms. Confirm with the issuer.",
+  note: "No verified issuer figures in this payload. Confirm with the issuer.",
 };
 
 function isIllustrative(

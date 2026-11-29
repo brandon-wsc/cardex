@@ -1926,6 +1926,7 @@ describe("per-record provenance — ADR 0005", () => {
     expect(res.provenance).toMatchObject({
       kind: "synthetic-seed",
       illustrative: true,
+      note: "No verified issuer figures in this payload. Confirm with the issuer.",
     });
     for (const row of res.records) {
       expect(row.illustrative).toBe(true);
@@ -1958,15 +1959,15 @@ describe("per-record provenance — ADR 0005", () => {
     if (!res.ok) return;
     expect(res.provenance).toMatchObject({ kind: "mixed-seed", illustrative: true });
     const verified = res.records.find((r) => r.rate_id === "rate_bea_dining");
-    const invented = res.records.find((r) => r.rate_id === "rate_hsbc_dining");
+    const unverified = res.records.find((r) => r.rate_id === "rate_hsbc_dining");
     expect(verified?.illustrative).toBe(false);
-    expect(invented?.illustrative).toBe(true);
+    expect(unverified?.illustrative).toBe(true);
   });
 
   it("flags get_term and score_candidates rows per record", async () => {
-    const invented = await getTerm(tenv.DB, "term_dbs_quota");
-    expect(invented.ok && invented.term.illustrative).toBe(true);
-    expect(invented.ok && invented.provenance.kind).toBe("synthetic-seed");
+    const unverified = await getTerm(tenv.DB, "term_dbs_quota");
+    expect(unverified.ok && unverified.term.illustrative).toBe(true);
+    expect(unverified.ok && unverified.provenance.kind).toBe("synthetic-seed");
 
     await tenv.DB.prepare(
       "INSERT INTO terms (id, card_id, kind, text, source_url, last_verified_at) " +

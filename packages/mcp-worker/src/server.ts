@@ -17,7 +17,7 @@ import type { TermIndexDeps } from "./term-index-sync.js";
 import { trackTool, type ToolUsage } from "./usage.js";
 
 const SEED_NOTE =
-  "Synthetic seed. Illustrative numbers, not issuer terms. Does not name a best card. Confirm with the issuer.";
+  "Cited issuer figures; unverified rows are flagged illustrative, not issuer terms. Does not name a best card. Confirm with the issuer.";
 
 // A strict object whose unrecognized-key error also lists the valid keys —
 // zod's default names only the rejected key and leaves the caller guessing
