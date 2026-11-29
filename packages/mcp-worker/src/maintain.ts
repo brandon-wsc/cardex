@@ -646,10 +646,7 @@ async function adoptWinningTwin(db: D1Database, fp: string) {
   return proposeOk(winner.id, true, winner.status);
 }
 
-// Fast-path read only — the conditional writes below are the real guard,
-// the same CAS shape as the decide path: a stale read here cannot rewrite
-// a row the owner has decided or claimed mid-approve.
-async function pendingStatusError(
+async function pendingStatusPrecheck(
   db: D1Database,
   id: string,
   owner?: string,
@@ -685,7 +682,7 @@ export async function amendProposal(
   input: ProposalInput,
   owner?: string,
 ) {
-  const gate = await pendingStatusError(db, id, owner);
+  const gate = await pendingStatusPrecheck(db, id, owner);
   if (gate) return gate;
   const bad = await proposalContentError(db, input);
   if (bad) return bad;
@@ -765,7 +762,7 @@ export async function withdrawProposal(
   input: { note?: string } = {},
   owner?: string,
 ) {
-  const gate = await pendingStatusError(db, id, owner);
+  const gate = await pendingStatusPrecheck(db, id, owner);
   if (gate) return gate;
   const bad = noteError(input.note);
   if (bad) return bad;
