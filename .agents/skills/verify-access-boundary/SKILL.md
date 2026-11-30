@@ -1,6 +1,6 @@
 ---
 name: verify-access-boundary
-description: Checks the fail-closed admin identity shape in packages/mcp-worker/src/access.ts and index.ts. RS256 only, JWKS from the configured team, and the header/DEV_ADMIN_EMAIL fallback only through devIdentityAllowed. Use when editing access.ts, identitySource, devIdentityAllowed, adminIdentity, or the /admin gating in index.ts.
+description: Checks the fail-closed admin identity shape in packages/mcp-worker/src/access.ts, index.ts, and wrangler.jsonc. RS256 only, JWKS from the configured team, and the header/DEV_ADMIN_EMAIL fallback only through devIdentityAllowed. Use when editing access.ts, identitySource, devIdentityAllowed, adminIdentity, the /admin gating in index.ts, or the Access vars in wrangler.jsonc.
 ---
 
 # Admin identity fails closed
@@ -33,9 +33,9 @@ Exit 0 means every locked fact still holds. Exit 1 prints one named finding per 
 - `spoofable-header-in-access`: `access.ts` reads `Cf-Access-Authenticated-User-Email`. A comment that names the header is not a read.
 - `access-config-not-required`: `accessIdentity` no longer returns null when `ACCESS_TEAM` or `ACCESS_AUD` is unset.
 - `configured-source-not-access`: `identitySource` no longer returns `accessIdentity(request, env)` ahead of the dev fallback when both secrets are set.
-- `header-fallback-unguarded`: a `Cf-Access-Authenticated-User-Email` or `DEV_ADMIN_EMAIL` occurrence anywhere in `index.ts` no longer sits inside `identitySource` after the `!devIdentityAllowed` early return.
+- `header-fallback-unguarded`: a `Cf-Access-Authenticated-User-Email` or `DEV_ADMIN_EMAIL` read outside comments and the `Env` declaration no longer sits inside `identitySource` after the `!devIdentityAllowed` early return.
 - `dev-identity-not-explicit`: `devIdentityAllowed` no longer treats only `ALLOW_DEV_IDENTITY === "true"` as the opt-in.
-- `dev-identity-bypass`: `devIdentityAllowed` gained a third `return`, so the opt-in and the loopback set are no longer the only ways through.
+- `dev-identity-bypass`: `devIdentityAllowed`'s `return` count is no longer exactly two, so the opt-in and the loopback set are no longer the only ways through.
 - `dev-hosts-drifted`: the host no longer derives from `request.url`, the loopback set drifted, or `DEV_HOSTS` is mutated somewhere in `index.ts`.
 - `admin-email-not-enforced`: `adminIdentity` no longer returns null when `email !== env.ADMIN_EMAIL`.
 - `admin-null-not-401`: a `handleAdmin` call to `adminIdentity` no longer answers 401 when the result is null, or a call site drops its `await`.

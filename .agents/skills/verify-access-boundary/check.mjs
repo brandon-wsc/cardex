@@ -11,9 +11,18 @@ const wranglerPath = fileURLToPath(
   new URL("../../../packages/mcp-worker/wrangler.jsonc", import.meta.url),
 );
 
-const accessSource = readFileSync(accessPath, "utf8");
-const indexSource = readFileSync(indexPath, "utf8");
-const wranglerSource = readFileSync(wranglerPath, "utf8");
+function readSource(path) {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    console.error(`could not read ${path}`);
+    process.exit(2);
+  }
+}
+
+const accessSource = readSource(accessPath);
+const indexSource = readSource(indexPath);
+const wranglerSource = readSource(wranglerPath);
 
 function functionBody(source, file, name) {
   const start = source.search(
@@ -113,7 +122,7 @@ const adminCalls = codeMatches(
 const adminCallTotal = codeMatches(handleAdmin, /\badminIdentity\(/g);
 
 const claimsEmailAt = accessSource.search(/function claimsEmail\(/);
-const issReads = codeMatches(accessSource, /\.iss\b/g);
+const issReads = codeMatches(accessSource, /\.iss\b|\[["']iss["']\]/g);
 
 const envGuardInAccess = codeMatches(
   accessIdentity,
@@ -146,7 +155,7 @@ function callRejectsNull(body, index) {
   const blockEnd = body.slice(index).search(/\n\s*\}/);
   const window =
     blockEnd === -1 ? body.slice(index) : body.slice(index, index + blockEnd);
-  if (line.includes("!(await adminIdentity(")) {
+  if (/!\(await adminIdentity\([^)]*\)\)\)/.test(line)) {
     return codeMatches(window, RESPONDS_401).length > 0;
   }
   const assigned = /const (\w+) = await adminIdentity\(/.exec(line);
@@ -168,11 +177,15 @@ if (!devHostsMatch) {
   process.exit(2);
 }
 const devHostsAt = devHostsMatch.index;
-const devHostList = [
-  ...indexSource
-    .slice(devHostsAt, indexSource.indexOf("])", devHostsAt))
-    .matchAll(/"([^"]*)"/g),
-].map((m) => m[1]);
+const devHostList = indexSource
+  .slice(
+    devHostsAt + devHostsMatch[0].length,
+    indexSource.indexOf("])", devHostsAt),
+  )
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean)
+  .map((s) => /^"([^"]*)"$|^'([^']*)'$/.exec(s)?.[1] ?? s);
 
 const facts = [
   {
@@ -180,7 +193,7 @@ const facts = [
     holds:
       codeMatches(
         parseAssertion,
-        /header\.alg !== "RS256"[^)]*\)\s*return null/g,
+        /header\.alg !== "RS256"(?: \|\| [^)&]*)?\)\s*return null/g,
       ).length > 0,
     detail:
       'parseAssertion does not return null on header.alg !== "RS256". Verification is not pinned to RS256',
@@ -237,7 +250,7 @@ const facts = [
         .length > 0 &&
       codeMatches(
         accessSource,
-        /const unexpired[\s\S]{0,300}?payload\.exp[\s\S]{0,300}?Date\.now\(\)/g,
+        /const unexpired[\s\S]{0,300}?payload\.exp \* 1000 > Date\.now\(\)/g,
       ).length > 0,
     detail:
       "claimsEmail does not return null on an expired payload, or unexpired no longer reads payload.exp against Date.now()",
@@ -251,7 +264,7 @@ const facts = [
       ).length > 0 &&
       codeMatches(
         accessSource,
-        /const audMatches[\s\S]{0,300}?payload\.aud[\s\S]{0,300}?\.includes\(aud\)/g,
+        /const audMatches[\s\S]{0,300}?\(Array\.isArray\(payload\.aud\) \? payload\.aud : \[payload\.aud\]\)\.includes\(aud\)/g,
       ).length > 0,
     detail:
       "claimsEmail does not return null on an audience mismatch, or audMatches no longer checks payload.aud against aud",
