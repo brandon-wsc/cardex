@@ -127,7 +127,7 @@ def card_doc(card, fee, rates, rate_tags, tags, tag_aliases, aliases):
         if not label_list:
             continue
         parts.append(
-            f'{rate["value"]:g}% {UNIT_TEXT[rate["unit"]]} on '
+            f'{rate["value"]:g}% {UNIT_TEXT.get(rate["unit"], rate["unit"])} on '
             + " and ".join(label_list)
         )
     if aliases:
