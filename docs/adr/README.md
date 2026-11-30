@@ -7,7 +7,7 @@ Product and architecture decisions. STATUS may point here; **ADRs are the record
 | [0001](./0001-product-shape.md) | Product shape: playbook over a public, human-maintained facts backend | Accepted — parts superseded by 0002 |
 | [0002](./0002-maintenance-surface.md) | Maintenance surface: D1 as truth, proposals + portal, agent at capability distance | Accepted — report reads superseded by 0007 |
 | [0003](./0003-facts-language.md) | Facts are English-canonical; other languages live in the lookup layer | Accepted |
-| [0004](./0004-public-site.md) | Public site on the same Worker: Astro static assets, Preact admin island | Accepted |
+| [0004](./0004-public-site.md) | Public site on the same Worker: Astro static assets, Preact admin island | Accepted — font mechanism amended by 0031 |
 | [0005](./0005-record-provenance.md) | Per-record provenance, computed envelope | Accepted |
 | [0006](./0006-score-currency.md) | Currency-aware scoring input | Accepted |
 | [0007](./0007-owner-only-report-triage.md) | Owner-only report triage | Accepted — supersedes 0002 report reads |
@@ -34,6 +34,7 @@ Product and architecture decisions. STATUS may point here; **ADRs are the record
 | [0028](./0028-proposal-intake-dedup.md) | Proposal intake dedup by content fingerprint | Accepted |
 | [0029](./0029-facts-check-constraints.md) | Facts-integrity rules enforced as D1 CHECK constraints | Accepted |
 | [0030](./0030-d1-read-sessions.md) | Public reads run on a D1 session; replication held off | Accepted — toggle held |
+| [0031](./0031-font-subsetting.md) | Build-time font subsetting for the public site | Accepted — amends 0004 decision 7 |
 
 ## Format
 
