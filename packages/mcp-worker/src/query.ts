@@ -886,7 +886,7 @@ function searchParams<D extends string>(
   input: { query?: string; detail?: D; min_similarity?: number },
   seed: string | null,
   defaultDetail: D,
-): { query: string; detail: D; minSimilarity: number | undefined } | Failure {
+): { query: string; detail: D; minSimilarity: MinSimilarity } | Failure {
   const query = input.query?.trim() ?? "";
   if (!query) {
     return fail("invalid_query", "query must be non-empty text", seed);
@@ -900,7 +900,7 @@ function searchParams<D extends string>(
 function aboveThreshold(
   order: string[],
   scoreById: Map<string, number>,
-  minSimilarity: number | undefined,
+  minSimilarity: MinSimilarity,
 ): string[] {
   if (minSimilarity === undefined) return order;
   return order.filter(
@@ -1030,7 +1030,7 @@ async function runTermSearch(
     page: LimitApplied;
     query: string;
     detail: "terms" | "candidates";
-    minSimilarity: number | undefined;
+    minSimilarity: MinSimilarity;
     cardId: string | undefined;
     asOf: string;
   },
@@ -1405,7 +1405,7 @@ async function retrieveCardHits(
   deps: CardSearchDeps,
   args: {
     query: string;
-    minSimilarity: number | undefined;
+    minSimilarity: MinSimilarity;
     issuerParams: string[] | null;
     tagId: string | undefined;
     asOf: string;
