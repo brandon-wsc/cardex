@@ -375,11 +375,7 @@ const RATE_COLS =
   "c.name AS card_name, c.issuer";
 
 // Issuer matching is never SQL substring: the caller's words resolve
-// through the issuer alias map with the same aliasHits rule as
-// resolve_alias (normalized exact, or either-contains when both sides
-// are at least 2 chars) plus the normalized input itself, so a canonical
-// name works even when it is not a known alias. issuer:"a" hits nothing
-// instead of matching every issuer whose name contains the letter.
+// through the issuer alias map (same aliasHits rule as resolve_alias).
 interface IssuerResolution {
   params: string[];
   canonical: string[];
@@ -1025,7 +1021,7 @@ async function shapeTermPage(
 }
 
 // The index nominates ids; hydration against D1 decides what survives
-// (ADR 0024).
+// (ADR 0014).
 async function runTermSearch(
   db: D1Database,
   deps: TermSearchDeps,
