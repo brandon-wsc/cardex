@@ -15,8 +15,6 @@ const accessSource = readFileSync(accessPath, "utf8");
 const indexSource = readFileSync(indexPath, "utf8");
 const wranglerSource = readFileSync(wranglerPath, "utf8");
 
-// The next top-level declaration at column 0 ends the body. A missing end
-// means the function is last in the file, which is a real body, not drift.
 function functionBody(source, file, name) {
   const start = source.search(
     new RegExp(`^(?:export )?(?:async )?function ${name}\\(`, "m"),
@@ -33,16 +31,20 @@ function functionBody(source, file, name) {
   return source.slice(start, next === -1 ? source.length : start + 1 + next);
 }
 
-// A match counts only when no `//` precedes it on its line. `//` inside a
-// string can sit inside a match, so this looks at the line prefix before the
-// match, never at the match itself.
+// A match counts only when no `//` precedes it on its line and it does not
+// sit inside a /* */ span. `//` inside a string can sit inside a match, so
+// this looks at the line prefix before the match, never at the match itself.
 function codeMatches(source, regex) {
   const g = regex.global
     ? regex
     : new RegExp(regex.source, regex.flags + "g");
+  const blockSpans = [...source.matchAll(/\/\*[\s\S]*?\*\//g)];
   return [...source.matchAll(g)].filter((m) => {
     const lineStart = source.lastIndexOf("\n", m.index) + 1;
-    return !source.slice(lineStart, m.index).includes("//");
+    if (source.slice(lineStart, m.index).includes("//")) return false;
+    return !blockSpans.some(
+      (s) => m.index >= s.index && m.index < s.index + s[0].length,
+    );
   });
 }
 
@@ -66,20 +68,34 @@ const identitySource = functionBody(indexSource, indexPath, "identitySource");
 const adminIdentity = functionBody(indexSource, indexPath, "adminIdentity");
 const handleAdmin = functionBody(indexSource, indexPath, "handleAdmin");
 
-// Every header/DEV_ADMIN_EMAIL read in identitySource must sit after the
-// devIdentityAllowed early return. A read hoisted above it is reachable on
-// a routable host — the guard must come first, lexically.
-function fallbackReadsGuarded(body) {
+// Every header/DEV_ADMIN_EMAIL read anywhere in index.ts must sit inside
+// identitySource, after the devIdentityAllowed early return. A read hoisted
+// above the guard or moved to another function is reachable on a routable
+// host — the guard must come first, lexically.
+function fallbackReadsGuarded() {
   const guard = codeMatches(
-    body,
+    indexSource,
     /if \(!devIdentityAllowed\(request, env\)\) return null;/g,
   )[0];
   if (!guard) return false;
+  const bodyStart = indexSource.search(
+    /^(?:export )?(?:async )?function identitySource\(/m,
+  );
+  const bodyEnd = bodyStart + identitySource.length;
   const reads = [
-    ...codeMatches(body, /\.get\(\s*"Cf-Access-Authenticated-User-Email"/g),
-    ...codeMatches(body, /\benv\.DEV_ADMIN_EMAIL\b/g),
+    ...codeMatches(
+      indexSource,
+      /\.get\(\s*["']cf-access-authenticated-user-email["']/gi,
+    ),
+    ...codeMatches(
+      indexSource,
+      /\benv\s*(?:\.\s*DEV_ADMIN_EMAIL\b|\[\s*["']DEV_ADMIN_EMAIL["']\s*\])/g,
+    ),
   ];
-  return reads.length > 0 && reads.every((m) => m.index > guard.index);
+  return (
+    reads.length > 0 &&
+    reads.every((m) => m.index > guard.index && m.index < bodyEnd)
+  );
 }
 
 const adminCalls = codeMatches(
@@ -87,43 +103,37 @@ const adminCalls = codeMatches(
   /await adminIdentity\([^)]*\)/g,
 );
 
-// A null identity is a 401, written as `{ status: 401 }` on the page path or
-// as the status argument `}, 401)` to json() on the API path. A bare 401 in
-// an error string is not the status.
 const RESPONDS_401 = /status:\s*401|\},\s*401\s*\)/;
 
 function callRejectsNull(body, index) {
   const lineAt = body.lastIndexOf("\n", index) + 1;
   const lineEnd = body.indexOf("\n", index);
   const line = body.slice(lineAt, lineEnd === -1 ? body.length : lineEnd);
-  // The rejection is the same statement, or the next one. A 401 further down
-  // the function belongs to a different branch.
-  const firstSemi = body.indexOf(";", index);
-  const secondSemi = firstSemi === -1 ? -1 : body.indexOf(";", firstSemi + 1);
-  const after = body.slice(
-    index,
-    secondSemi === -1 ? body.length : secondSemi + 1,
-  );
+  const blockEnd = body.slice(index).search(/\n\s*\}/);
+  const window =
+    blockEnd === -1 ? body.slice(index) : body.slice(index, index + blockEnd);
   if (line.includes("!(await adminIdentity(")) {
-    return codeMatches(after, RESPONDS_401).length > 0;
+    return codeMatches(window, RESPONDS_401).length > 0;
   }
   const assigned = /const (\w+) = await adminIdentity\(/.exec(line);
   if (!assigned) return false;
-  return codeMatches(
-    after,
-    new RegExp(
-      `if \\(!${assigned[1]}\\)\\s*\\{?[\\s\\S]*?(?:${RESPONDS_401.source})`,
-    ),
-  ).length > 0;
+  return (
+    codeMatches(window, new RegExp(`if \\(!${assigned[1]}\\)`)).length > 0 &&
+    codeMatches(window, RESPONDS_401).length > 0
+  );
 }
 
 const DEV_LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
 
-const devHostsAt = indexSource.indexOf("const DEV_HOSTS = new Set([");
-if (devHostsAt < 0) {
+const devHostsMatch = codeMatches(
+  indexSource,
+  /const DEV_HOSTS = new Set\(\[/g,
+)[0];
+if (!devHostsMatch) {
   console.error(`DEV_HOSTS not found in ${indexPath}`);
   process.exit(2);
 }
+const devHostsAt = devHostsMatch.index;
 const devHostList = [
   ...indexSource
     .slice(devHostsAt, indexSource.indexOf("])", devHostsAt))
@@ -164,11 +174,14 @@ const facts = [
     name: "signature-not-verified",
     holds:
       codeMatches(signatureValid, /RSASSA-PKCS1-v1_5/g).length >= 2 &&
-      codeMatches(verifyAccessJwt, /signatureValid\(parsed/g).length === 1 &&
+      codeMatches(
+        verifyAccessJwt,
+        /!\(await signatureValid\(parsed, jwks\)\)\) return null/g,
+      ).length === 1 &&
       codeMatches(verifyWithFreshRetry, /verifyAccessJwt\(assertion, jwks/g)
         .length === 1,
     detail:
-      "the assertion is not run through signatureValid's RSASSA-PKCS1-v1_5 check inside verifyAccessJwt. An unsigned JWT could mint an admin identity",
+      "verifyAccessJwt does not return null on !(await signatureValid(parsed, jwks)). An unsigned JWT could mint an admin identity",
   },
   {
     name: "iss-not-team-checked",
@@ -194,8 +207,10 @@ const facts = [
   {
     name: "spoofable-header-in-access",
     holds:
-      codeMatches(accessSource, /\.get\(\s*"Cf-Access-Authenticated-User-Email"/g)
-        .length === 0,
+      codeMatches(
+        accessSource,
+        /\.get\(\s*["']cf-access-authenticated-user-email["']/gi,
+      ).length === 0,
     detail:
       "access.ts reads Cf-Access-Authenticated-User-Email. That header is attacker-controlled wherever Access does not front the request",
   },
@@ -221,7 +236,7 @@ const facts = [
   },
   {
     name: "header-fallback-unguarded",
-    holds: fallbackReadsGuarded(identitySource),
+    holds: fallbackReadsGuarded(),
     detail:
       "identitySource reads Cf-Access-Authenticated-User-Email or DEV_ADMIN_EMAIL before or without the !devIdentityAllowed early return",
   },
@@ -234,6 +249,12 @@ const facts = [
       ).length === 1,
     detail:
       'devIdentityAllowed no longer treats only ALLOW_DEV_IDENTITY === "true" as the explicit opt-in',
+  },
+  {
+    name: "dev-identity-bypass",
+    holds: codeMatches(devIdentityAllowed, /\breturn\b/g).length === 2,
+    detail:
+      "devIdentityAllowed gained a return path beyond ALLOW_DEV_IDENTITY and the DEV_HOSTS line. A sibling branch can mint a dev identity",
   },
   {
     name: "dev-hosts-drifted",
