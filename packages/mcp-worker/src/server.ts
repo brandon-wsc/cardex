@@ -68,7 +68,7 @@ function bgeEmbed(ai: Ai) {
 // hydration re-verifies doc_kind regardless.
 const TERM_ARM_FILTER = { doc_kind: { $ne: "card" } };
 
-export function termSearchDeps(env: Env): TermSearchDeps | null {
+export function termSearchDeps(env: Partial<Env>): TermSearchDeps | null {
   if (!env.AI || !env.TERMS_INDEX) return null;
   const ai = env.AI;
   const index = env.TERMS_INDEX;
@@ -87,7 +87,7 @@ export function termSearchDeps(env: Env): TermSearchDeps | null {
 
 // ADR 0024: card discovery uses the same bindings — the embed is shared,
 // and queryIndex pins the doc_kind filter per arm.
-export function cardSearchDeps(env: Env): CardSearchDeps | null {
+export function cardSearchDeps(env: Partial<Env>): CardSearchDeps | null {
   if (!env.AI || !env.TERMS_INDEX) return null;
   const ai = env.AI;
   const index = env.TERMS_INDEX;
@@ -109,7 +109,7 @@ export function cardSearchDeps(env: Env): CardSearchDeps | null {
 
 // ADR 0015: the scheduled reconcile needs the same embed plus the index's
 // mutation surface. Same fail-closed rule — absent bindings mean no run.
-export function termIndexDeps(env: Env): TermIndexDeps | null {
+export function termIndexDeps(env: Partial<Env>): TermIndexDeps | null {
   if (!env.AI || !env.TERMS_INDEX) return null;
   const ai = env.AI;
   const index = env.TERMS_INDEX;

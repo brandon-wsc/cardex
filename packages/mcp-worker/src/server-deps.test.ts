@@ -5,25 +5,34 @@ import {
   TERM_SEARCH_MODEL,
 } from "./server";
 
+type AiRun = (model: string, input: unknown) => Promise<unknown>;
+type IndexQuery = (
+  vector: unknown,
+  options: { filter?: unknown },
+) => Promise<unknown>;
+
+const fakeAi = (run: AiRun): Partial<Env> => ({
+  AI: { run } as Env["AI"],
+});
+const fakeIndex = (query: IndexQuery): Partial<Env> => ({
+  TERMS_INDEX: { query } as Env["TERMS_INDEX"],
+});
+
 describe("termSearchDeps wiring", () => {
-  const fakeEnv = (run: (model: string, input: unknown) => Promise<unknown>) =>
-    ({
-      AI: { run },
-      TERMS_INDEX: {
-        query: () =>
-          Promise.resolve({ matches: [{ id: "term_a", score: 0.8 }] }),
-      },
-    }) as unknown as Env;
+  const fakeEnv = (run: AiRun): Partial<Env> => ({
+    ...fakeAi(run),
+    ...fakeIndex(() =>
+      Promise.resolve({ matches: [{ id: "term_a", score: 0.8 }] }),
+    ),
+  });
 
   it("fails closed when either binding is missing", () => {
-    expect(termSearchDeps({} as Env)).toBeNull();
+    expect(termSearchDeps({})).toBeNull();
     expect(
-      termSearchDeps({ AI: { run: () => Promise.resolve({}) } } as unknown as Env),
+      termSearchDeps(fakeAi(() => Promise.resolve({}))),
     ).toBeNull();
     expect(
-      termSearchDeps({
-        TERMS_INDEX: { query: () => Promise.resolve({ matches: [] }) },
-      } as unknown as Env),
+      termSearchDeps(fakeIndex(() => Promise.resolve({ matches: [] }))),
     ).toBeNull();
   });
 
@@ -49,15 +58,13 @@ describe("termSearchDeps wiring", () => {
 describe("cardSearchDeps wiring", () => {
   it("filters card hits to doc_kind=card but keeps the term arm $ne — pre-0024 term vectors stay evidence-eligible", async () => {
     const filters: unknown[] = [];
-    const env = {
-      AI: { run: () => Promise.resolve({ data: [[0.1, 0.2]] }) },
-      TERMS_INDEX: {
-        query: (_v: unknown, opts: { filter: unknown }) => {
-          filters.push(opts.filter);
-          return Promise.resolve({ matches: [] });
-        },
-      },
-    } as unknown as Env;
+    const env: Partial<Env> = {
+      ...fakeAi(() => Promise.resolve({ data: [[0.1, 0.2]] })),
+      ...fakeIndex((_vector, options) => {
+        filters.push(options.filter);
+        return Promise.resolve({ matches: [] });
+      }),
+    };
     const deps = cardSearchDeps(env);
     await deps!.queryIndex([0.1, 0.2], 3, "card");
     await deps!.queryIndex([0.1, 0.2], 3, "term");
