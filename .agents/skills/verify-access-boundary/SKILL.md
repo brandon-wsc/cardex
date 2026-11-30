@@ -16,7 +16,7 @@ The check reads those functions for source facts. It does not run a model and it
 From the repo root:
 
 ```bash
-node .agents/skills/verify-access-boundary/check.mjs
+node .agents/skills/verify-access-boundary/check.mjs   # or: pnpm verify:access
 ```
 
 Exit 0 means every locked fact still holds. Exit 1 prints one named finding per broken fact, in the code's words. Exit 2 means a function the check reads could not be located. The check drifted from the source. Re-read the function before moving the sync commit.
@@ -25,18 +25,21 @@ Exit 0 means every locked fact still holds. Exit 1 prints one named finding per 
 
 - `alg-not-pinned`: `parseAssertion` no longer rejects `header.alg !== "RS256"`.
 - `jwks-not-team-pinned`: `loadJwks` no longer fetches only `` `https://${team}/cdn-cgi/access/certs` ``. A token `iss` could then choose the keys.
-- `iss-not-team-checked`: `claimsEmail` no longer rejects `payload.iss !== `https://${opts.team}``.
+- `jwks-team-not-from-env`: `accessIdentity` no longer passes `env.ACCESS_TEAM` and `env.ACCESS_AUD` to `verifyWithFreshRetry`.
+- `signature-not-verified`: `verifyAccessJwt` no longer runs the assertion through `signatureValid`'s RSASSA-PKCS1-v1_5 check.
+- `iss-not-team-checked`: `claimsEmail` no longer rejects ``payload.iss !== `https://${opts.team}```.
 - `exp-not-checked`: `claimsEmail` no longer rejects an expired payload (`!unexpired`).
 - `aud-not-checked`: `claimsEmail` no longer rejects an audience mismatch (`!audMatches`).
 - `spoofable-header-in-access`: `access.ts` reads `Cf-Access-Authenticated-User-Email`. A comment that names the header is not a read.
 - `access-config-not-required`: `accessIdentity` no longer returns null when `ACCESS_TEAM` or `ACCESS_AUD` is unset.
 - `configured-source-not-access`: `identitySource` no longer returns `accessIdentity(request, env)` when both secrets are set.
-- `header-fallback-unguarded`: the header or `DEV_ADMIN_EMAIL` read no longer sits in the else of `!devIdentityAllowed`.
+- `header-fallback-unguarded`: a `Cf-Access-Authenticated-User-Email` or `DEV_ADMIN_EMAIL` read in `identitySource` no longer sits after the `!devIdentityAllowed` early return.
 - `dev-identity-not-explicit`: `devIdentityAllowed` no longer treats only `ALLOW_DEV_IDENTITY === "true"` as the opt-in.
 - `dev-hosts-drifted`: the loopback set is no longer exactly `localhost`, `127.0.0.1`, `[::1]`, plus `*.localhost`.
 - `admin-email-not-enforced`: `adminIdentity` no longer returns null when `email !== env.ADMIN_EMAIL`.
 - `admin-null-not-401`: a `handleAdmin` call to `adminIdentity` no longer answers 401 when the result is null.
 - `workers-dev-not-pinned`: `wrangler.jsonc` no longer pins `"workers_dev": false`.
+- `preview-urls-not-pinned`: `wrangler.jsonc` no longer pins `"preview_urls": false`.
 
 A finding after an edit that kept the guard means this skill no longer matches the function. Re-read it before moving the sync commit.
 
@@ -44,7 +47,7 @@ A finding after an edit that kept the guard means this skill no longer matches t
 
 Checked at commit `76b7f07b139ce05270a7c1aeae1daa93aadfb1a5`. This check's commit adds the skill on top of that tree and changes no source the check reads.
 
-Covers `parseAssertion`, `loadJwks`, `claimsEmail`, and `accessIdentity` in `access.ts`, plus `devIdentityAllowed`, `identitySource`, `adminIdentity`, and `handleAdmin` in `index.ts`, and the `workers_dev` pin in `wrangler.jsonc`. It does not cover signature verification, JWKS cache timing, `ADMIN_PIN`, rate limits, or the Access app policy in front of the Worker.
+Covers `parseAssertion`, `loadJwks`, `signatureValid`, `verifyAccessJwt`, `verifyWithFreshRetry`, `claimsEmail`, and `accessIdentity` in `access.ts`, plus `devIdentityAllowed`, `identitySource`, `adminIdentity`, and `handleAdmin` in `index.ts`, and the `workers_dev` and `preview_urls` pins in `wrangler.jsonc`. The signature check asserts the call chain and the RSASSA-PKCS1-v1_5 name — it does not cover the cryptographic verification itself, JWKS cache timing, `ADMIN_PIN`, rate limits, or the Access app policy in front of the Worker.
 
 When `access.ts` or the identity functions in `index.ts` change after that commit, run this command again. Move the sync commit only after the check still describes the functions at the new commit.
 
