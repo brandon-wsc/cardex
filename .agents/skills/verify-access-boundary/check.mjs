@@ -31,17 +31,24 @@ function functionBody(source, file, name) {
   return source.slice(start, next === -1 ? source.length : start + 1 + next);
 }
 
-// A match counts only when no `//` precedes it on its line and it does not
-// sit inside a /* */ span. `//` inside a string can sit inside a match, so
-// this looks at the line prefix before the match, never at the match itself.
+// Same-length copy with string/template literals blanked, so `//` or `/*`
+// inside a literal can neither mask a real comment nor fake one.
+function blankStrings(source) {
+  return source.replace(
+    /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g,
+    (s) => s.replace(/[^\n]/g, " "),
+  );
+}
+
 function codeMatches(source, regex) {
   const g = regex.global
     ? regex
     : new RegExp(regex.source, regex.flags + "g");
-  const blockSpans = [...source.matchAll(/\/\*[\s\S]*?\*\//g)];
+  const blanked = blankStrings(source);
+  const blockSpans = [...blanked.matchAll(/\/\*[\s\S]*?\*\//g)];
   return [...source.matchAll(g)].filter((m) => {
     const lineStart = source.lastIndexOf("\n", m.index) + 1;
-    if (source.slice(lineStart, m.index).includes("//")) return false;
+    if (blanked.slice(lineStart, m.index).includes("//")) return false;
     return !blockSpans.some(
       (s) => m.index >= s.index && m.index < s.index + s[0].length,
     );
@@ -51,6 +58,7 @@ function codeMatches(source, regex) {
 const parseAssertion = functionBody(accessSource, accessPath, "parseAssertion");
 const claimsEmail = functionBody(accessSource, accessPath, "claimsEmail");
 const loadJwks = functionBody(accessSource, accessPath, "loadJwks");
+const fetchJwks = functionBody(accessSource, accessPath, "fetchJwks");
 const signatureValid = functionBody(accessSource, accessPath, "signatureValid");
 const verifyAccessJwt = functionBody(accessSource, accessPath, "verifyAccessJwt");
 const verifyWithFreshRetry = functionBody(
@@ -68,11 +76,7 @@ const identitySource = functionBody(indexSource, indexPath, "identitySource");
 const adminIdentity = functionBody(indexSource, indexPath, "adminIdentity");
 const handleAdmin = functionBody(indexSource, indexPath, "handleAdmin");
 
-// Every header/DEV_ADMIN_EMAIL read anywhere in index.ts must sit inside
-// identitySource, after the devIdentityAllowed early return. A read hoisted
-// above the guard or moved to another function is reachable on a routable
-// host — the guard must come first, lexically.
-function fallbackReadsGuarded() {
+function fallbackReadsAfterDevGuard() {
   const guard = codeMatches(
     indexSource,
     /if \(!devIdentityAllowed\(request, env\)\) return null;/g,
@@ -82,16 +86,20 @@ function fallbackReadsGuarded() {
     /^(?:export )?(?:async )?function identitySource\(/m,
   );
   const bodyEnd = bodyStart + identitySource.length;
-  const reads = [
-    ...codeMatches(
-      indexSource,
-      /\.get\(\s*["']cf-access-authenticated-user-email["']/gi,
-    ),
-    ...codeMatches(
-      indexSource,
-      /\benv\s*(?:\.\s*DEV_ADMIN_EMAIL\b|\[\s*["']DEV_ADMIN_EMAIL["']\s*\])/g,
-    ),
-  ];
+  if (guard.index <= bodyStart || guard.index >= bodyEnd) return false;
+  const reads = codeMatches(
+    indexSource,
+    /["']cf-access-authenticated-user-email["']/gi,
+  );
+  for (const m of codeMatches(indexSource, /\bDEV_ADMIN_EMAIL\b/g)) {
+    const lineStart = indexSource.lastIndexOf("\n", m.index) + 1;
+    const lineEnd = indexSource.indexOf("\n", m.index);
+    const line = indexSource.slice(
+      lineStart,
+      lineEnd === -1 ? undefined : lineEnd,
+    );
+    if (!/^\s*DEV_ADMIN_EMAIL\s*:/.test(line)) reads.push(m);
+  }
   return (
     reads.length > 0 &&
     reads.every((m) => m.index > guard.index && m.index < bodyEnd)
@@ -102,8 +110,34 @@ const adminCalls = codeMatches(
   handleAdmin,
   /await adminIdentity\([^)]*\)/g,
 );
+const adminCallTotal = codeMatches(handleAdmin, /\badminIdentity\(/g);
 
-const RESPONDS_401 = /status:\s*401|\},\s*401\s*\)/;
+const claimsEmailAt = accessSource.search(/function claimsEmail\(/);
+const issReads = codeMatches(accessSource, /\.iss\b/g);
+
+const envGuardInAccess = codeMatches(
+  accessIdentity,
+  /if \(!env\.ACCESS_TEAM \|\| !env\.ACCESS_AUD\) return null;/g,
+)[0];
+const jwksCall = codeMatches(
+  accessIdentity,
+  /verifyWithFreshRetry\(assertion, env\.ACCESS_TEAM, env\.ACCESS_AUD\)/g,
+)[0];
+const devGuardInIndex = codeMatches(
+  indexSource,
+  /if \(!devIdentityAllowed\(request, env\)\) return null;/g,
+)[0];
+const devGuardInBody = codeMatches(
+  identitySource,
+  /if \(!devIdentityAllowed\(request, env\)\) return null;/g,
+)[0];
+const accessBranch = codeMatches(
+  identitySource,
+  /if \(env\.ACCESS_TEAM && env\.ACCESS_AUD\) \{\s*return accessIdentity\(request, env\);/g,
+)[0];
+
+const RESPONDS_401 =
+  /return\b[^;]*(?:status:\s*401\b|\},\s*401\s*\))/;
 
 function callRejectsNull(body, index) {
   const lineAt = body.lastIndexOf("\n", index) + 1;
@@ -144,9 +178,12 @@ const facts = [
   {
     name: "alg-not-pinned",
     holds:
-      codeMatches(parseAssertion, /header\.alg !== "RS256"/g).length > 0,
+      codeMatches(
+        parseAssertion,
+        /header\.alg !== "RS256"[^)]*\)\s*return null/g,
+      ).length > 0,
     detail:
-      'parseAssertion does not reject header.alg !== "RS256". Verification is not pinned to RS256',
+      'parseAssertion does not return null on header.alg !== "RS256". Verification is not pinned to RS256',
   },
   {
     name: "jwks-not-team-pinned",
@@ -156,19 +193,19 @@ const facts = [
         loadJwks,
         /fetch\(`https:\/\/\$\{team\}\/cdn-cgi\/access\/certs`\)/g,
       ).length === 1 &&
-      codeMatches(loadJwks, /\biss\b/g).length === 0,
+      codeMatches(fetchJwks, /loadJwks\(team\)/g).length > 0 &&
+      issReads.every(
+        (m) => m.index > claimsEmailAt && m.index < claimsEmailAt + claimsEmail.length,
+      ),
     detail:
-      "loadJwks does not fetch only https://${team}/cdn-cgi/access/certs. A token iss could choose the JWKS",
+      "JWKS is not fetched only from https://${team}/cdn-cgi/access/certs with team threaded through fetchJwks — a token's iss could choose the keys",
   },
   {
     name: "jwks-team-not-from-env",
     holds:
-      codeMatches(
-        accessIdentity,
-        /verifyWithFreshRetry\(assertion, env\.ACCESS_TEAM, env\.ACCESS_AUD\)/g,
-      ).length === 1,
+      !!envGuardInAccess && !!jwksCall && envGuardInAccess.index < jwksCall.index,
     detail:
-      "accessIdentity no longer passes env.ACCESS_TEAM and env.ACCESS_AUD to verifyWithFreshRetry. The configured team is not what keys get fetched for",
+      "accessIdentity no longer guards on env.ACCESS_TEAM && env.ACCESS_AUD before calling verifyWithFreshRetry with them. The configured team is not what keys get fetched for",
   },
   {
     name: "signature-not-verified",
@@ -186,23 +223,38 @@ const facts = [
   {
     name: "iss-not-team-checked",
     holds:
-      codeMatches(claimsEmail, /payload\.iss !== `https:\/\/\$\{opts\.team\}`/g)
-        .length > 0,
+      codeMatches(
+        claimsEmail,
+        /payload\.iss !== `https:\/\/\$\{opts\.team\}`\)\s*return null/g,
+      ).length > 0,
     detail:
-      "claimsEmail does not reject payload.iss !== `https://${opts.team}`",
+      "claimsEmail does not return null on payload.iss !== `https://${opts.team}`",
   },
   {
     name: "exp-not-checked",
-    holds: codeMatches(claimsEmail, /!unexpired\(payload\)/g).length > 0,
-    detail: "claimsEmail does not reject an expired payload (!unexpired)",
+    holds:
+      codeMatches(claimsEmail, /!unexpired\(payload\)\)\s*return null/g)
+        .length > 0 &&
+      codeMatches(
+        accessSource,
+        /const unexpired[\s\S]{0,300}?payload\.exp[\s\S]{0,300}?Date\.now\(\)/g,
+      ).length > 0,
+    detail:
+      "claimsEmail does not return null on an expired payload, or unexpired no longer reads payload.exp against Date.now()",
   },
   {
     name: "aud-not-checked",
     holds:
-      codeMatches(claimsEmail, /!audMatches\(payload, opts\.aud\)/g).length >
-      0,
+      codeMatches(
+        claimsEmail,
+        /!audMatches\(payload,\s*opts\.aud\)\)\s*return null/g,
+      ).length > 0 &&
+      codeMatches(
+        accessSource,
+        /const audMatches[\s\S]{0,300}?payload\.aud[\s\S]{0,300}?\.includes\(aud\)/g,
+      ).length > 0,
     detail:
-      "claimsEmail does not reject an audience mismatch (!audMatches(payload, opts.aud))",
+      "claimsEmail does not return null on an audience mismatch, or audMatches no longer checks payload.aud against aud",
   },
   {
     name: "spoofable-header-in-access",
@@ -216,27 +268,20 @@ const facts = [
   },
   {
     name: "access-config-not-required",
-    holds:
-      codeMatches(
-        accessIdentity,
-        /if \(!env\.ACCESS_TEAM \|\| !env\.ACCESS_AUD\) return null;/g,
-      ).length > 0,
+    holds: !!envGuardInAccess,
     detail:
       "accessIdentity no longer returns null when ACCESS_TEAM or ACCESS_AUD is unset",
   },
   {
     name: "configured-source-not-access",
     holds:
-      codeMatches(
-        identitySource,
-        /if \(env\.ACCESS_TEAM && env\.ACCESS_AUD\) \{\s*return accessIdentity\(request, env\);/g,
-      ).length > 0,
+      !!accessBranch && !!devGuardInBody && accessBranch.index < devGuardInBody.index,
     detail:
-      "identitySource does not return accessIdentity(request, env) when ACCESS_TEAM and ACCESS_AUD are set",
+      "identitySource no longer returns accessIdentity(request, env) ahead of the dev fallback when ACCESS_TEAM and ACCESS_AUD are set",
   },
   {
     name: "header-fallback-unguarded",
-    holds: fallbackReadsGuarded(),
+    holds: fallbackReadsAfterDevGuard(),
     detail:
       "identitySource reads Cf-Access-Authenticated-User-Email or DEV_ADMIN_EMAIL before or without the !devIdentityAllowed early return",
   },
@@ -263,16 +308,24 @@ const facts = [
       DEV_LOOPBACK.every((h) => devHostList.includes(h)) &&
       codeMatches(
         devIdentityAllowed,
+        /const host = new URL\(request\.url\)\.hostname/g,
+      ).length === 1 &&
+      codeMatches(
+        devIdentityAllowed,
         /return DEV_HOSTS\.has\(host\) \|\| host\.endsWith\("\.localhost"\);/g,
-      ).length === 1,
+      ).length === 1 &&
+      codeMatches(indexSource, /DEV_HOSTS\.(?:add|delete|clear)\b/g)
+        .length === 0,
     detail:
-      'devIdentityAllowed no longer allows only localhost, 127.0.0.1, [::1], and *.localhost',
+      'devIdentityAllowed no longer derives host from request.url and allows only localhost, 127.0.0.1, [::1], and *.localhost',
   },
   {
     name: "admin-email-not-enforced",
     holds:
-      codeMatches(adminIdentity, /env\.ADMIN_EMAIL && email !== env\.ADMIN_EMAIL/g)
-        .length > 0,
+      codeMatches(
+        adminIdentity,
+        /env\.ADMIN_EMAIL && email !== env\.ADMIN_EMAIL\)\s*return null/g,
+      ).length > 0,
     detail:
       "adminIdentity does not return null when email !== env.ADMIN_EMAIL",
   },
@@ -280,9 +333,20 @@ const facts = [
     name: "admin-null-not-401",
     holds:
       adminCalls.length > 0 &&
+      adminCalls.length === adminCallTotal.length &&
       adminCalls.every((m) => callRejectsNull(handleAdmin, m.index)),
     detail:
-      "a handleAdmin call to adminIdentity does not answer 401 when the result is null",
+      "a handleAdmin call to adminIdentity does not answer 401 when the result is null, or a call drops its await",
+  },
+  {
+    name: "dev-secrets-in-vars",
+    holds:
+      codeMatches(
+        wranglerSource,
+        /"(?:ALLOW_DEV_IDENTITY|DEV_ADMIN_EMAIL)"\s*:/g,
+      ).length === 0,
+    detail:
+      "wrangler.jsonc commits ALLOW_DEV_IDENTITY or DEV_ADMIN_EMAIL in vars. A deployed var re-opens the header fallback outside loopback",
   },
   {
     name: "workers-dev-not-pinned",

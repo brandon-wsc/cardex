@@ -23,22 +23,23 @@ Exit 0 means every locked fact still holds. Exit 1 prints one named finding per 
 
 ## How to read a failure
 
-- `alg-not-pinned`: `parseAssertion` no longer rejects `header.alg !== "RS256"`.
-- `jwks-not-team-pinned`: `loadJwks` no longer fetches only `` `https://${team}/cdn-cgi/access/certs` ``. A token `iss` could then choose the keys.
-- `jwks-team-not-from-env`: `accessIdentity` no longer passes `env.ACCESS_TEAM` and `env.ACCESS_AUD` to `verifyWithFreshRetry`.
+- `alg-not-pinned`: `parseAssertion` no longer returns null on `header.alg !== "RS256"`.
+- `jwks-not-team-pinned`: the JWKS chain no longer fetches only `` `https://${team}/cdn-cgi/access/certs` `` with `team` threaded through `loadJwks`, or a `.iss` read escaped `claimsEmail`. A token `iss` could then choose the keys.
+- `jwks-team-not-from-env`: `accessIdentity` no longer guards on `ACCESS_TEAM`/`ACCESS_AUD` before passing them to `verifyWithFreshRetry`.
 - `signature-not-verified`: `verifyAccessJwt` no longer returns null on `!(await signatureValid(parsed, jwks))` inside RSASSA-PKCS1-v1_5 verification.
-- `iss-not-team-checked`: `claimsEmail` no longer rejects ``payload.iss !== `https://${opts.team}```.
-- `exp-not-checked`: `claimsEmail` no longer rejects an expired payload (`!unexpired`).
-- `aud-not-checked`: `claimsEmail` no longer rejects an audience mismatch (`!audMatches`).
+- `iss-not-team-checked`: `claimsEmail` no longer returns null on ``payload.iss !== `https://${opts.team}```.
+- `exp-not-checked`: `claimsEmail` no longer returns null on an expired payload, or `unexpired` no longer reads `payload.exp` against `Date.now()`.
+- `aud-not-checked`: `claimsEmail` no longer returns null on an audience mismatch, or `audMatches` no longer checks `payload.aud`.
 - `spoofable-header-in-access`: `access.ts` reads `Cf-Access-Authenticated-User-Email`. A comment that names the header is not a read.
 - `access-config-not-required`: `accessIdentity` no longer returns null when `ACCESS_TEAM` or `ACCESS_AUD` is unset.
-- `configured-source-not-access`: `identitySource` no longer returns `accessIdentity(request, env)` when both secrets are set.
-- `header-fallback-unguarded`: a `Cf-Access-Authenticated-User-Email` or `DEV_ADMIN_EMAIL` read anywhere in `index.ts` no longer sits inside `identitySource` after the `!devIdentityAllowed` early return.
+- `configured-source-not-access`: `identitySource` no longer returns `accessIdentity(request, env)` ahead of the dev fallback when both secrets are set.
+- `header-fallback-unguarded`: a `Cf-Access-Authenticated-User-Email` or `DEV_ADMIN_EMAIL` occurrence anywhere in `index.ts` no longer sits inside `identitySource` after the `!devIdentityAllowed` early return.
 - `dev-identity-not-explicit`: `devIdentityAllowed` no longer treats only `ALLOW_DEV_IDENTITY === "true"` as the opt-in.
 - `dev-identity-bypass`: `devIdentityAllowed` gained a third `return`, so the opt-in and the loopback set are no longer the only ways through.
-- `dev-hosts-drifted`: the loopback set is no longer exactly `localhost`, `127.0.0.1`, `[::1]`, plus `*.localhost`.
+- `dev-hosts-drifted`: the host no longer derives from `request.url`, the loopback set drifted, or `DEV_HOSTS` is mutated somewhere in `index.ts`.
 - `admin-email-not-enforced`: `adminIdentity` no longer returns null when `email !== env.ADMIN_EMAIL`.
-- `admin-null-not-401`: a `handleAdmin` call to `adminIdentity` no longer answers 401 when the result is null.
+- `admin-null-not-401`: a `handleAdmin` call to `adminIdentity` no longer answers 401 when the result is null, or a call site drops its `await`.
+- `dev-secrets-in-vars`: `wrangler.jsonc` commits `ALLOW_DEV_IDENTITY` or `DEV_ADMIN_EMAIL` in `vars`, re-opening the header fallback outside loopback.
 - `workers-dev-not-pinned`: `wrangler.jsonc` no longer pins `"workers_dev": false`.
 - `preview-urls-not-pinned`: `wrangler.jsonc` no longer pins `"preview_urls": false`.
 
