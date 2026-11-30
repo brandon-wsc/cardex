@@ -1,5 +1,5 @@
 ---- MODULE IndexSyncDrainById ----
-\* IndexSync with one action edited. The drain drops queued_at:
+\* IndexSync with the drain action edited. The drain drops queued_at:
 \*
 \*   DELETE FROM search_index_dirty WHERE doc_id = ?
 \*
@@ -27,10 +27,10 @@ ASSUME MaxMarks = 1 /\ MaxRuns = 1 /\ MaxGen >= 1 /\ Cardinality(Docs) = 1
 Doc == CHOOSE d \in Docs : TRUE
 
 VARIABLES live, index, marks, nextGen, landed, replaced, classified, orphaned,
-          appliedGen, pc, snap, snapLive, applierPc
+          floorDebt, appliedGen, pc, snap, snapLive, applierPc
 
 vars == <<live, index, marks, nextGen, landed, replaced, classified, orphaned,
-          appliedGen, pc, snap, snapLive, applierPc>>
+          floorDebt, appliedGen, pc, snap, snapLive, applierPc>>
 
 Init ==
   /\ live       = [d \in Docs |-> FALSE]
@@ -41,6 +41,7 @@ Init ==
   /\ replaced   = [d \in Docs |-> {}]
   /\ classified = [d \in Docs |-> {}]
   /\ orphaned   = [d \in Docs |-> FALSE]
+  /\ floorDebt  = [d \in Docs |-> FALSE]
   /\ appliedGen = [a \in Appliers |-> 0]
   /\ pc         = "idle"
   /\ snap       = [d \in Docs |-> "none"]
@@ -59,15 +60,31 @@ Apply(a, present) ==
        /\ nextGen'    = nextGen + 1
        /\ appliedGen' = [appliedGen EXCEPT ![a] = g]
        /\ applierPc'  = [applierPc EXCEPT ![a] = "landed"]
-  /\ UNCHANGED <<index, classified, orphaned, pc, snap, snapLive>>
+  /\ UNCHANGED <<index, classified, orphaned, floorDebt, pc, snap, snapLive>>
 
-Snapshot ==
+\* A fact write that never touched dirtyMarkStatements. Only live = TRUE
+\* is taken: a mark-less delete has no floor, since nothing can name the
+\* vector of a doc the index cannot list.
+AdHocWrite ==
+  /\ ~ live[Doc]
+  /\ live'      = [live EXCEPT ![Doc] = TRUE]
+  /\ floorDebt' = [floorDebt EXCEPT ![Doc] = TRUE]
+  /\ UNCHANGED <<index, marks, nextGen, landed, replaced, classified,
+                 orphaned, appliedGen, pc, snap, snapLive, applierPc>>
+
+SnapshotDirty ==
   /\ pc = "idle"
-  /\ snap'     = marks
+  /\ snap' = marks
+  /\ pc'   = "reading"
+  /\ UNCHANGED <<live, index, marks, nextGen, landed, replaced, classified,
+                 orphaned, floorDebt, appliedGen, snapLive, applierPc>>
+
+SnapshotLive ==
+  /\ pc = "reading"
   /\ snapLive' = live
   /\ pc'       = "snapshotted"
   /\ UNCHANGED <<live, index, marks, nextGen, landed, replaced, classified,
-                 orphaned, appliedGen, applierPc>>
+                 orphaned, floorDebt, appliedGen, snap, applierPc>>
 
 DeleteGone ==
   /\ pc = "snapshotted"
@@ -76,11 +93,13 @@ DeleteGone ==
                    IF g # "none" /\ (~ snapLive[Doc]) THEN FALSE ELSE index[Doc]]
   /\ pc' = "deleted"
   /\ UNCHANGED <<live, marks, nextGen, landed, replaced, classified,
-                 orphaned, appliedGen, snap, snapLive, applierPc>>
+                 orphaned, floorDebt, appliedGen, snap, snapLive, applierPc>>
 
 Sweep ==
   /\ pc = "deleted"
   /\ index' = [index EXCEPT ![Doc] = IF snapLive[Doc] THEN TRUE ELSE index[Doc]]
+  /\ floorDebt' = [floorDebt EXCEPT ![Doc] =
+                     IF live[Doc] = snapLive[Doc] THEN FALSE ELSE floorDebt[Doc]]
   /\ pc' = "swept"
   /\ UNCHANGED <<live, marks, nextGen, landed, replaced, classified,
                  orphaned, appliedGen, snap, snapLive, applierPc>>
@@ -102,11 +121,13 @@ DrainById ==
              THEN TRUE ELSE orphaned[Doc]]
   /\ pc' = "idle"
   /\ UNCHANGED <<live, index, nextGen, landed, replaced,
-                 appliedGen, snap, snapLive, applierPc>>
+                 floorDebt, appliedGen, snap, snapLive, applierPc>>
 
 Next ==
   \/ \E a \in Appliers : Apply(a, TRUE) \/ Apply(a, FALSE)
-  \/ Snapshot
+  \/ AdHocWrite
+  \/ SnapshotDirty
+  \/ SnapshotLive
   \/ DeleteGone
   \/ Sweep
   \/ DrainById
@@ -122,12 +143,14 @@ DeleteObserved ==
   \A d \in Docs :
     (~ orphaned[d]) /\ (index[d] /\ (~ live[d]) => marks[d] # "none" \/ pc # "idle")
 
-\* Does not hold under DrainById. The lost delete ends quiescent with the
-\* vector still present and no mark left, which is the orphan-vector trace
-\* read at quiescence. Checked so a reader can see it fail, not so a pass
-\* is required.
+\* Does not hold under DrainById. The lost mark ends quiescent with the
+\* index out of step with D1 — on the remark-wiped trace a live doc is
+\* left with no vector, and on the orphan trace a dead doc keeps one.
+\* floorDebt marks an unmarked write as work still owed, so quiescence
+\* does not count a state whose debt stands. Checked so a reader can see
+\* it fail, not so a pass is required.
 Converged ==
-  pc = "idle" /\ (\A d \in Docs : marks[d] = "none") =>
+  pc = "idle" /\ (\A d \in Docs : marks[d] = "none" /\ ~ floorDebt[d]) =>
     \A d \in Docs : index[d] <=> live[d]
 
 =============================================================================

@@ -16,13 +16,15 @@
 \* queued_at match is what makes the drain miss the replacement.
 \*
 \* One action per await boundary. Ghost vars (landed, replaced, classified,
-\* orphaned) exist so a lost mark is a state predicate. replaced records a
-\* generation INSERT OR REPLACE overwrote, so the schema's own overwrite is
-\* not read as the drain deleting a mark. TLC finds no violations:
-\* every landed generation is still queued, was overwritten by a later
-\* landing, or has been classified. A doc that left D1 is not left in the
-\* index with nothing naming it, and a
-\* quiescent state has the index matching D1.
+\* orphaned, floorDebt) exist so a lost mark is a state predicate. replaced
+\* records a generation INSERT OR REPLACE overwrote, so the schema's own
+\* overwrite is not read as the drain deleting a mark. floorDebt records a
+\* fact write that landed with no mark at all — the sweep is the only floor
+\* for it, so quiescence does not count a state whose debt stands. TLC finds
+\* no violations: every landed generation is still queued, was overwritten
+\* by a later landing, or has been classified. A doc that left D1 is not
+\* left in the index with nothing naming it, and a quiescent state has the
+\* index matching D1.
 EXTENDS Integers, FiniteSets, TLC
 
 CONSTANTS Docs,       \* one doc. Both harms need exactly one.
@@ -48,14 +50,15 @@ VARIABLES live,        \* live[d]  in BOOLEAN — the doc's row is in D1
           replaced,    \* replaced[d]   — gens a later INSERT OR REPLACE overwrote
           classified,  \* classified[d] — gens some run has acted on
           orphaned,    \* orphaned[d]   — a delete mark was wiped (latched)
+          floorDebt,   \* floorDebt[d]  — live changed unmarked, unswept since
           appliedGen,  \* appliedGen[a] — the gen applier a stamped, or 0
-          pc,          \* {"idle","snapshotted","deleted","swept"}
+          pc,          \* {"idle","reading","snapshotted","deleted","swept"}
           snap,        \* the dirty rows the SELECT returned
           snapLive,    \* D1 presence read in the same phase
           applierPc    \* applierPc[a] in {"idle","landed"}
 
 vars == <<live, index, marks, nextGen, landed, replaced, classified, orphaned,
-          appliedGen, pc, snap, snapLive, applierPc>>
+          floorDebt, appliedGen, pc, snap, snapLive, applierPc>>
 
 \* Mid-stream, not empty. d1 was deleted by an earlier batch whose mark
 \* is still queued; its vector has not been removed yet. The seeded mark
@@ -69,6 +72,7 @@ Init ==
   /\ replaced   = [d \in Docs |-> {}]
   /\ classified = [d \in Docs |-> {}]
   /\ orphaned   = [d \in Docs |-> FALSE]
+  /\ floorDebt  = [d \in Docs |-> FALSE]
   /\ appliedGen = [a \in Appliers |-> 0]
   /\ pc         = "idle"
   /\ snap       = [d \in Docs |-> "none"]
@@ -91,19 +95,37 @@ Apply(a, present) ==
        /\ nextGen'    = nextGen + 1
        /\ appliedGen' = [appliedGen EXCEPT ![a] = g]
        /\ applierPc'  = [applierPc EXCEPT ![a] = "landed"]
-  /\ UNCHANGED <<index, classified, orphaned, pc, snap, snapLive>>
+  /\ UNCHANGED <<index, classified, orphaned, floorDebt, pc, snap, snapLive>>
 
-\* The dirty SELECT and the live-doc reads. No write sits between them,
-\* and a mark landing in that gap is simply one the next tick reads, so
-\* the two awaits are one action. snap and snapLive are what the rest of
-\* the run decides from, however many batches land afterwards.
-Snapshot ==
+\* A fact write that never touched dirtyMarkStatements — an owner console
+\* edit, a future code path. ADR 0015 holds the sweep responsible for it,
+\* so the model must show the healing rather than assume every write is
+\* marked. Only live = TRUE is taken: a mark-less delete has no floor,
+\* since nothing can name the vector of a doc the index cannot list.
+AdHocWrite ==
+  /\ ~ live[Doc]
+  /\ live'      = [live EXCEPT ![Doc] = TRUE]
+  /\ floorDebt' = [floorDebt EXCEPT ![Doc] = TRUE]
+  /\ UNCHANGED <<index, marks, nextGen, landed, replaced, classified,
+                 orphaned, appliedGen, pc, snap, snapLive, applierPc>>
+
+\* The dirty SELECT and the live-doc reads are two awaits, so they are two
+\* actions. A batch or an unmarked write landing between them leaves snap
+\* older than snapLive — a composite the run simply carries: the drain
+\* binds only what snap read, and the sweep heals what snapLive saw.
+SnapshotDirty ==
   /\ pc = "idle"
-  /\ snap'     = marks
+  /\ snap' = marks
+  /\ pc'   = "reading"
+  /\ UNCHANGED <<live, index, marks, nextGen, landed, replaced, classified,
+                 orphaned, floorDebt, appliedGen, snapLive, applierPc>>
+
+SnapshotLive ==
+  /\ pc = "reading"
   /\ snapLive' = live
   /\ pc'       = "snapshotted"
   /\ UNCHANGED <<live, index, marks, nextGen, landed, replaced, classified,
-                 orphaned, appliedGen, applierPc>>
+                 orphaned, floorDebt, appliedGen, snap, applierPc>>
 
 \* deleteByIds of dirty ids the snapshot saw absent from D1. The decision
 \* reads snapLive, not live: a doc re-inserted after the snapshot is still
@@ -118,15 +140,19 @@ DeleteGone ==
                    IF g # "none" /\ (~ snapLive[Doc]) THEN FALSE ELSE index[Doc]]
   /\ pc' = "deleted"
   /\ UNCHANGED <<live, marks, nextGen, landed, replaced, classified,
-                 orphaned, appliedGen, snap, snapLive, applierPc>>
+                 orphaned, floorDebt, appliedGen, snap, snapLive, applierPc>>
 
 \* embedHash, getByIds, embedBatched, upsert — one step. Hash and vector
 \* values are not state, so the only modeled effect is that every doc the
 \* snapshot saw live ends with its vector present. A doc the snapshot did
-\* not see is untouched.
+\* not see is untouched. floorDebt clears when the doc's current truth is
+\* what the snapshot saw; a write landing mid-run keeps the debt for the
+\* next run.
 Sweep ==
   /\ pc = "deleted"
   /\ index' = [index EXCEPT ![Doc] = IF snapLive[Doc] THEN TRUE ELSE index[Doc]]
+  /\ floorDebt' = [floorDebt EXCEPT ![Doc] =
+                     IF live[Doc] = snapLive[Doc] THEN FALSE ELSE floorDebt[Doc]]
   /\ pc' = "swept"
   /\ UNCHANGED <<live, marks, nextGen, landed, replaced, classified,
                  orphaned, appliedGen, snap, snapLive, applierPc>>
@@ -143,11 +169,13 @@ Drain ==
                            IF g # "none" THEN @ \union {g} ELSE @]
   /\ pc' = "idle"
   /\ UNCHANGED <<live, index, nextGen, landed, replaced, orphaned,
-                 appliedGen, snap, snapLive, applierPc>>
+                 floorDebt, appliedGen, snap, snapLive, applierPc>>
 
 Next ==
   \/ \E a \in Appliers : Apply(a, TRUE) \/ Apply(a, FALSE)
-  \/ Snapshot
+  \/ AdHocWrite
+  \/ SnapshotDirty
+  \/ SnapshotLive
   \/ DeleteGone
   \/ Sweep
   \/ Drain
@@ -174,11 +202,14 @@ DeleteObserved ==
   \A d \in Docs :
     (~ orphaned[d]) /\ (index[d] /\ (~ live[d]) => marks[d] # "none" \/ pc # "idle")
 
-\* Quiescence agrees. Not a liveness claim: it does not say a quiescent
-\* state is reached. A failure here under the proven drain means the spec
-\* has drifted from the function. No finding name — the check exits 1.
+\* Quiescence agrees. Quiescent means no run in flight, no mark queued,
+\* and no unmarked write the sweep has not healed — a floorDebt is work a
+\* later tick still owes, not quiescence. Not a liveness claim: it does
+\* not say a quiescent state is reached. A failure here under the proven
+\* drain means the spec has drifted from the function. No finding name —
+\* the check exits 1.
 Converged ==
-  pc = "idle" /\ (\A d \in Docs : marks[d] = "none") =>
+  pc = "idle" /\ (\A d \in Docs : marks[d] = "none" /\ ~ floorDebt[d]) =>
     \A d \in Docs : index[d] <=> live[d]
 
 =============================================================================
