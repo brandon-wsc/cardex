@@ -19,6 +19,7 @@ DELETE FROM proposals;
 DELETE FROM meta;
 DELETE FROM search_index_dirty;
 DELETE FROM search_glosses;
+DELETE FROM terms_fts;
 DELETE FROM derived_state;
 
 PRAGMA defer_foreign_keys=TRUE;
