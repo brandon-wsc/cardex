@@ -21,6 +21,7 @@
     "money-scan": "node scripts/money-scan.mjs",
     "verify:proposals": "node .agents/skills/verify-proposal-lifecycle/check.mjs",
     "verify:access": "node .agents/skills/verify-access-boundary/check.mjs",
+    "verify:index-sync": "node .agents/skills/verify-index-sync/check.mjs",
     "test:money-rule": "node --test scripts/eslint-local-rules.test.mjs",
     "typecheck": "pnpm --dir packages/mcp-worker typecheck && pnpm --dir packages/site check",
     "test": "pnpm --dir packages/mcp-worker test"
