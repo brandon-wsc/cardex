@@ -24,6 +24,12 @@ describe("rates schema checks", () => {
     ).rejects.toThrow(/CHECK constraint/i);
   });
 
+  it("rejects a rate whose value is not numeric", async () => {
+    await expect(
+      insertRate("kind, value, unit", ["rebate_percent", "abc", "percent"]),
+    ).rejects.toThrow(/CHECK constraint/i);
+  });
+
   it("rejects a rebate_percent rate whose unit is not percent", async () => {
     await expect(
       insertRate("kind, value, unit", ["rebate_percent", 4, "points_per_hkd"]),
@@ -122,6 +128,15 @@ describe("terms schema checks", () => {
 });
 
 describe("card_fees schema checks", () => {
+  it("rejects a fee whose fee_hkd is not numeric", async () => {
+    await expect(
+      env.DB.prepare(
+        "INSERT INTO card_fees (id, card_id, kind, fee_hkd, waiver_policy, text) " +
+          "VALUES ('zz_text_fee', 'card_hsbc_red', 'annual', 'abc', 'unknown', 'x')",
+      ).run(),
+    ).rejects.toThrow(/CHECK constraint/i);
+  });
+
   it("rejects a fee whose effective window is inverted", async () => {
     await expect(
       env.DB.prepare(

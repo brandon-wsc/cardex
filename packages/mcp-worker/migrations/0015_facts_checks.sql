@@ -25,7 +25,8 @@ CREATE TABLE rates_new (
   id               TEXT PRIMARY KEY,
   card_id          TEXT NOT NULL REFERENCES cards (id),
   kind             TEXT NOT NULL CHECK (kind IN ('rebate_percent', 'points')),
-  value            REAL NOT NULL CHECK (value > 0),
+  value            REAL NOT NULL CHECK (value > 0
+                    AND typeof(value) IN ('integer', 'real')),
   unit             TEXT NOT NULL,
   source_url       TEXT,
   last_verified_at TEXT,
@@ -101,7 +102,9 @@ CREATE TABLE card_fees_new (
   id                TEXT PRIMARY KEY,
   card_id           TEXT NOT NULL REFERENCES cards (id),
   kind              TEXT NOT NULL CHECK (kind IN ('annual')),
-  fee_hkd           REAL CHECK (fee_hkd IS NULL OR fee_hkd >= 0),
+  fee_hkd           REAL CHECK (fee_hkd IS NULL OR
+                    (typeof(fee_hkd) IN ('integer', 'real')
+                     AND fee_hkd >= 0)),
   waiver_policy     TEXT NOT NULL CHECK (waiver_policy IN
                     ('not_applicable', 'first_year', 'spend_threshold',
                      'conditional', 'on_request', 'none_known', 'unknown')),

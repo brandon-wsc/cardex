@@ -4,12 +4,9 @@
 //
 // Each check is one SELECT that returns only violation rows (id + detail),
 // so a clean snapshot returns zero rows. The rules are derived from the
-// PRD and migrations 0001-0005, not restated in DDL — that is why they
-// live here as a gate instead of schema constraints.
-//
-// Exception: the card_fees fee/waiver pairing rules ARE restated in DDL
-// (migration 0005 CHECKs). Their audit queries stay for snapshot
-// forensics, and they carry `ddlEnforced` — for those, the selftest
+// PRD and migrations 0001-0005; the DDL-expressible ones are also enforced
+// as schema CHECKs (0005 card_fees pairing, 0015 facts checks — ADR 0029)
+// and carry `ddlEnforced` — for those, the selftest
 // requires the schema itself to reject the planted write. A successful
 // insert means the guard regressed, not that the check works:
 //
@@ -158,7 +155,9 @@ const CHECKS = [
   {
     rule: "card_fees.fee_hkd is NULL or non-negative",
     sql: `SELECT id, 'fee_hkd ' || fee_hkd AS detail
-          FROM card_fees WHERE fee_hkd < 0`,
+          FROM card_fees WHERE fee_hkd < 0
+            OR (fee_hkd IS NOT NULL
+                AND typeof(fee_hkd) NOT IN ('integer', 'real'))`,
     mutate: `INSERT INTO card_fees (id, card_id, kind, fee_hkd, waiver_policy, text)
              VALUES ('zz_neg_fee', 'card_hsbc_red', 'annual', -5, 'unknown', 'x')`,
     planted: "zz_neg_fee",
@@ -203,7 +202,8 @@ const CHECKS = [
   {
     rule: "rates.value is positive",
     sql: `SELECT id, 'value ' || value AS detail
-          FROM rates WHERE value <= 0`,
+          FROM rates WHERE value <= 0
+            OR typeof(value) NOT IN ('integer', 'real')`,
     mutate: `UPDATE rates SET value = 0 WHERE id = 'rate_hsbc_dining'`,
     planted: "rate_hsbc_dining",
     ddlEnforced: true,
