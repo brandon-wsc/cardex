@@ -375,12 +375,13 @@ const RATE_COLS =
   "c.name AS card_name, c.issuer";
 
 // Issuer matching is never SQL substring: the caller's words resolve
-// through the issuer alias map with the same aliasHits rule as
-// resolve_alias (normalized exact, or either-contains when both sides
-// are at least 2 chars) plus the normalized input itself, so a canonical
-// name works even when it is not a known alias. issuer:"a" hits nothing
-// instead of matching every issuer whose name contains the letter.
-function resolveIssuers(query: string): { params: string[]; canonical: string[] } {
+// through the issuer alias map (same aliasHits rule as resolve_alias).
+interface IssuerResolution {
+  params: string[];
+  canonical: string[];
+}
+
+function resolveIssuers(query: string): IssuerResolution {
   const params = new Set<string>([query]);
   const canonical = new Set<string>();
   for (const [text, issuer] of Object.entries(ISSUER_ALIASES)) {
@@ -394,79 +395,103 @@ function resolveIssuers(query: string): { params: string[]; canonical: string[] 
   };
 }
 
-// eslint-disable-next-line complexity -- WHERE/filter composition stays linear: each active filter appends one clause
-export async function lookupRates(
-  db: D1Database,
-  input: {
-    tag_id?: string;
-    card_ids?: string[];
-    issuer?: string;
-    as_of?: string;
-    limit?: number;
-  },
-) {
-  const seed = await seedDate(db);
-  const page = applyLimit(input.limit, seed);
-  if ("ok" in page) return page;
-  const asOf = checkAsOf(input.as_of, seed);
-  if (typeof asOf !== "string") return asOf;
+interface RateScope {
+  tagId: string | null;
+  cardIds: string[] | null;
+  issuer: IssuerResolution | null;
+  issuerEcho: string | null;
+}
 
-  // A filter-less call must not default to a catalog dump — the caller
-  // either mistyped a key (which strict input now rejects upstream) or
-  // meant to narrow and sent nothing.
-  const issuerQuery = input.issuer === undefined ? null : normalizeText(input.issuer);
-  const cardIds = input.card_ids?.length ? input.card_ids : null;
-  if (!input.tag_id && !cardIds && !issuerQuery) {
-    return fail(
-      "missing_filter",
-      "pass at least one of tag_id, card_ids, or issuer",
-      seed,
-    );
-  }
-  const issuer = issuerQuery ? resolveIssuers(issuerQuery) : null;
+function issuerScopeOf(rawIssuer: string | undefined): IssuerResolution | null {
+  const query = rawIssuer === undefined ? null : normalizeText(rawIssuer);
+  return query ? resolveIssuers(query) : null;
+}
 
-  const filters = {
-    tag_id: input.tag_id || null,
-    card_ids: cardIds,
-    issuer: issuer ? input.issuer! : null,
-    issuer_canonical: issuer ? issuer.canonical : null,
+function rateScope(input: {
+  tag_id?: string;
+  card_ids?: string[];
+  issuer?: string;
+}): RateScope {
+  const issuer = issuerScopeOf(input.issuer);
+  return {
+    tagId: input.tag_id || null,
+    cardIds: input.card_ids?.length ? input.card_ids : null,
+    issuer,
+    issuerEcho: issuer === null ? null : input.issuer!,
+  };
+}
+
+function hasRateFilter(scope: RateScope): boolean {
+  return scope.tagId !== null || scope.cardIds !== null || scope.issuer !== null;
+}
+
+function rateFilters(scope: RateScope, asOf: string) {
+  return {
+    tag_id: scope.tagId,
+    card_ids: scope.cardIds,
+    issuer: scope.issuerEcho,
+    issuer_canonical: scope.issuer?.canonical ?? null,
     as_of: asOf,
   };
+}
 
-  if (input.tag_id) {
-    const tag = await db.prepare("SELECT id FROM tags WHERE id = ?").bind(input.tag_id).first();
-    if (!tag) {
-      return {
-        ok: true as const,
-        provenance: provenanceFor([]),
-        seed_as_of: seed,
-        ...page,
-        filters,
-        total: 0,
-        unknown_tag_id: input.tag_id,
-        records: [],
-      };
-    }
-  }
-
+function rateWhere(
+  scope: RateScope,
+  asOf: string,
+): { whereSql: string; params: unknown[] } {
   const where: string[] = [windowContains("r.effective")];
   const params: unknown[] = [asOf, asOf];
-  if (input.tag_id) {
+  if (scope.tagId) {
     where.push(
       "EXISTS (SELECT 1 FROM rate_tags rt WHERE rt.rate_id = r.id AND rt.tag_id = ?)",
     );
-    params.push(input.tag_id);
+    params.push(scope.tagId);
   }
-  if (cardIds) {
+  if (scope.cardIds) {
     where.push(inJsonList("r.card_id"));
-    params.push(JSON.stringify(cardIds));
+    params.push(JSON.stringify(scope.cardIds));
   }
-  if (issuer) {
-    where.push(`lower(c.issuer) IN (${placeholders(issuer.params.length)})`);
-    params.push(...issuer.params);
+  if (scope.issuer) {
+    where.push(`lower(c.issuer) IN (${placeholders(scope.issuer.params.length)})`);
+    params.push(...scope.issuer.params);
   }
-  const whereSql = `WHERE ${where.join(" AND ")}`;
+  return { whereSql: `WHERE ${where.join(" AND ")}`, params };
+}
 
+async function idExists(
+  db: D1Database,
+  table: "tags" | "cards",
+  id: string,
+): Promise<boolean> {
+  const row = await db
+    .prepare(`SELECT id FROM ${table} WHERE id = ?`)
+    .bind(id)
+    .first();
+  return row !== null;
+}
+
+async function runRateLookup(
+  db: D1Database,
+  scope: RateScope,
+  asOf: string,
+  seed: string | null,
+  page: LimitApplied,
+) {
+  const filters = rateFilters(scope, asOf);
+  if (scope.tagId !== null && !(await idExists(db, "tags", scope.tagId))) {
+    return {
+      ok: true as const,
+      provenance: provenanceFor([]),
+      seed_as_of: seed,
+      ...page,
+      filters,
+      total: 0,
+      unknown_tag_id: scope.tagId,
+      records: [],
+    };
+  }
+
+  const { whereSql, params } = rateWhere(scope, asOf);
   const totalRow = await db
     .prepare(`SELECT count(*) AS n FROM rates r JOIN cards c ON c.id = r.card_id ${whereSql}`)
     .bind(...params)
@@ -490,6 +515,33 @@ export async function lookupRates(
     total: totalRow?.n ?? 0,
     records,
   };
+}
+
+export async function lookupRates(
+  db: D1Database,
+  input: {
+    tag_id?: string;
+    card_ids?: string[];
+    issuer?: string;
+    as_of?: string;
+    limit?: number;
+  },
+) {
+  const seed = await seedDate(db);
+  const page = applyLimit(input.limit, seed);
+  if ("ok" in page) return page;
+  const asOf = checkAsOf(input.as_of, seed);
+  if (typeof asOf !== "string") return asOf;
+
+  const scope = rateScope(input);
+  if (!hasRateFilter(scope)) {
+    return fail(
+      "missing_filter",
+      "pass at least one of tag_id, card_ids, or issuer",
+      seed,
+    );
+  }
+  return runRateLookup(db, scope, asOf, seed, page);
 }
 
 // Rates and fees for a card set in one batch — the get_card payload minus
@@ -597,6 +649,11 @@ export interface TermSearchDeps {
 // topK 100 is Vectorize's max without values/metadata; over-fetching versus
 // limit buys room for the ids hydration will drop.
 const SEARCH_TOPK_CAP = 100;
+
+function searchTopK(limit: number): number {
+  // eslint-disable-next-line cardex/money-math -- topK is a result count, not a money value
+  return Math.min(Math.max(limit * 4, 32), SEARCH_TOPK_CAP);
+}
 
 async function rankedCandidates(
   deps: TermSearchDeps,
@@ -814,7 +871,185 @@ function emptyTermPage(
   };
 }
 
-// eslint-disable-next-line complexity -- request pipeline: validate → retrieve → hydrate → shape, each step linear
+function searchPageAndAsOf(
+  input: { limit?: number; as_of?: string },
+  seed: string | null,
+): { page: LimitApplied; asOf: string } | Failure {
+  const page = applyLimit(input.limit, seed);
+  if ("ok" in page) return page;
+  const asOf = checkAsOf(input.as_of, seed);
+  if (typeof asOf !== "string") return asOf;
+  return { page, asOf };
+}
+
+function searchParams<D extends string>(
+  input: { query?: string; detail?: D; min_similarity?: number },
+  seed: string | null,
+  defaultDetail: D,
+): { query: string; detail: D; minSimilarity: MinSimilarity } | Failure {
+  const query = input.query?.trim() ?? "";
+  if (!query) {
+    return fail("invalid_query", "query must be non-empty text", seed);
+  }
+  const detail = input.detail ?? defaultDetail;
+  const minSimilarity = minSimilarityOrFail(input.min_similarity, seed);
+  if (typeof minSimilarity === "object") return minSimilarity;
+  return { query, detail, minSimilarity };
+}
+
+function aboveThreshold(
+  order: string[],
+  scoreById: Map<string, number>,
+  minSimilarity: MinSimilarity,
+): string[] {
+  if (minSimilarity === undefined) return order;
+  return order.filter(
+    // eslint-disable-next-line cardex/money-math -- cosine similarity, not money
+    (id) => (scoreById.get(id) ?? 0) >= minSimilarity,
+  );
+}
+
+async function unknownTermCardPage(
+  db: D1Database,
+  cardId: string | undefined,
+  req: {
+    seed: string | null;
+    page: LimitApplied;
+    query: string;
+    detail: "terms" | "candidates";
+    asOf: string;
+  },
+) {
+  if (cardId === undefined) return null;
+  if (await idExists(db, "cards", cardId)) return null;
+  return emptyTermPage(req.seed, req.page, req.query, req.detail, cardId, req.asOf);
+}
+
+async function rankTermHits(
+  db: D1Database,
+  deps: TermSearchDeps,
+  query: string,
+  limit: number,
+  seed: string | null,
+) {
+  const expanded = await expandQueryOrOriginal(db, query);
+  try {
+    const topK = searchTopK(limit);
+    const [dense, ftsOrder] = await Promise.all([
+      rankedCandidates(deps, expanded, topK),
+      ftsRankOrEmpty(db, expanded, topK),
+    ]);
+    return {
+      order: fuseRankings(dense.order, ftsOrder).slice(0, topK),
+      scoreById: dense.scoreById,
+    };
+  } catch {
+    return fail("search_unavailable", "embed or index query failed", seed);
+  }
+}
+
+async function shapeTermPage(
+  db: D1Database,
+  args: {
+    seed: string | null;
+    page: LimitApplied;
+    query: string;
+    detail: "terms" | "candidates";
+    cardId: string | undefined;
+    asOf: string;
+    order: string[];
+    scoreById: Map<string, number>;
+  },
+) {
+  const { seed, page, query, detail, cardId, asOf, order, scoreById } = args;
+  let surviving: HydratedTerm[];
+  let droppedIds: string[];
+  try {
+    ({ surviving, droppedIds } = await hydrateTerms(db, order, cardId, asOf));
+  } catch {
+    return fail("search_unavailable", "hydration failed", seed);
+  }
+
+  const { representatives, siblingIds } = await groupByClauseFamily(
+    db,
+    surviving,
+    asOf,
+  );
+  const pageRows = representatives.slice(0, page.limit);
+
+  const envelope = {
+    ok: true as const,
+    seed_as_of: seed,
+    ...page,
+    query,
+    detail,
+    filters: { card_id: cardId ?? null, as_of: asOf },
+    total: representatives.length,
+    dropped_ids: droppedIds,
+  };
+  if (detail === "candidates") {
+    return {
+      ...envelope,
+      provenance: provenanceFor(
+        pageRows.map((row) => ({
+          illustrative: isIllustrative(row.source_url, row.last_verified_at),
+        })),
+      ),
+      candidates: pageRows.map((row) => ({
+        term_id: row.id,
+        card_id: row.card_id,
+        kind: row.kind,
+        similarity: scoreById.get(row.id) ?? null,
+        sibling_term_ids: siblingIds.get(row.id) ?? [],
+      })),
+    };
+  }
+  const records = pageRows.map((row) => {
+    const { card_name: _cardName, ...term } = row;
+    return {
+      ...term,
+      similarity: scoreById.get(row.id) ?? null,
+      sibling_term_ids: siblingIds.get(row.id) ?? [],
+      illustrative: isIllustrative(row.source_url, row.last_verified_at),
+    };
+  });
+  return {
+    ...envelope,
+    provenance: provenanceFor(records),
+    records,
+  };
+}
+
+// The index nominates ids; hydration against D1 decides what survives
+// (ADR 0014).
+async function runTermSearch(
+  db: D1Database,
+  deps: TermSearchDeps,
+  args: {
+    seed: string | null;
+    page: LimitApplied;
+    query: string;
+    detail: "terms" | "candidates";
+    minSimilarity: MinSimilarity;
+    cardId: string | undefined;
+    asOf: string;
+  },
+) {
+  const { seed, page, query, detail, minSimilarity, cardId, asOf } = args;
+  const ranked = await rankTermHits(db, deps, query, page.limit, seed);
+  if ("ok" in ranked) return ranked;
+  return shapeTermPage(db, {
+    seed,
+    page,
+    query,
+    detail,
+    cardId,
+    asOf,
+    order: aboveThreshold(ranked.order, ranked.scoreById, minSimilarity),
+    scoreById: ranked.scoreById,
+  });
+}
+
 export async function searchTerms(
   db: D1Database,
   deps: TermSearchDeps | null,
@@ -835,116 +1070,27 @@ export async function searchTerms(
       seed,
     );
   }
-  const page = applyLimit(input.limit, seed);
-  if ("ok" in page) return page;
-  const asOf = checkAsOf(input.as_of, seed);
-  if (typeof asOf !== "string") return asOf;
-  const query = input.query?.trim() ?? "";
-  if (!query) {
-    return fail("invalid_query", "query must be non-empty text", seed);
-  }
-  const detail = input.detail ?? "terms";
-  const minSimilarity = minSimilarityOrFail(input.min_similarity, seed);
-  if (typeof minSimilarity === "object") return minSimilarity;
-
-  if (input.card_id !== undefined) {
-    const card = await db
-      .prepare("SELECT id FROM cards WHERE id = ?")
-      .bind(input.card_id)
-      .first();
-    if (!card) {
-      return emptyTermPage(
-        seed, page, query, detail, input.card_id, asOf,
-      );
-    }
-  }
-
-  const expanded = await expandQueryOrOriginal(db, query);
-  let ranked: { order: string[]; scoreById: Map<string, number> };
-  try {
-    // eslint-disable-next-line cardex/money-math -- topK is a result count, not a money value
-    const topK = Math.min(Math.max(page.limit * 4, 32), SEARCH_TOPK_CAP);
-    const [dense, ftsOrder] = await Promise.all([
-      rankedCandidates(deps, expanded, topK),
-      ftsRankOrEmpty(db, expanded, topK),
-    ]);
-    ranked = {
-      order: fuseRankings(dense.order, ftsOrder).slice(0, topK),
-      scoreById: dense.scoreById,
-    };
-  } catch {
-    return fail("search_unavailable", "embed or index query failed", seed);
-  }
-  // Caller-set floor: sub-threshold ids are removed before hydration, so
-  // they never reach D1 and are not echoed in dropped_ids.
-  const order =
-    minSimilarity === undefined
-      ? ranked.order
-      : ranked.order.filter(
-          // eslint-disable-next-line cardex/money-math -- cosine similarity, not money
-          (id) => (ranked.scoreById.get(id) ?? 0) >= minSimilarity,
-        );
-  let surviving: HydratedTerm[];
-  let droppedIds: string[];
-  try {
-    ({ surviving, droppedIds } = await hydrateTerms(
-      db,
-      order,
-      input.card_id,
-      asOf,
-    ));
-  } catch {
-    return fail("search_unavailable", "hydration failed", seed);
-  }
-
-  const { representatives, siblingIds } = await groupByClauseFamily(
-    db,
-    surviving,
-    asOf,
-  );
-  const pageRows = representatives.slice(0, page.limit);
-
-  const envelope = {
-    ok: true as const,
-    seed_as_of: seed,
-    ...page,
-    query,
-    detail,
-    filters: { card_id: input.card_id ?? null, as_of: asOf },
-    total: representatives.length,
-    dropped_ids: droppedIds,
-  };
-  if (detail === "candidates") {
-    return {
-      ...envelope,
-      provenance: provenanceFor(
-        pageRows.map((row) => ({
-          illustrative: isIllustrative(row.source_url, row.last_verified_at),
-        })),
-      ),
-      candidates: pageRows.map((row) => ({
-        term_id: row.id,
-        card_id: row.card_id,
-        kind: row.kind,
-        similarity: ranked.scoreById.get(row.id) ?? null,
-        sibling_term_ids: siblingIds.get(row.id) ?? [],
-      })),
-    };
-  }
-  const records = pageRows.map((row) => {
-    const { card_name: _cardName, ...term } = row;
-    return {
-      ...term,
-      similarity: ranked.scoreById.get(row.id) ?? null,
-      sibling_term_ids: siblingIds.get(row.id) ?? [],
-      illustrative: isIllustrative(row.source_url, row.last_verified_at),
-    };
+  const pre = searchPageAndAsOf(input, seed);
+  if ("ok" in pre) return pre;
+  const params = searchParams(input, seed, "terms");
+  if ("ok" in params) return params;
+  const unknownCard = await unknownTermCardPage(db, input.card_id, {
+    seed,
+    page: pre.page,
+    query: params.query,
+    detail: params.detail,
+    asOf: pre.asOf,
   });
-  return {
-    ...envelope,
-    provenance: provenanceFor(records),
-    records,
-  };
+  if (unknownCard) return unknownCard;
+  return runTermSearch(db, deps, {
+    seed,
+    page: pre.page,
+    query: params.query,
+    detail: params.detail,
+    minSimilarity: params.minSimilarity,
+    cardId: input.card_id,
+    asOf: pre.asOf,
+  });
 }
 
 // ADR 0024 (experimental): semantic Card discovery. Same contract as
@@ -1204,7 +1350,141 @@ async function cardRecords(
   });
 }
 
-// eslint-disable-next-line complexity -- request pipeline: validate → retrieve → hydrate → shape, each step linear
+interface CardIssuerScope {
+  raw: string | null;
+  canonical: string[] | null;
+  params: string[] | null;
+}
+
+function cardIssuerScope(input: { issuer?: string }): CardIssuerScope {
+  const issuer = issuerScopeOf(input.issuer);
+  return {
+    raw: input.issuer || null,
+    canonical: issuer === null ? null : issuer.canonical,
+    params: issuer === null ? null : issuer.params,
+  };
+}
+
+async function unknownTagCardPage(
+  db: D1Database,
+  tagId: string | undefined,
+  req: {
+    seed: string | null;
+    page: LimitApplied;
+    query: string;
+    detail: "cards" | "candidates";
+    asOf: string;
+    issuer: string | null;
+    issuerCanonical: string[] | null;
+  },
+) {
+  if (tagId === undefined) return null;
+  if (await idExists(db, "tags", tagId)) return null;
+  return emptyCardPage(
+    req.seed,
+    req.page,
+    req.query,
+    req.detail,
+    tagId,
+    req.asOf,
+    req.issuer,
+    req.issuerCanonical,
+  );
+}
+
+interface CardHits {
+  degraded: string[];
+  surviving: CardRow[];
+  droppedIds: string[];
+  evidence: Map<string, string[]>;
+  scoreById: Map<string, number>;
+}
+
+async function retrieveCardHits(
+  db: D1Database,
+  deps: CardSearchDeps,
+  args: {
+    query: string;
+    minSimilarity: MinSimilarity;
+    issuerParams: string[] | null;
+    tagId: string | undefined;
+    asOf: string;
+    limit: number;
+    seed: string | null;
+  },
+): Promise<CardHits | Failure> {
+  const { query, minSimilarity, issuerParams, tagId, asOf, limit, seed } = args;
+  const degraded: string[] = [];
+  let expanded = query;
+  try {
+    expanded = await expandQuery(db, query);
+  } catch (e) {
+    console.error("search_cards: query expansion failed", e);
+    // audit-allow(ERR-01): expansion is optional augmentation — the raw
+    // query is still a valid request (ADR 0023 §4).
+    degraded.push("expand");
+  }
+
+  let ann: CardAnnResult;
+  try {
+    const topK = searchTopK(limit);
+    ann = await cardAnnHits(deps, expanded, topK);
+  } catch {
+    return fail("search_unavailable", "embed or index query failed", seed);
+  }
+  if (ann.evidenceFailed) degraded.push("evidence");
+  const { order, termOrder, scoreById } = ann;
+  const candidates = aboveThreshold(order, scoreById, minSimilarity);
+
+  try {
+    const [cardRows, evidenceRows] = await db.batch([
+      hydrateCardsStmt(db, candidates, { issuerParams, tagId, asOf }),
+      hydrateEvidenceStmt(db, termOrder, asOf),
+    ]);
+    const { surviving, droppedIds } = partitionHits(
+      candidates,
+      cardRows.results as CardRow[],
+    );
+    const evidence = evidenceByCard(
+      evidenceRows.results as { id: string; card_id: string }[],
+      termOrder,
+    );
+    return { degraded, surviving, droppedIds, evidence, scoreById };
+  } catch {
+    return fail("search_unavailable", "hydration failed", seed);
+  }
+}
+
+function cardSearchEnvelope(args: {
+  seed: string | null;
+  page: LimitApplied;
+  query: string;
+  detail: "cards" | "candidates";
+  scope: CardIssuerScope;
+  tagId: string | undefined;
+  asOf: string;
+  total: number;
+  droppedIds: string[];
+  degraded: string[];
+}) {
+  return {
+    ok: true as const,
+    seed_as_of: args.seed,
+    ...args.page,
+    query: args.query,
+    detail: args.detail,
+    filters: {
+      issuer: args.scope.raw,
+      issuer_canonical: args.scope.canonical,
+      tag_id: args.tagId ?? null,
+      as_of: args.asOf,
+    },
+    total: args.total,
+    dropped_ids: args.droppedIds,
+    degraded_arms: args.degraded,
+  };
+}
+
 export async function searchCards(
   db: D1Database,
   deps: CardSearchDeps | null,
@@ -1226,118 +1506,51 @@ export async function searchCards(
       seed,
     );
   }
-  const page = applyLimit(input.limit, seed);
-  if ("ok" in page) return page;
-  const asOf = checkAsOf(input.as_of, seed);
-  if (typeof asOf !== "string") return asOf;
-  const query = input.query?.trim() ?? "";
-  if (!query) {
-    return fail("invalid_query", "query must be non-empty text", seed);
-  }
-  const detail = input.detail ?? "cards";
-  const minSimilarity = minSimilarityOrFail(input.min_similarity, seed);
-  if (typeof minSimilarity === "object") return minSimilarity;
-  const issuerQuery =
-    input.issuer === undefined ? null : normalizeText(input.issuer);
-  const issuer = issuerQuery ? resolveIssuers(issuerQuery) : null;
+  const pre = searchPageAndAsOf(input, seed);
+  if ("ok" in pre) return pre;
+  const params = searchParams(input, seed, "cards");
+  if ("ok" in params) return params;
+  const scope = cardIssuerScope(input);
 
-  if (input.tag_id !== undefined) {
-    const tag = await db
-      .prepare("SELECT id FROM tags WHERE id = ?")
-      .bind(input.tag_id)
-      .first();
-    if (!tag) {
-      return emptyCardPage(
-        seed,
-        page,
-        query,
-        detail,
-        input.tag_id,
-        asOf,
-        input.issuer || null,
-        issuer?.canonical ?? null,
-      );
-    }
-  }
+  const unknownTag = await unknownTagCardPage(db, input.tag_id, {
+    seed,
+    page: pre.page,
+    query: params.query,
+    detail: params.detail,
+    asOf: pre.asOf,
+    issuer: scope.raw,
+    issuerCanonical: scope.canonical,
+  });
+  if (unknownTag) return unknownTag;
 
-  const degraded: string[] = [];
-  let expanded = query;
-  try {
-    expanded = await expandQuery(db, query);
-  } catch (e) {
-    console.error("search_cards: query expansion failed", e);
-    // audit-allow(ERR-01): expansion is optional augmentation — the raw
-    // query is still a valid request (ADR 0023 §4).
-    degraded.push("expand");
-  }
+  const hits = await retrieveCardHits(db, deps, {
+    query: params.query,
+    minSimilarity: params.minSimilarity,
+    issuerParams: scope.params,
+    tagId: input.tag_id,
+    asOf: pre.asOf,
+    limit: pre.page.limit,
+    seed,
+  });
+  if ("ok" in hits) return hits;
 
-  let ann: CardAnnResult;
-  try {
-    // eslint-disable-next-line cardex/money-math -- topK is a result count, not a money value
-    const topK = Math.min(Math.max(page.limit * 4, 32), SEARCH_TOPK_CAP);
-    ann = await cardAnnHits(deps, expanded, topK);
-  } catch {
-    return fail("search_unavailable", "embed or index query failed", seed);
-  }
-  if (ann.evidenceFailed) degraded.push("evidence");
-  const { order, termOrder, scoreById } = ann;
-
-  // Caller-set floor: sub-threshold ids are removed before hydration, so
-  // they never reach D1 and are not echoed in dropped_ids.
-  const candidates =
-    minSimilarity === undefined
-      ? order
-      : order.filter(
-          // eslint-disable-next-line cardex/money-math -- cosine similarity, not money
-          (id) => (scoreById.get(id) ?? 0) >= minSimilarity,
-        );
-
-  let surviving: CardRow[];
-  let droppedIds: string[];
-  let evidence: Map<string, string[]>;
-  try {
-    const [cardRows, evidenceRows] = await db.batch([
-      hydrateCardsStmt(db, candidates, {
-        issuerParams: issuer?.params ?? null,
-        tagId: input.tag_id,
-        asOf,
-      }),
-      hydrateEvidenceStmt(db, termOrder, asOf),
-    ]);
-    ({ surviving, droppedIds } = partitionHits(
-      candidates,
-      cardRows.results as CardRow[],
-    ));
-    evidence = evidenceByCard(
-      evidenceRows.results as { id: string; card_id: string }[],
-      termOrder,
-    );
-  } catch {
-    return fail("search_unavailable", "hydration failed", seed);
-  }
-
-  const pageCards = surviving.slice(0, page.limit);
   return shapeCardPage(db, {
-    envelope: {
-      ok: true as const,
-      seed_as_of: seed,
-      ...page,
-      query,
-      detail,
-      filters: {
-        issuer: input.issuer || null,
-        issuer_canonical: issuer?.canonical ?? null,
-        tag_id: input.tag_id ?? null,
-        as_of: asOf,
-      },
-      total: surviving.length,
-      dropped_ids: droppedIds,
-      degraded_arms: degraded,
-    },
-    detail,
-    pageCards,
-    scoreById,
-    evidence,
+    envelope: cardSearchEnvelope({
+      seed,
+      page: pre.page,
+      query: params.query,
+      detail: params.detail,
+      scope,
+      tagId: input.tag_id,
+      asOf: pre.asOf,
+      total: hits.surviving.length,
+      droppedIds: hits.droppedIds,
+      degraded: hits.degraded,
+    }),
+    detail: params.detail,
+    pageCards: hits.surviving.slice(0, pre.page.limit),
+    scoreById: hits.scoreById,
+    evidence: hits.evidence,
   });
 }
 
@@ -1467,11 +1680,10 @@ interface ScoreSpend {
 // ADR 0006: the spend is either already HKD (amount_hkd) or foreign
 // (amount in currency units, converted by the caller-declared
 // hkd_per_foreign_unit). Cardex never picks an FX rate itself.
-// eslint-disable-next-line complexity -- amount/currency/fx validation ladder
-function resolveScoreSpend(
+function spendAmount(
   input: ScoreRequest,
   seed: string | null,
-): ScoreSpend | Failure {
+): { spend: number; hasAmount: boolean } | Failure {
   const hasAmountHkd = input.amount_hkd !== undefined;
   const hasAmount = input.amount !== undefined;
   if (hasAmountHkd === hasAmount) {
@@ -1485,26 +1697,44 @@ function resolveScoreSpend(
   if (!Number.isFinite(spend) || spend <= 0) {
     return fail("invalid_amount", "amount must be a finite positive number", seed);
   }
+  return { spend, hasAmount };
+}
 
+function spendCurrency(
+  input: ScoreRequest,
+  seed: string | null,
+): string | Failure {
   const currency = (input.currency ?? "HKD").trim().toUpperCase();
   if (!/^[A-Z]{3}$/.test(currency)) {
     return fail("invalid_currency", "currency must be a three-letter code", seed);
   }
-  const txnClasses: ReadonlySet<SettlementClass> =
-    input.currency === undefined
-      ? new Set<SettlementClass>(["non_hkd", "hkd_outside_hk", "local_hkd"])
-      : currency !== "HKD"
-        ? new Set<SettlementClass>(["non_hkd"])
-        : input.merchant_outside_hk === true
-          ? new Set<SettlementClass>(["hkd_outside_hk"])
-          : input.merchant_outside_hk === false
-            ? new Set<SettlementClass>(["local_hkd"])
-            : new Set<SettlementClass>(["local_hkd", "hkd_outside_hk"]);
+  return currency;
+}
 
-  const assumptions = input.assumptions ?? {};
-  // ADR 0011: money moves through Dec (BigInt rational), never raw float.
-  // A non-finite assumption is rejected up front rather than poisoning
-  // a comparison downstream; the fx rate gets its own failure code.
+function txnClassesFor(
+  input: ScoreRequest,
+  currency: string,
+): ReadonlySet<SettlementClass> {
+  if (input.currency === undefined) {
+    return new Set<SettlementClass>(["non_hkd", "hkd_outside_hk", "local_hkd"]);
+  }
+  if (currency !== "HKD") return new Set<SettlementClass>(["non_hkd"]);
+  if (input.merchant_outside_hk === true) {
+    return new Set<SettlementClass>(["hkd_outside_hk"]);
+  }
+  if (input.merchant_outside_hk === false) {
+    return new Set<SettlementClass>(["local_hkd"]);
+  }
+  return new Set<SettlementClass>(["local_hkd", "hkd_outside_hk"]);
+}
+
+// ADR 0011: money moves through Dec (BigInt rational), never raw float.
+// A non-finite assumption is rejected up front rather than poisoning
+// a comparison downstream; the fx rate gets its own failure code.
+function checkScoreAssumptions(
+  assumptions: Assumptions,
+  seed: string | null,
+): { fxRate: number | null } | Failure {
   if (
     [
       assumptions.month_to_date_rebate_hkd,
@@ -1526,21 +1756,65 @@ function resolveScoreSpend(
       seed,
     );
   }
-  let amountHkdDec = Dec.of(spend);
-  if (currency !== "HKD" && hasAmount) {
-    if (fxRate === null || fxRate <= 0) {
-      return fail(
-        "missing_fx_rate",
-        "non-HKD amount needs a finite assumptions.hkd_per_foreign_unit",
-        seed,
-      );
-    }
-    amountHkdDec = Dec.of(spend).mul(fxRate).round(2);
-  }
+  return { fxRate };
+}
 
+function resolveAssumptions(
+  input: ScoreRequest,
+  seed: string | null,
+): { assumptions: Assumptions; fxRate: number | null } | Failure {
+  const assumptions = input.assumptions ?? {};
+  const checked = checkScoreAssumptions(assumptions, seed);
+  if ("ok" in checked) return checked;
+  return { assumptions, fxRate: checked.fxRate };
+}
+
+function amountHkdDec(
+  spend: number,
+  hasAmount: boolean,
+  currency: string,
+  fxRate: number | null,
+  seed: string | null,
+): Dec | Failure {
+  if (currency === "HKD" || !hasAmount) return Dec.of(spend);
+  if (fxRate === null || fxRate <= 0) {
+    return fail(
+      "missing_fx_rate",
+      "non-HKD amount needs a finite assumptions.hkd_per_foreign_unit",
+      seed,
+    );
+  }
+  return Dec.of(spend).mul(fxRate).round(2);
+}
+
+function resolveScoreSpend(
+  input: ScoreRequest,
+  seed: string | null,
+): ScoreSpend | Failure {
+  const amt = spendAmount(input, seed);
+  if ("ok" in amt) return amt;
+  const currency = spendCurrency(input, seed);
+  if (typeof currency !== "string") return currency;
+  const resolved = resolveAssumptions(input, seed);
+  if ("ok" in resolved) return resolved;
+  const hkd = amountHkdDec(
+    amt.spend,
+    amt.hasAmount,
+    currency,
+    resolved.fxRate,
+    seed,
+  );
+  if (!(hkd instanceof Dec)) return hkd;
   const asOf = checkAsOf(input.as_of, seed);
   if (typeof asOf !== "string") return asOf;
-  return { amountHkdDec, currency, fxRate, txnClasses, assumptions, asOf };
+  return {
+    amountHkdDec: hkd,
+    currency,
+    fxRate: resolved.fxRate,
+    txnClasses: txnClassesFor(input, currency),
+    assumptions: resolved.assumptions,
+    asOf,
+  };
 }
 
 interface ScoreScope {
@@ -1874,7 +2148,15 @@ function evalTerm(term: TermRow, ev: TermEval, ctx: ScoreCtx): void {
   (TERM_EVALUATORS[term.kind] ?? evalSettleableTerm)(term, key, ev, ctx);
 }
 
-// eslint-disable-next-line complexity -- rate-kind/unit dispatch
+const POINTS_UNIT_FORMULAS: Record<
+  string,
+  (amount: Dec, value: number) => Dec
+> = {
+  points_per_hkd: (amount, value) => amount.mul(value),
+  hkd_per_mile: (amount, value) => amount.div(value),
+  hkd_per_point: (amount, value) => amount.div(value),
+};
+
 function calcBaseRebate(
   rate: RateRow,
   amountHkdDec: Dec,
@@ -1885,13 +2167,9 @@ function calcBaseRebate(
     return { calculated: amountHkdDec.mul(rate.value).div(100) };
   }
   if (hkdPerPoint === undefined) return { unknown: "points_value" };
-  if (rate.unit === "points_per_hkd") {
-    return { calculated: amountHkdDec.mul(rate.value).mul(hkdPerPoint) };
-  }
-  if (rate.unit === "hkd_per_mile" || rate.unit === "hkd_per_point") {
-    return { calculated: amountHkdDec.div(rate.value).mul(hkdPerPoint) };
-  }
-  return { unknown: `points_unit:${rate.unit}` };
+  const formula = POINTS_UNIT_FORMULAS[rate.unit];
+  if (formula === undefined) return { unknown: `points_unit:${rate.unit}` };
+  return { calculated: formula(amountHkdDec, rate.value).mul(hkdPerPoint) };
 }
 
 function scoreRate(rate: RateRow & { card_name: string; issuer: string }, ctx: ScoreCtx) {
@@ -1943,29 +2221,17 @@ function candidateRow(
   };
 }
 
-// eslint-disable-next-line complexity -- scoring pipeline: validate spend, resolve scope, load terms, evaluate each rate
-export async function scoreCandidates(db: D1Database, input: ScoreRequest) {
-  const seed = await seedDate(db);
-  const page = applyLimit(input.limit, seed);
-  if ("ok" in page) return page;
+interface ScoreTermsLoaded {
+  termIdsByRate: Map<string, string[]>;
+  termsById: Map<string, TermRow>;
+  merchantsByTerm: Map<string, string[]>;
+}
 
-  const spend = resolveScoreSpend(input, seed);
-  if ("ok" in spend) return spend;
-
-  const scope = await resolveScoreScope(db, input, seed);
-  if ("ok" in scope) return scope;
-  const { tagList, cardScope, unknownTagIds } = scope;
-
-  const { totalRow, results } = await loadScoreRates(
-    db,
-    tagList,
-    cardScope,
-    spend.asOf,
-    page.limit,
-  );
-  const rateIds = results.map((row) => row.id);
-  const { termIdsByRate, termsById, merchantsByTerm } = await loadScoreTerms(db, rateIds);
-
+function buildScoreCtx(
+  spend: ScoreSpend,
+  input: ScoreRequest,
+  loaded: ScoreTermsLoaded,
+) {
   const checked = new Set(spend.assumptions.checked_exclusions ?? []);
   // ADR 0009: an asserted key is "consumed" when it settles a term on any
   // scored rate. Keys nobody consumed are flagged on the envelope — a typo
@@ -1984,13 +2250,29 @@ export async function scoreCandidates(db: D1Database, input: ScoreRequest) {
       consumed.add(key);
       return true;
     },
-    termIdsByRate,
-    termsById,
-    merchantsByTerm,
+    termIdsByRate: loaded.termIdsByRate,
+    termsById: loaded.termsById,
+    merchantsByTerm: loaded.merchantsByTerm,
   };
-  const candidates = results.map((rate) => scoreRate(rate, ctx));
+  return {
+    ctx,
+    unmatchedChecked: () =>
+      [...checked].filter((k) => !consumed.has(k)).sort(),
+  };
+}
 
-  const unmatchedChecked = [...checked].filter((k) => !consumed.has(k)).sort();
+function scoreEnvelope(args: {
+  seed: string | null;
+  spend: ScoreSpend;
+  scope: ScoreScope;
+  input: ScoreRequest;
+  page: LimitApplied;
+  total: number;
+  unmatchedChecked: string[];
+  candidates: ReturnType<typeof scoreRate>[];
+}) {
+  const { seed, spend, scope, input, page, total, unmatchedChecked, candidates } =
+    args;
   return {
     ok: true as const,
     provenance: provenanceFor(candidates),
@@ -1998,8 +2280,10 @@ export async function scoreCandidates(db: D1Database, input: ScoreRequest) {
     amount_hkd: spend.amountHkdDec.toNumber(),
     currency: spend.currency,
     fx_rate: spend.fxRate,
-    tag_ids: tagList,
-    ...(unknownTagIds.length > 0 ? { unknown_tag_ids: unknownTagIds } : {}),
+    tag_ids: scope.tagList,
+    ...(scope.unknownTagIds.length > 0
+      ? { unknown_tag_ids: scope.unknownTagIds }
+      : {}),
     ...(unmatchedChecked.length > 0
       ? { unmatched_checked_exclusions: unmatchedChecked }
       : {}),
@@ -2007,9 +2291,43 @@ export async function scoreCandidates(db: D1Database, input: ScoreRequest) {
     merchant_checked: input.merchant ?? null,
     merchant_outside_hk: input.merchant_outside_hk ?? null,
     ...page,
-    total: totalRow?.n ?? 0,
+    total,
     candidates,
   };
+}
+
+export async function scoreCandidates(db: D1Database, input: ScoreRequest) {
+  const seed = await seedDate(db);
+  const page = applyLimit(input.limit, seed);
+  if ("ok" in page) return page;
+
+  const spend = resolveScoreSpend(input, seed);
+  if ("ok" in spend) return spend;
+
+  const scope = await resolveScoreScope(db, input, seed);
+  if ("ok" in scope) return scope;
+
+  const { totalRow, results } = await loadScoreRates(
+    db,
+    scope.tagList,
+    scope.cardScope,
+    spend.asOf,
+    page.limit,
+  );
+  const loaded = await loadScoreTerms(db, results.map((row) => row.id));
+  const { ctx, unmatchedChecked } = buildScoreCtx(spend, input, loaded);
+  const candidates = results.map((rate) => scoreRate(rate, ctx));
+
+  return scoreEnvelope({
+    seed,
+    spend,
+    scope,
+    input,
+    page,
+    total: totalRow?.n ?? 0,
+    unmatchedChecked: unmatchedChecked(),
+    candidates,
+  });
 }
 
 interface ReportTarget {
