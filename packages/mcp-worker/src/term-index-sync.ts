@@ -136,7 +136,7 @@ export function cardDocument(card: DocCard): string {
   return parts.join("; ");
 }
 
-function groupBy<K, V, R>(
+export function groupBy<K, V, R>(
   rows: V[],
   key: (row: V) => K,
   value: (row: V) => R,
