@@ -280,7 +280,10 @@ function handleMcp(
   const mcp = createMcpHandler(
     () =>
       buildServer(
-        env.DB,
+        // ADR 0030: one logical session per MCP call; first-unconstrained
+        // lets D1 route reads to a replica once read replication is on.
+        // Session writes (report_issue) still land on the primary.
+        env.DB.withSession("first-unconstrained"),
         { terms: termSearchDeps(env), cards: cardSearchDeps(env) },
         usage,
       ),

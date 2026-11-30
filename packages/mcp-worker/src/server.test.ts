@@ -60,6 +60,48 @@ describe("public tool surface", () => {
   });
 });
 
+describe("D1 session handle", () => {
+  // ADR 0030: the public server may be handed a D1DatabaseSession
+  // (env.DB.withSession("first-unconstrained")) so read replicas can answer.
+  // A session has no exec/dump — every tool path must run on prepare/batch
+  // alone, and a session write (report_issue) still lands on the primary.
+  it("serves reads and a session write through a withSession handle", async () => {
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    const session = env.DB.withSession("first-unconstrained");
+    const server = buildServer(session);
+    await server.connect(serverTransport);
+    const client = new Client({ name: "cardex-test", version: "0.0.0" });
+    await client.connect(clientTransport);
+    try {
+      const read = await client.callTool({
+        name: "lookup_rates",
+        arguments: { tag_id: "online" },
+      });
+      expect(read.structuredContent).toMatchObject({ ok: true, total: 2 });
+
+      const card = await client.callTool({
+        name: "get_card",
+        arguments: { id: "card_hsbc_red" },
+      });
+      expect(card.structuredContent).toMatchObject({ ok: true });
+
+      const report = await client.callTool({
+        name: "report_issue",
+        arguments: {
+          card_id: "card_hsbc_red",
+          field: "annual_fee",
+          claimed_value: "0",
+        },
+      });
+      expect(report.structuredContent).toMatchObject({ ok: true });
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+});
+
 describe("strict tool input", () => {
   it("errors on a mistyped lookup_rates key instead of dumping the catalog", async () => {
     const { client, server } = await connect();

@@ -269,6 +269,51 @@ describe("admin api write checks", () => {
   });
 });
 
+// ADR 0030: the /mcp handler must open a first-unconstrained session per
+// request — a regression back to the raw env.DB handle would silently pin
+// every read to the primary even after replication is enabled.
+describe("mcp session wiring", () => {
+  it("serves /mcp through a first-unconstrained D1 session", async () => {
+    const constraints: unknown[] = [];
+    const spyDb = new Proxy(env.DB, {
+      get(target, prop, recv) {
+        if (prop === "withSession") {
+          return (constraint?: unknown) => {
+            constraints.push(constraint);
+            return target.withSession(
+              constraint as "first-unconstrained",
+            );
+          };
+        }
+        return Reflect.get(target, prop, recv);
+      },
+    });
+    const res = await call(
+      "/mcp",
+      post(
+        {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "list_tags", arguments: {} },
+        },
+        { accept: "application/json, text/event-stream" },
+      ),
+      { DB: spyDb },
+    );
+    expect(res.status).toBe(200);
+    expect(constraints).toEqual(["first-unconstrained"]);
+    // Streamable HTTP answers as SSE — the JSON-RPC payload rides the data line.
+    const data = (await res.text())
+      .split("\n")
+      .find((l) => l.startsWith("data: "));
+    const body = JSON.parse(data!.slice(6)) as {
+      result?: { structuredContent?: { ok?: boolean } };
+    };
+    expect(body.result?.structuredContent?.ok).toBe(true);
+  });
+});
+
 // PRD §6: the per-IP budget applies to every surface — /mcp answers 429
 // before the tool runs once the window is spent.
 describe("public surface budget", () => {
