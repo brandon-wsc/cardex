@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { initSync, check_spec_with_cfg } from "tla-checker";
@@ -24,17 +24,24 @@ const migrationPath = fileURLToPath(
 const specPath = `${skillDir}IndexSync.tla`;
 const drainByIdPath = `${skillDir}IndexSyncDrainById.tla`;
 
-// A match counts only when no `//` precedes it on its line and it does not
-// sit inside a /* */ span. `//` inside a string can sit inside a match, so
-// this looks at the line prefix before the match, never at the match itself.
+// Same-length copy with string/template literals blanked, so `//` or `/*`
+// inside a literal can neither mask a real comment nor fake one.
+function blankStrings(source) {
+  return source.replace(
+    /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g,
+    (s) => s.replace(/[^\n]/g, " "),
+  );
+}
+
 function codeMatches(source, regex) {
   const g = regex.global
     ? regex
     : new RegExp(regex.source, regex.flags + "g");
-  const blockSpans = [...source.matchAll(/\/\*[\s\S]*?\*\//g)];
+  const blanked = blankStrings(source);
+  const blockSpans = [...blanked.matchAll(/\/\*[\s\S]*?\*\//g)];
   return [...source.matchAll(g)].filter((m) => {
     const lineStart = source.lastIndexOf("\n", m.index) + 1;
-    if (source.slice(lineStart, m.index).includes("//")) return false;
+    if (blanked.slice(lineStart, m.index).includes("//")) return false;
     return !blockSpans.some(
       (s) => m.index >= s.index && m.index < s.index + s[0].length,
     );
@@ -51,10 +58,11 @@ function sliceFunction(source, name) {
   )[0];
   if (!decl) return null;
   const start = decl.index;
-  const next = source.indexOf("\nexport ", start + 1);
-  const nextFn = source.indexOf("\nfunction ", start + 1);
-  const cuts = [next, nextFn].filter((n) => n !== -1);
-  const end = cuts.length ? Math.min(...cuts) : source.length;
+  const nextDecl = codeMatches(
+    source,
+    /^(?:export\s+)?(?:async\s+)?(?:function|const|let|var|class|interface|type)\s/gm,
+  ).filter((m) => m.index > start)[0];
+  const end = nextDecl ? nextDecl.index : source.length;
   return { start, end };
 }
 
@@ -84,12 +92,11 @@ if (
   process.exit(2);
 }
 
-// The statement is split across concatenated string literals
-// ("DELETE FROM ..." + "WHERE ..."), so match the SQL with the quotes
-// and the + spliced out.
-const sql = reconcile.replace(/"\s*\+\s*"/g, "");
+// The DELETE spans concatenated string literals in the source — join them
+// before matching.
+const joined = reconcile.replace(/"\s*\+\s*"/g, "");
 const deleteMatches = codeMatches(
-  sql,
+  joined,
   /DELETE\s+FROM\s+search_index_dirty\s+WHERE\s+([^"]+)/g,
 );
 if (deleteMatches.length === 0) {
@@ -100,12 +107,10 @@ if (deleteMatches.length === 0) {
   process.exit(2);
 }
 function whereShape(where) {
-  where = where.replace(/--[^\n]*/g, "");
-  const kind = /\bdoc_kind\b/.test(where);
-  const id = /\bdoc_id\b/.test(where);
-  const queued = /\bqueued_at\b/.test(where);
-  if (kind && id && queued) return "triple";
-  if (id && !queued) return "by-id";
+  const norm = where.replace(/--[^\n]*/g, "").replace(/\s+/g, " ").trim();
+  if (norm === "doc_kind = ? AND doc_id = ? AND queued_at = ?") return "triple";
+  if (norm === "doc_id = ?" || norm === "doc_kind = ? AND doc_id = ?")
+    return "by-id";
   return "unmodeled";
 }
 const shapes = deleteMatches.map((m) => whereShape(m[1]));
@@ -118,11 +123,10 @@ if (new Set(shapes).size !== 1 || shapes[0] === "unmodeled") {
 }
 const drainShape = shapes[0];
 
-// The DELETE binds the snapshotted row's own fields — one identifier, also
-// the map callback's parameter, so a row re-read inside the loop does not
-// count. The .bind searched is the first after the DELETE, so the dirty
-// SELECT's own .bind cannot steal the match.
-const binds = codeMatches(sql, /\.bind\(([^)]*)\)/g).filter(
+// The bound fields must come from the map callback iterating the
+// snapshotted rows — a row re-SELECTed inside the loop is a different
+// shape, even when it spells the same fields.
+const binds = codeMatches(joined, /\.bind\(([^)]*)\)/g).filter(
   (m) => m.index > deleteMatches[0].index + deleteMatches[0][0].length,
 );
 const bindArgs = binds.length ? binds[0][1] : "";
@@ -130,13 +134,17 @@ const bindFields = ["doc_kind", "doc_id", "queued_at"].filter((f) =>
   new RegExp(`\\b\\w+\\.${f}\\b`).test(bindArgs),
 );
 const rowRef = /(\w+)\.(?:doc_kind|doc_id|queued_at)\b/.exec(bindArgs)?.[1];
-const bindsOneRow =
+const mapParam = codeMatches(joined, /\.map\(\s*\(\s*(\w+)\s*\)\s*=>/g)
+  .filter((m) => m.index < deleteMatches[0].index)
+  .at(-1)?.[1];
+const bindsSnapshotRow =
   rowRef !== undefined &&
+  rowRef === mapParam &&
   bindFields.every((f) =>
     new RegExp(`\\b${rowRef}\\.${f}\\b`).test(bindArgs),
   ) &&
-  new RegExp(`\\(\\s*${rowRef}\\s*\\)\\s*=>|\\b${rowRef}\\s*=>`).test(sql);
-if (drainShape === "triple" && !(bindFields.length === 3 && bindsOneRow)) {
+  codeMatches(joined, /chunk\(dirtyRows,/g).length > 0;
+if (drainShape === "triple" && !(bindFields.length === 3 && bindsSnapshotRow)) {
   console.error(
     "the drain WHERE names the triple but .bind does not pass the " +
       "snapshotted row's doc_kind, doc_id, and queued_at — re-read " +
@@ -144,10 +152,37 @@ if (drainShape === "triple" && !(bindFields.length === 3 && bindsOneRow)) {
   );
   process.exit(2);
 }
-if (drainShape === "by-id" && !(bindFields.includes("doc_id") && bindsOneRow)) {
+if (drainShape === "by-id" && !(bindFields.includes("doc_id") && bindsSnapshotRow)) {
   console.error(
     "the drain WHERE names doc_id but .bind does not pass the snapshotted " +
       "row's doc_id — re-read reconcileSearchIndex before moving the sync commit",
+  );
+  process.exit(2);
+}
+
+// The model's DeleteGone and Sweep actions must describe real calls, and
+// they must run before the drain — a drain-first order loses the mark the
+// deletes would have needed.
+const dirtyRowsBind = codeMatches(joined, /\{\s*results:\s*dirtyRows\s*\}/g)[0];
+const deleteByIds = codeMatches(joined, /deleteByIds\(/g)[0];
+const getByIds = codeMatches(joined, /getByIds\(/g)[0];
+const upsert = codeMatches(joined, /upsert\(/g)[0];
+if (
+  !dirtyRowsBind ||
+  !codeMatches(joined, /dirtyRows\.filter/g).length ||
+  !deleteByIds ||
+  !getByIds ||
+  !upsert ||
+  !(
+    deleteByIds.index < upsert.index &&
+    upsert.index < deleteMatches[0].index &&
+    getByIds.index < deleteMatches[0].index
+  )
+) {
+  console.error(
+    "the deleteByIds/getByIds/upsert calls the model's DeleteGone and " +
+      "Sweep actions describe are missing or reordered past the drain — " +
+      "re-read reconcileSearchIndex before moving the sync commit",
   );
   process.exit(2);
 }
@@ -172,10 +207,7 @@ if (
   );
   process.exit(2);
 }
-// Two marks landing in the same millisecond must still compare unequal,
-// or even the exact-tuple drain deletes the replacement. The epoch
-// abstraction stands on this.
-if (!codeMatches(marker, /crypto\.randomUUID\(\)/g).length) {
+if (!codeMatches(marker, /\.bind\([^)]*crypto\.randomUUID\(\)/g).length) {
   console.error(
     "dirtyMarkStatements stamps queued_at without crypto.randomUUID() — " +
       "the epoch assumption became false",
@@ -191,11 +223,22 @@ if (!decideRange) {
 const decide = maintain.slice(decideRange.start, decideRange.end);
 const preparedPush = codeMatches(
   decide,
-  /prepared\.push\([\s\S]*?dirtyMarkStatements\([\s\S]*?\)[\s\S]*?\)/g,
+  /prepared\.push\([^)]*dirtyMarkStatements\(/g,
+)[0];
+const markCall = codeMatches(
+  decide,
+  /await\s+markDirtyDocs\(db,\s*patch,/g,
 )[0];
 const batch = codeMatches(decide, /await\s+db\.batch\(\s*prepared\s*\)/g)[0];
 const batches = codeMatches(decide, /await\s+db\.batch\(/g);
-if (!preparedPush || !batch || preparedPush.index > batch.index || batches.length !== 1) {
+if (
+  !markCall ||
+  !preparedPush ||
+  markCall.index > preparedPush.index ||
+  !batch ||
+  preparedPush.index > batch.index ||
+  batches.length !== 1
+) {
   console.error(
     "dirtyMarkStatements is not pushed into the single prepared array " +
       "that decideProposal's db.batch consumes — the spec models the mark " +
@@ -204,9 +247,6 @@ if (!preparedPush || !batch || preparedPush.index > batch.index || batches.lengt
   process.exit(2);
 }
 
-// Which docs get marked: a fact table dropped from CARD_DOC_MARKS leaves
-// no mark for the reconcile to classify, and termIdsForPatch is what marks
-// term docs. Neither spec models a patch that marks nothing.
 const cardDocMarks = codeMatches(
   maintain,
   /CARD_DOC_MARKS[\s\S]*?=\s*\{([\s\S]*?)\};/g,
@@ -221,11 +261,17 @@ const markedTables = [
 ];
 if (
   !cardDocMarks ||
-  !markedTables.every((t) => new RegExp(`\\b${t}\\s*:`).test(cardDocMarks[1]))
+  !codeMatches(
+    cardDocMarks[1],
+    /\bcards\s*:\s*\(_db,\s*patch\)\s*=>\s*Promise\.resolve\(\[patch\.id\]\)/g,
+  ).length ||
+  !markedTables
+    .filter((t) => t !== "cards")
+    .every((t) => new RegExp(`\\b${t}\\s*:\\s*\\w`).test(cardDocMarks[1]))
 ) {
   console.error(
-    "CARD_DOC_MARKS no longer covers every fact table — an apply on the " +
-      "missing table writes facts with no mark for the reconcile",
+    "CARD_DOC_MARKS no longer maps every fact table to a doc-marking " +
+      "handler — an apply on the missing table writes facts with no mark",
   );
   process.exit(2);
 }
@@ -236,27 +282,58 @@ if (!termIdsRange) {
 }
 const termIdsBody = maintain.slice(termIdsRange.start, termIdsRange.end);
 if (
-  !codeMatches(termIdsBody, /patch\.table === "terms"/g).length ||
+  !codeMatches(termIdsBody, /patch\.table === "terms"\)\s*return \[patch\.id\]/g)
+    .length ||
   !codeMatches(termIdsBody, /patch\.table !== "cards"/g).length
 ) {
   console.error(
-    "termIdsForPatch no longer dispatches on both the terms and cards " +
-      "tables — a patch on one of them would mark no term doc",
+    "termIdsForPatch no longer marks the patched term and every term of " +
+      "a patched card — a patch on one of them would mark no term doc",
+  );
+  process.exit(2);
+}
+const markDocsRange = sliceFunction(maintain, "markDirtyDocs");
+if (!markDocsRange) {
+  console.error(`markDirtyDocs not found in ${maintainPath}`);
+  process.exit(2);
+}
+const markDocsBody = maintain.slice(markDocsRange.start, markDocsRange.end);
+if (
+  !codeMatches(markDocsBody, /termIdsForPatch\(/g).length ||
+  !codeMatches(markDocsBody, /CARD_DOC_MARKS\[/g).length ||
+  !codeMatches(markDocsBody, /termIds\.add\(/g).length ||
+  !codeMatches(markDocsBody, /cardIds\.add\(/g).length
+) {
+  console.error(
+    "markDirtyDocs no longer feeds both termIdsForPatch and CARD_DOC_MARKS " +
+      "into the term and card id sets — a patch can mark nothing",
   );
   process.exit(2);
 }
 
-// A mark that lands apart from the facts it describes is a writer no spec
-// models. The table may be named only inside dirtyMarkStatements.
-const outsideMarker =
-  maintain.slice(0, markerRange.start) + maintain.slice(markerRange.end);
-if (codeMatches(outsideMarker, /\bsearch_index_dirty\b/g).length > 0) {
-  console.error(
-    "search_index_dirty is named outside dirtyMarkStatements — a mark " +
-      "landing separately from the facts it describes is a writer no spec " +
-      "models. Re-read it before moving the sync commit.",
+// The table may be named only inside dirtyMarkStatements and
+// reconcileSearchIndex — anywhere else in src/ is a writer or reader no
+// spec models.
+for (const file of readdirSync(workerSrc)) {
+  if (!file.endsWith(".ts") || file.endsWith(".test.ts")) continue;
+  const src = readFileSync(`${workerSrc}${file}`, "utf8");
+  const allowed =
+    file === "maintain.ts"
+      ? [markerRange]
+      : file === "term-index-sync.ts"
+        ? [reconcileRange]
+        : [];
+  const stray = codeMatches(src, /\bsearch_index_dirty\b/g).filter(
+    (m) => !allowed.some((r) => m.index >= r.start && m.index < r.end),
   );
-  process.exit(2);
+  if (stray.length > 0) {
+    console.error(
+      `${file} names search_index_dirty outside ${allowed.length ? "its known region" : "any known region"} — ` +
+        "a mark landing separately from the facts it describes is a " +
+        "writer no spec models. Re-read it before moving the sync commit.",
+    );
+    process.exit(2);
+  }
 }
 
 const migration = readFileSync(migrationPath, "utf8")
@@ -271,9 +348,8 @@ if (!/PRIMARY KEY\s*\(\s*doc_kind\s*,\s*doc_id\s*\)/.test(migration)) {
   process.exit(2);
 }
 
-// The invariant a finding comes from names the harm in the code's terms.
-// Converged has no finding: it holds in the proven spec and its failure
-// there is drift, not a harm the regression is predicted to show.
+// Converged is absent on purpose — its failure is drift, not a harm the
+// regression predicts.
 const FINDING_OF = {
   MarkNotLost: "remark-wiped",
   DeleteObserved: "orphan-vector",
@@ -368,12 +444,11 @@ console.log(
   "INSERT OR REPLACE in the apply batch; queued_at stamped with crypto.randomUUID()",
 );
 console.log("PRIMARY KEY (doc_kind, doc_id)");
-console.log("search_index_dirty named only inside dirtyMarkStatements");
+console.log(
+  "search_index_dirty named only inside dirtyMarkStatements and reconcileSearchIndex",
+);
 
 if (drainShape === "triple") {
-  // The code reads as the proven shape. A violation means the spec has
-  // drifted from the function, or the function has a harm the shape does
-  // not express — either way the check cannot certify the sync commit.
   const proven = check(specPath, [...Object.keys(FINDING_OF), "Converged"]);
   if (proven.success) {
     console.log("result: pass");
@@ -388,10 +463,8 @@ if (drainShape === "triple") {
   process.exit(1);
 }
 
-// A drain that matches on doc_id and not queued_at deletes the row the
-// snapshot did not read. The model must produce exactly the two findings
-// that shape predicts. Converged fails too — wherever the quiescent index
-// does not match D1 — and that failure is expected, not drift.
+// The by-id drain must produce exactly the predicted findings; Converged
+// must also fail, on a trace ending quiescent with the index off D1.
 const findings = new Map();
 for (const invariant of Object.keys(FINDING_OF)) {
   const r = check(drainByIdPath, [invariant]);

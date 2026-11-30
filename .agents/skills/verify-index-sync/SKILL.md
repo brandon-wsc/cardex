@@ -23,7 +23,8 @@ Exit 0 means the drain matches the snapshotted triple and the model proves all t
 
 - `remark-wiped`: the drain deleted a row whose `queued_at` it never read. A re-mark that replaced the snapshotted row during the run is gone, and no run classified it.
 - `orphan-vector`: a deleted doc's vector that no later reconcile can reap. The mark that named it was deleted along with an older one, and the binding cannot list index ids.
-- `NEW finding`: a violation kind the current code shape does not predict. Treat it as a real bug until proven a modeling error.
+
+A finding name outside these two cannot appear — the check only reports invariants it maps. A violation the code shape does not predict is exit 2, not a finding.
 
 `Converged` has no finding name. It must hold under the exact-tuple drain, and a failure there is exit 1: the code reads as the safe shape and the model disagrees. Under the by-id drain it fails too — on the `remark-wiped` trace, and on any trace that ends quiescent with the index out of step with D1. That failure is a quiescent read of the lost mark, not a third harm and not spec drift. Do not read it as the model conflating the two floors.
 
@@ -35,7 +36,7 @@ Checked against commit `76b7f07b139ce05270a7c1aeae1daa93aadfb1a5`. The skill its
 
 Covers `reconcileSearchIndex` from the dirty read to the drain, plus the apply batch that lands the mark. The dirty `SELECT` and the live-doc reads are two actions, so a batch landing between them is modeled — the run carries `snap` older than `snapLive`. One doc, two appliers, one reconcile at a time, three generations, one row per `(doc_kind, doc_id)`. The harm shows at generation 2 against generation 1, so the bound is the claim's edge. A trace that needs a fourth landing is outside it.
 
-A fact write that never touches `dirtyMarkStatements` — an owner console edit, a future code path — is modeled as `AdHocWrite` plus the `floorDebt` ghost: the sweep must heal it before the state counts as quiescent. A mark-less delete is not modeled, and that is honest: nothing can name the vector of a doc the index cannot list, so no floor exists to demonstrate.
+A fact write that never touches `dirtyMarkStatements` — an owner console edit, a future code path — is modeled as `AdHocWrite` plus the `floorDebt` ghost: the sweep must heal it before the state counts as quiescent. A mark-less delete is not modeled, and that is honest: nothing can name the vector of a doc the index cannot list, so no floor exists to demonstrate. A mark-less *update* to a live doc is not modeled either: `live` is a set, not a versioned map, so an edit that keeps the doc live stores nothing the sweep could be asked to heal. Whether the real sweep catches it turns on `embed_hash`, which this model does not carry.
 
 `WHERE doc_id = ?` and `WHERE doc_kind = ? AND doc_id = ?` are different text, and the check logs which it found. Both run `IndexSyncDrainById.tla`. Lumping them is valid only because `Kinds` is a singleton. A future spec with two kinds would have to split them, since a by-id drain can delete the other kind's row and a by-kind drain cannot.
 
@@ -48,7 +49,7 @@ Not modeled, and named so a pass is not read as covering them:
 - The `embed_hash` sweep's own interleavings. `getByIds`, `embedBatched`, and `upsert` are three awaits in the code and one action here. A landing between them cannot be lost. The drain has not run, and the sweep already decided its upsert set from the snapshot. Hash mismatch, a missing `doc_kind` on a pre-0024 vector, cold start of card docs, and format drift between the worker and `scripts/term_search_index.py` are sweep-internal. They can cost an extra embed. They cannot orphan a vector.
 - `doc_kind` collisions. Both kinds share vector ids and `deleteByIds` takes bare ids. A term id equal to a card id would let one doc's delete remove the other's vector. The id scheme makes that unreachable, and proving a string prefix is not a concurrency property. `Kinds` stays a singleton so the spec is not read as having checked it.
 - Batch chunking. `D1_DELETE_BATCH` of 33 and `VECTORIZE_MUTATE_BATCH` of 1000. A mark cannot be lost between chunks under the exact-tuple drain, and under the by-id drain it is lost on the first chunk that contains the doc.
-- Other writers of `search_index_dirty` — `amendProposal`, `withdrawProposal`, `rebuildDerivedState`, or a new function. The table may be named only inside `dirtyMarkStatements`; a mention anywhere else in `maintain.ts` is exit 2, so a new write path cannot slip past as an unlisted name.
+- Other writers of `search_index_dirty` — `amendProposal`, `withdrawProposal`, `rebuildDerivedState`, or a new function. The table may be named only inside `dirtyMarkStatements` and `reconcileSearchIndex`; a mention anywhere else in `src/` is exit 2, so a new write path cannot slip past as an unlisted name.
 - `rebuildDerivedState`, `terms_fts`, `clause_family`, `derived_state`, and the ADR 0027 skip gate. Different derived state, different harm, and one the next rebuild heals. The scheduled handler runs the rebuild and the reconcile as two independent `waitUntil`s. They share nothing this model owns.
 - The proposal lifecycle `verify-proposal-lifecycle` already checks. This spec starts where that one stops, at the committed batch. Two appliers here are two committed batches, not two contending deciders.
 - Rate limits, the HTTP layer, `/admin` auth, and bindings being absent. They gate whether a run starts. They do not change what a run does to a mark.
