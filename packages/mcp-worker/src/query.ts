@@ -422,9 +422,6 @@ function rateScope(input: {
   };
 }
 
-// A filter-less call must not default to a catalog dump — the caller
-// either mistyped a key (which strict input now rejects upstream) or
-// meant to narrow and sent nothing.
 function hasRateFilter(scope: RateScope): boolean {
   return scope.tagId !== null || scope.cardIds !== null || scope.issuer !== null;
 }
@@ -439,7 +436,6 @@ function rateFilters(scope: RateScope, asOf: string) {
   };
 }
 
-// WHERE/filter composition stays linear: each active filter appends one clause.
 function rateWhere(
   scope: RateScope,
   asOf: string,
@@ -867,8 +863,6 @@ function emptyTermPage(
   };
 }
 
-// Shared search preamble — limit and as_of gates every search entry runs
-// before anything touches retrieval.
 function searchPageAndAsOf(
   input: { limit?: number; as_of?: string },
   seed: string | null,
@@ -895,8 +889,6 @@ function searchParams<D extends string>(
   return { query, detail, minSimilarity };
 }
 
-// Caller-set floor: sub-threshold ids are removed before hydration, so
-// they never reach D1 and are not echoed in dropped_ids.
 function aboveThreshold(
   order: string[],
   scoreById: Map<string, number>,
@@ -1025,8 +1017,8 @@ async function shapeTermPage(
   };
 }
 
-// Retrieve → shape tail: the index nominates ids, hydration against D1
-// decides what survives (ADR 0024).
+// The index nominates ids; hydration against D1 decides what survives
+// (ADR 0024).
 async function termSearchTail(
   db: D1Database,
   deps: TermSearchDeps,
@@ -1055,7 +1047,6 @@ async function termSearchTail(
   });
 }
 
-// Request pipeline: validate → retrieve → hydrate → shape, each step linear.
 export async function searchTerms(
   db: D1Database,
   deps: TermSearchDeps | null,
@@ -1410,8 +1401,6 @@ interface CardHits {
   scoreById: Map<string, number>;
 }
 
-// Expand → ANN → hydrate. Expansion and the term arm are soft deps that
-// degrade; embed/index/hydration failures are search_unavailable.
 async function retrieveCardHits(
   db: D1Database,
   deps: CardSearchDeps,
@@ -1498,7 +1487,6 @@ function cardSearchEnvelope(args: {
   };
 }
 
-// Request pipeline: validate → retrieve → hydrate → shape, each step linear.
 export async function searchCards(
   db: D1Database,
   deps: CardSearchDeps | null,
@@ -1801,7 +1789,6 @@ function amountHkdDec(
   return Dec.of(spend).mul(fxRate).round(2);
 }
 
-// Validation ladder: amount → currency → assumptions → fx conversion → as_of.
 function resolveScoreSpend(
   input: ScoreRequest,
   seed: string | null,
@@ -2163,9 +2150,6 @@ function evalTerm(term: TermRow, ev: TermEval, ctx: ScoreCtx): void {
   (TERM_EVALUATORS[term.kind] ?? evalSettleableTerm)(term, key, ev, ctx);
 }
 
-// Points-family units: spend-per-award units multiply the spend, HKD-per-
-// point units first divide the spend into points. Same dispatch-table
-// posture as TERM_EVALUATORS.
 const POINTS_UNIT_FORMULAS: Record<
   string,
   (amount: Dec, value: number) => Dec
@@ -2175,7 +2159,6 @@ const POINTS_UNIT_FORMULAS: Record<
   hkd_per_point: (amount, value) => amount.div(value),
 };
 
-// rate-kind/unit dispatch.
 function calcBaseRebate(
   rate: RateRow,
   amountHkdDec: Dec,
@@ -2315,7 +2298,6 @@ function scoreEnvelope(args: {
   };
 }
 
-// Scoring pipeline: validate spend, resolve scope, load terms, evaluate each rate.
 export async function scoreCandidates(db: D1Database, input: ScoreRequest) {
   const seed = await seedDate(db);
   const page = applyLimit(input.limit, seed);
