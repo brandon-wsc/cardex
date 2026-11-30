@@ -1,6 +1,8 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
+import type { Db } from "./db.js";
+
 import {
   getCard,
   getTerm,
@@ -162,7 +164,7 @@ export interface SearchDeps {
 
 export function registerReadTools(
   server: McpServer,
-  db: D1Database,
+  db: Db,
   deps: SearchDeps = {},
 ): void {
   const { terms: searchDeps = null, cards: cardDeps = null } = deps;
@@ -311,7 +313,7 @@ export function trackServerTools(
 }
 
 export function buildServer(
-  db: D1Database,
+  db: Db,
   deps: SearchDeps = {},
   usage?: ToolUsage,
 ): McpServer {

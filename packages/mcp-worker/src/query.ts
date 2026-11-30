@@ -1,5 +1,6 @@
 import { ISSUER_ALIASES, NETWORK_ALIASES } from "./aliases";
 import { Dec } from "./decimal";
+import type { Db } from "./db";
 import { ftsRankOrEmpty, fuseRankings } from "./term-fts";
 
 // ADR 0005: illustrative is per-record — a rate or term is verified when
@@ -241,7 +242,7 @@ function fail(
     : { ok: false, provenance: PROVENANCE, seed_as_of: seed, error, detail };
 }
 
-async function seedDate(db: D1Database): Promise<string | null> {
+async function seedDate(db: Db): Promise<string | null> {
   const row = await db
     .prepare("SELECT value FROM meta WHERE key = 'seed_as_of'")
     .first<{ value: string }>();
@@ -311,7 +312,7 @@ function pushMapped<K, V>(map: Map<K, V[]>, key: K, value: V): void {
 }
 
 async function groupRefsByOwner(
-  db: D1Database,
+  db: Db,
   table: "rate_tags" | "rate_terms" | "alias_tags" | "alias_cards" | "term_merchants",
   ownerColumn: string,
   refColumn: string,
@@ -358,7 +359,7 @@ function rateRow(
 }
 
 async function rateRowsWithRefs(
-  db: D1Database,
+  db: Db,
   rows: (RateRow & { card_name: string; issuer: string })[],
 ) {
   const ids = rows.map((row) => row.id);
@@ -459,7 +460,7 @@ function rateWhere(
 }
 
 async function idExists(
-  db: D1Database,
+  db: Db,
   table: "tags" | "cards",
   id: string,
 ): Promise<boolean> {
@@ -471,7 +472,7 @@ async function idExists(
 }
 
 async function runRateLookup(
-  db: D1Database,
+  db: Db,
   scope: RateScope,
   asOf: string,
   seed: string | null,
@@ -518,7 +519,7 @@ async function runRateLookup(
 }
 
 export async function lookupRates(
-  db: D1Database,
+  db: Db,
   input: {
     tag_id?: string;
     card_ids?: string[];
@@ -549,7 +550,7 @@ export async function lookupRates(
 // (ADR 0024). Fees come back regardless of their effective window: the
 // payload is an audit fetch, and no row at all is the explicit
 // "not researched" answer (ADR 0012).
-async function cardBundles(db: D1Database, cards: CardRow[]) {
+async function cardBundles(db: Db, cards: CardRow[]) {
   const jsonIds = JSON.stringify(cards.map((card) => card.id));
   const [rateRes, feeRes] = await db.batch([
     db
@@ -600,7 +601,7 @@ async function cardBundles(db: D1Database, cards: CardRow[]) {
   );
 }
 
-export async function getCard(db: D1Database, id: string) {
+export async function getCard(db: Db, id: string) {
   const seed = await seedDate(db);
   const card = await db
     .prepare("SELECT id, name, issuer, network FROM cards WHERE id = ?")
@@ -617,7 +618,7 @@ export async function getCard(db: D1Database, id: string) {
   };
 }
 
-export async function getTerm(db: D1Database, id: string) {
+export async function getTerm(db: Db, id: string) {
   const seed = await seedDate(db);
   const term = await db.prepare("SELECT * FROM terms WHERE id = ?").bind(id).first<TermRow>();
   if (!term) return fail("not_found", id, seed);
@@ -674,7 +675,7 @@ async function rankedCandidates(
 type HydratedTerm = TermRow & { card_name: string };
 
 async function hydrateTerms(
-  db: D1Database,
+  db: Db,
   order: string[],
   cardId: string | undefined,
   asOf: string,
@@ -719,7 +720,7 @@ function expansionTokens(
 // failed lookup degrades to the raw query with a logged error.
 // The throwing core of expansion — search_terms wraps it as a silent
 // degrade; search_cards catches it itself so it can echo degraded_arms.
-async function expandQuery(db: D1Database, query: string): Promise<string> {
+async function expandQuery(db: Db, query: string): Promise<string> {
   const [glosses, cardAliases, tagAliases] = await db.batch([
     db.prepare("SELECT surface, gloss FROM search_glosses"),
     db.prepare(
@@ -749,7 +750,7 @@ async function expandQuery(db: D1Database, query: string): Promise<string> {
 }
 
 async function expandQueryOrOriginal(
-  db: D1Database,
+  db: Db,
   query: string,
 ): Promise<string> {
   try {
@@ -763,7 +764,7 @@ async function expandQueryOrOriginal(
 }
 
 async function familyIdsOf(
-  db: D1Database,
+  db: Db,
   termIds: string[],
 ): Promise<Map<string, string>> {
   const { results } = await db
@@ -777,7 +778,7 @@ async function familyIdsOf(
 }
 
 async function activeFamilyMembers(
-  db: D1Database,
+  db: Db,
   familyIds: string[],
   asOf: string,
 ): Promise<Map<string, string[]>> {
@@ -803,7 +804,7 @@ async function activeFamilyMembers(
 // its own family. Siblings join back to terms so the request's as_of
 // window stays exact even though membership is the current partition.
 async function groupByClauseFamily(
-  db: D1Database,
+  db: Db,
   surviving: HydratedTerm[],
   asOf: string,
 ): Promise<{
@@ -910,7 +911,7 @@ function aboveThreshold(
 }
 
 async function unknownTermCardPage(
-  db: D1Database,
+  db: Db,
   cardId: string | undefined,
   req: {
     seed: string | null;
@@ -926,7 +927,7 @@ async function unknownTermCardPage(
 }
 
 async function rankTermHits(
-  db: D1Database,
+  db: Db,
   deps: TermSearchDeps,
   query: string,
   limit: number,
@@ -949,7 +950,7 @@ async function rankTermHits(
 }
 
 async function shapeTermPage(
-  db: D1Database,
+  db: Db,
   args: {
     seed: string | null;
     page: LimitApplied;
@@ -1023,7 +1024,7 @@ async function shapeTermPage(
 // The index nominates ids; hydration against D1 decides what survives
 // (ADR 0014).
 async function runTermSearch(
-  db: D1Database,
+  db: Db,
   deps: TermSearchDeps,
   args: {
     seed: string | null;
@@ -1051,7 +1052,7 @@ async function runTermSearch(
 }
 
 export async function searchTerms(
-  db: D1Database,
+  db: Db,
   deps: TermSearchDeps | null,
   input: {
     query?: string;
@@ -1117,7 +1118,7 @@ export interface CardSearchDeps {
 // in-window rate. issuer is alias-resolved exactly as lookup_rates does —
 // index-side text is never trusted for scope.
 function hydrateCardsStmt(
-  db: D1Database,
+  db: Db,
   order: string[],
   scope: {
     issuerParams: string[] | null;
@@ -1159,7 +1160,7 @@ function hydrateCardsStmt(
 // and out-of-window terms silently vanish — dropped_ids tracks only the
 // card arm, so a failed evidence pointer leaves no echo.
 function hydrateEvidenceStmt(
-  db: D1Database,
+  db: Db,
   termOrder: string[],
   asOf: string,
 ): D1PreparedStatement {
@@ -1283,7 +1284,7 @@ async function cardAnnHits(
 }
 
 async function shapeCardPage<E extends Record<string, unknown>>(
-  db: D1Database,
+  db: Db,
   args: {
     envelope: E;
     detail: "cards" | "candidates";
@@ -1317,7 +1318,7 @@ async function shapeCardPage<E extends Record<string, unknown>>(
 }
 
 async function cardRecords(
-  db: D1Database,
+  db: Db,
   cards: CardRow[],
   scoreById: Map<string, number>,
   evidence: Map<string, string[]>,
@@ -1366,7 +1367,7 @@ function cardIssuerScope(input: { issuer?: string }): CardIssuerScope {
 }
 
 async function unknownTagCardPage(
-  db: D1Database,
+  db: Db,
   tagId: string | undefined,
   req: {
     seed: string | null;
@@ -1401,7 +1402,7 @@ interface CardHits {
 }
 
 async function retrieveCardHits(
-  db: D1Database,
+  db: Db,
   deps: CardSearchDeps,
   args: {
     query: string;
@@ -1486,7 +1487,7 @@ function cardSearchEnvelope(args: {
 }
 
 export async function searchCards(
-  db: D1Database,
+  db: Db,
   deps: CardSearchDeps | null,
   input: {
     query?: string;
@@ -1554,7 +1555,7 @@ export async function searchCards(
   });
 }
 
-export async function listTags(db: D1Database, input: { limit?: number } = {}) {
+export async function listTags(db: Db, input: { limit?: number } = {}) {
   const seed = await seedDate(db);
   const page = applyLimit(input.limit, seed);
   if ("ok" in page) return page;
@@ -1573,7 +1574,7 @@ export async function listTags(db: D1Database, input: { limit?: number } = {}) {
   };
 }
 
-async function allAliases(db: D1Database): Promise<AliasRow[]> {
+async function allAliases(db: Db): Promise<AliasRow[]> {
   const { results } = await db.prepare("SELECT text FROM aliases ORDER BY text").all<{
     text: string;
   }>();
@@ -1611,13 +1612,13 @@ function staticAliasHits(query: string): AliasMatch[] {
   return [...rows.values()];
 }
 
-export async function matchingAliases(db: D1Database, query: string): Promise<AliasRow[]> {
+export async function matchingAliases(db: Db, query: string): Promise<AliasRow[]> {
   const aliases = await allAliases(db);
   return aliases.filter((alias) => aliasHits(query, alias.text));
 }
 
 export async function resolveAlias(
-  db: D1Database,
+  db: Db,
   input: { query: string; limit?: number },
 ) {
   const seed = await seedDate(db);
@@ -1824,7 +1825,7 @@ interface ScoreScope {
 }
 
 async function addAliasSpendTagsAndCardScope(
-  db: D1Database,
+  db: Db,
   alias: string,
   spendTags: Set<string>,
   cardScope: Set<string>,
@@ -1841,7 +1842,7 @@ interface UnmappedMerchant extends Failure {
 }
 
 async function resolveScoreScope(
-  db: D1Database,
+  db: Db,
   input: ScoreRequest,
   seed: string | null,
 ): Promise<ScoreScope | Failure> {
@@ -1890,7 +1891,7 @@ async function resolveScoreScope(
 }
 
 async function loadScoreRates(
-  db: D1Database,
+  db: Db,
   tagList: string[],
   cardScope: Set<string>,
   asOf: string,
@@ -1924,7 +1925,7 @@ async function loadScoreRates(
   return { totalRow, results };
 }
 
-async function loadScoreTerms(db: D1Database, rateIds: string[]) {
+async function loadScoreTerms(db: Db, rateIds: string[]) {
   const termIdsByRate = await groupRefsByOwner(db, "rate_terms", "rate_id", "term_id", rateIds);
   const allTermIds = [...new Set([...termIdsByRate.values()].flat())];
   const termsById = new Map<string, TermRow>();
@@ -2296,7 +2297,7 @@ function scoreEnvelope(args: {
   };
 }
 
-export async function scoreCandidates(db: D1Database, input: ScoreRequest) {
+export async function scoreCandidates(db: Db, input: ScoreRequest) {
   const seed = await seedDate(db);
   const page = applyLimit(input.limit, seed);
   if ("ok" in page) return page;
@@ -2363,7 +2364,7 @@ interface ReportInput {
   note?: string;
 }
 
-async function reportQueueFull(db: D1Database): Promise<boolean> {
+async function reportQueueFull(db: Db): Promise<boolean> {
   const recent = await db
     .prepare(`SELECT COUNT(*) AS n FROM reports WHERE reported_at > ?`)
     .bind(new Date(Date.now() - 86_400_000).toISOString())
@@ -2372,7 +2373,7 @@ async function reportQueueFull(db: D1Database): Promise<boolean> {
 }
 
 async function insertReport(
-  db: D1Database,
+  db: Db,
   target: ReportTarget,
   input: ReportInput & { field: string; claimed_value: string },
   seed: string | null,
@@ -2418,7 +2419,7 @@ async function insertReport(
   };
 }
 
-export async function reportIssue(db: D1Database, input: ReportInput) {
+export async function reportIssue(db: Db, input: ReportInput) {
   const seed = await seedDate(db);
   const target = reportTarget(input);
   if (

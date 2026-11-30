@@ -5,6 +5,7 @@
 // runs, CJK bigrams, space-joined — and queries are tokenized the same
 // way and OR'd into a MATCH expression.
 
+import type { Db } from "./db.js";
 import type { DocTerm } from "./term-index-sync.js";
 import {
   TERMS_DOC_SQL,
@@ -138,7 +139,7 @@ export async function rebuildTermsFts(
 }
 
 export async function ftsRank(
-  db: D1Database,
+  db: Db,
   query: string,
   limit: number,
 ): Promise<string[]> {
@@ -158,7 +159,7 @@ export async function ftsRank(
 // The lexical arm is optional by contract: its failure or absence must
 // never break the dense arm it augments (ADR 0018).
 export async function ftsRankOrEmpty(
-  db: D1Database,
+  db: Db,
   query: string,
   limit: number,
 ): Promise<string[]> {
