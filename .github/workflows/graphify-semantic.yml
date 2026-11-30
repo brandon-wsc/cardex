@@ -1,8 +1,8 @@
 name: Graphify semantic
 
-# Weekly + on-demand semantic enrichment of the published graph. This is
-# the ONLY workflow that holds an LLM key — the daily graphify.yml path
-# stays key-free and free.
+# Weekly + on-demand semantic enrichment of the published graph. This
+# workflow holds an LLM key. The push-triggered graphify.yml path stays
+# key-free and free.
 #
 # Cost: extraction is incremental — the manifest gate plus the restored
 # graphify-out/cache mean unchanged files are never re-dispatched to the
