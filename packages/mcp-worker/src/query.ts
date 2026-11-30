@@ -380,7 +380,12 @@ const RATE_COLS =
 // are at least 2 chars) plus the normalized input itself, so a canonical
 // name works even when it is not a known alias. issuer:"a" hits nothing
 // instead of matching every issuer whose name contains the letter.
-function resolveIssuers(query: string): { params: string[]; canonical: string[] } {
+interface IssuerResolution {
+  params: string[];
+  canonical: string[];
+}
+
+function resolveIssuers(query: string): IssuerResolution {
   const params = new Set<string>([query]);
   const canonical = new Set<string>();
   for (const [text, issuer] of Object.entries(ISSUER_ALIASES)) {
@@ -397,13 +402,11 @@ function resolveIssuers(query: string): { params: string[]; canonical: string[] 
 interface RateScope {
   tagId: string | null;
   cardIds: string[] | null;
-  issuer: { params: string[]; canonical: string[] } | null;
+  issuer: IssuerResolution | null;
   issuerEcho: string | null;
 }
 
-function issuerScopeOf(
-  rawIssuer: string | undefined,
-): { params: string[]; canonical: string[] } | null {
+function issuerScopeOf(rawIssuer: string | undefined): IssuerResolution | null {
   const query = rawIssuer === undefined ? null : normalizeText(rawIssuer);
   return query ? resolveIssuers(query) : null;
 }
@@ -459,12 +462,16 @@ function rateWhere(
   return { whereSql: `WHERE ${where.join(" AND ")}`, params };
 }
 
-async function tagExists(db: D1Database, tagId: string): Promise<boolean> {
-  const tag = await db
-    .prepare("SELECT id FROM tags WHERE id = ?")
-    .bind(tagId)
+async function idExists(
+  db: D1Database,
+  table: "tags" | "cards",
+  id: string,
+): Promise<boolean> {
+  const row = await db
+    .prepare(`SELECT id FROM ${table} WHERE id = ?`)
+    .bind(id)
     .first();
-  return tag !== null;
+  return row !== null;
 }
 
 async function runRateLookup(
@@ -475,7 +482,7 @@ async function runRateLookup(
   page: LimitApplied,
 ) {
   const filters = rateFilters(scope, asOf);
-  if (scope.tagId !== null && !(await tagExists(db, scope.tagId))) {
+  if (scope.tagId !== null && !(await idExists(db, "tags", scope.tagId))) {
     return {
       ok: true as const,
       provenance: provenanceFor([]),
@@ -646,6 +653,11 @@ export interface TermSearchDeps {
 // topK 100 is Vectorize's max without values/metadata; over-fetching versus
 // limit buys room for the ids hydration will drop.
 const SEARCH_TOPK_CAP = 100;
+
+function searchTopK(limit: number): number {
+  // eslint-disable-next-line cardex/money-math -- topK is a result count, not a money value
+  return Math.min(Math.max(limit * 4, 32), SEARCH_TOPK_CAP);
+}
 
 async function rankedCandidates(
   deps: TermSearchDeps,
@@ -913,11 +925,7 @@ async function unknownTermCardPage(
   },
 ) {
   if (cardId === undefined) return null;
-  const card = await db
-    .prepare("SELECT id FROM cards WHERE id = ?")
-    .bind(cardId)
-    .first();
-  if (card) return null;
+  if (await idExists(db, "cards", cardId)) return null;
   return emptyTermPage(req.seed, req.page, req.query, req.detail, cardId, req.asOf);
 }
 
@@ -930,8 +938,7 @@ async function rankTermHits(
 ) {
   const expanded = await expandQueryOrOriginal(db, query);
   try {
-    // eslint-disable-next-line cardex/money-math -- topK is a result count, not a money value
-    const topK = Math.min(Math.max(limit * 4, 32), SEARCH_TOPK_CAP);
+    const topK = searchTopK(limit);
     const [dense, ftsOrder] = await Promise.all([
       rankedCandidates(deps, expanded, topK),
       ftsRankOrEmpty(db, expanded, topK),
@@ -1019,7 +1026,7 @@ async function shapeTermPage(
 
 // The index nominates ids; hydration against D1 decides what survives
 // (ADR 0024).
-async function termSearchTail(
+async function runTermSearch(
   db: D1Database,
   deps: TermSearchDeps,
   args: {
@@ -1079,7 +1086,7 @@ export async function searchTerms(
     asOf: pre.asOf,
   });
   if (unknownCard) return unknownCard;
-  return termSearchTail(db, deps, {
+  return runTermSearch(db, deps, {
     seed,
     page: pre.page,
     query: params.query,
@@ -1376,11 +1383,7 @@ async function unknownTagCardPage(
   },
 ) {
   if (tagId === undefined) return null;
-  const tag = await db
-    .prepare("SELECT id FROM tags WHERE id = ?")
-    .bind(tagId)
-    .first();
-  if (tag) return null;
+  if (await idExists(db, "tags", tagId)) return null;
   return emptyCardPage(
     req.seed,
     req.page,
@@ -1428,8 +1431,7 @@ async function retrieveCardHits(
 
   let ann: CardAnnResult;
   try {
-    // eslint-disable-next-line cardex/money-math -- topK is a result count, not a money value
-    const topK = Math.min(Math.max(limit * 4, 32), SEARCH_TOPK_CAP);
+    const topK = searchTopK(limit);
     ann = await cardAnnHits(deps, expanded, topK);
   } catch {
     return fail("search_unavailable", "embed or index query failed", seed);
