@@ -64,7 +64,7 @@ The skill is what teaches your assistant to connect, which tool to reach for, an
 
 - **From the site** — [`https://cardex.brandonhk.com/skill.md`](https://cardex.brandonhk.com/skill.md), built from [`skills/cardex/SKILL.md`](skills/cardex/SKILL.md).
 - **From this repo** — copy [`skills/cardex/`](skills/cardex/) into your agent's skills directory.
-- **From a GitHub Release** — packaged skill: [`v0.3.1`](https://github.com/brandon-wsc/cardex/releases/latest).
+- **From a GitHub Release** — download the packaged skill from the [latest release](https://github.com/brandon-wsc/cardex/releases/latest).
 - **No skill support?** Connect any MCP client to the endpoint directly — `POST https://cardex.brandonhk.com/mcp`, streamable HTTP, no auth:
 
 ```json
