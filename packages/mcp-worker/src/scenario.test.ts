@@ -8,23 +8,17 @@ import { resolveAlias, scoreCandidates } from "./query";
 // fixture is frozen, so the spec pins the exact candidate set, the
 // calculated amounts, and each row's unknown_exclusions — a seed edit
 // that shifts a real answer fails loudly here instead of drifting.
-const tenv = env as unknown as {
-  DB: D1Database;
-  TEST_MIGRATIONS: D1Migration[];
-  SEED_SQL: string;
-};
-
 beforeEach(async () => {
-  await applyD1Migrations(tenv.DB, tenv.TEST_MIGRATIONS);
-  const statements = tenv.SEED_SQL.split(";")
+  await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+  const statements = env.SEED_SQL.split(";")
     .map((s) => s.trim())
     .filter(Boolean);
-  await tenv.DB.batch(statements.map((sql) => tenv.DB.prepare(sql)));
+  await env.DB.batch(statements.map((sql) => env.DB.prepare(sql)));
 });
 
 describe("golden scenario — G2 eyewear spend", () => {
   it("resolves the eyewear merchant alias to the category tag", async () => {
-    const res = await resolveAlias(tenv.DB, { query: "even realities" });
+    const res = await resolveAlias(env.DB, { query: "even realities" });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     const hit = res.matches.find((m) => m.text === "even realities");
@@ -32,12 +26,12 @@ describe("golden scenario — G2 eyewear spend", () => {
 
     // Coverage gap must fail loudly: an unknown merchant resolves to an
     // explicit empty list, never a silently dropped filter.
-    const miss = await resolveAlias(tenv.DB, { query: "sunglass hut" });
+    const miss = await resolveAlias(env.DB, { query: "sunglass hut" });
     expect(miss.ok && miss.matches).toEqual([]);
   });
 
   it("scores the in-store variant at HK$4,700", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 4700,
       alias: "even realities",
       tag_ids: ["in_store"],
@@ -67,7 +61,7 @@ describe("golden scenario — G2 eyewear spend", () => {
   });
 
   it("leaves the whitelist term unknown when merchant is absent or misses", async () => {
-    const absent = await scoreCandidates(tenv.DB, {
+    const absent = await scoreCandidates(env.DB, {
       amount_hkd: 4700,
       alias: "even realities",
       tag_ids: ["in_store"],
@@ -81,7 +75,7 @@ describe("golden scenario — G2 eyewear spend", () => {
     expect(absent.ok).toBe(true);
 
     // A miss proves nothing: the term stays unknown either way.
-    const miss = await scoreCandidates(tenv.DB, {
+    const miss = await scoreCandidates(env.DB, {
       amount_hkd: 4700,
       alias: "even realities",
       tag_ids: ["in_store"],
@@ -97,7 +91,7 @@ describe("golden scenario — G2 eyewear spend", () => {
   });
 
   it("scores the online variant at HK$4,700", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 4700,
       alias: "even realities",
       tag_ids: ["online"],

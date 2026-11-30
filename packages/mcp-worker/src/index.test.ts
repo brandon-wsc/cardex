@@ -7,22 +7,16 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { D1Migration } from "@cloudflare/vitest-plugin";
 import worker from "./index";
 
-const tenv = env as unknown as {
-  DB: D1Database;
-  TEST_MIGRATIONS: D1Migration[];
-  SEED_SQL: string;
-};
-
 beforeEach(async () => {
-  await applyD1Migrations(tenv.DB, tenv.TEST_MIGRATIONS);
-  const statements = tenv.SEED_SQL.split(";")
+  await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+  const statements = env.SEED_SQL.split(";")
     .map((s) => s.trim())
     .filter(Boolean);
-  await tenv.DB.batch(statements.map((sql) => tenv.DB.prepare(sql)));
+  await env.DB.batch(statements.map((sql) => env.DB.prepare(sql)));
 });
 
 const baseEnv = {
-  DB: tenv.DB,
+  DB: env.DB,
   MAINTAINER_TOKEN: "test-token",
   ADMIN_EMAIL: "owner@example.com",
   DEV_ADMIN_EMAIL: "owner@example.com",

@@ -8,24 +8,18 @@ import { buildServer } from "./server";
 // A mistyped key (tag instead of tag_id, cards instead of card_ids) must
 // surface as an InvalidParams error — never silently strip to a filter-less
 // call, which used to dump the whole catalog.
-const tenv = env as unknown as {
-  DB: D1Database;
-  TEST_MIGRATIONS: D1Migration[];
-  SEED_SQL: string;
-};
-
 beforeEach(async () => {
-  await applyD1Migrations(tenv.DB, tenv.TEST_MIGRATIONS);
-  const statements = tenv.SEED_SQL.split(";")
+  await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+  const statements = env.SEED_SQL.split(";")
     .map((s) => s.trim())
     .filter(Boolean);
-  await tenv.DB.batch(statements.map((sql) => tenv.DB.prepare(sql)));
+  await env.DB.batch(statements.map((sql) => env.DB.prepare(sql)));
 });
 
 async function connect() {
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
-  const server = buildServer(tenv.DB);
+  const server = buildServer(env.DB);
   await server.connect(serverTransport);
   const client = new Client({ name: "cardex-test", version: "0.0.0" });
   await client.connect(clientTransport);

@@ -25,18 +25,12 @@ import {
 // arg key names but never values, and no direct person identifiers. The
 // canary spec is the privacy gate: free-text input must never reach a
 // data point.
-const tenv = env as unknown as {
-  DB: D1Database;
-  TEST_MIGRATIONS: D1Migration[];
-  SEED_SQL: string;
-};
-
 beforeEach(async () => {
-  await applyD1Migrations(tenv.DB, tenv.TEST_MIGRATIONS);
-  const statements = tenv.SEED_SQL.split(";")
+  await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+  const statements = env.SEED_SQL.split(";")
     .map((s) => s.trim())
     .filter(Boolean);
-  await tenv.DB.batch(statements.map((sql) => tenv.DB.prepare(sql)));
+  await env.DB.batch(statements.map((sql) => env.DB.prepare(sql)));
 });
 
 function fakeSink() {
@@ -48,7 +42,7 @@ function fakeSink() {
 }
 
 const baseEnv = {
-  DB: tenv.DB,
+  DB: env.DB,
   MAINTAINER_TOKEN: "test-token",
   ADMIN_EMAIL: "owner@example.com",
   DEV_ADMIN_EMAIL: "owner@example.com",
@@ -493,7 +487,7 @@ describe("tool-level tracking", () => {
   ) {
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
-    const server = buildServer(tenv.DB, { terms: searchDeps }, usage);
+    const server = buildServer(env.DB, { terms: searchDeps }, usage);
     await server.connect(serverTransport);
     const client = new Client({ name: "cardex-test", version: "0" });
     await client.connect(clientTransport);
@@ -509,7 +503,7 @@ describe("tool-level tracking", () => {
     const { points, sink } = fakeSink();
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
-    const server = buildServer(tenv.DB, {}, {
+    const server = buildServer(env.DB, {}, {
       sink,
       surface: "mcp",
       reqId: "req-test",

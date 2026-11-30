@@ -21,18 +21,12 @@ import {
 import type { TermSearchDeps } from "./query";
 
 // Specs are sourced from PRD §4–§6: one table row, one test.
-const tenv = env as unknown as {
-  DB: D1Database;
-  TEST_MIGRATIONS: D1Migration[];
-  SEED_SQL: string;
-};
-
 beforeEach(async () => {
-  await applyD1Migrations(tenv.DB, tenv.TEST_MIGRATIONS);
-  const statements = tenv.SEED_SQL.split(";")
+  await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+  const statements = env.SEED_SQL.split(";")
     .map((s) => s.trim())
     .filter(Boolean);
-  await tenv.DB.batch(statements.map((sql) => tenv.DB.prepare(sql)));
+  await env.DB.batch(statements.map((sql) => env.DB.prepare(sql)));
 });
 
 // JS re-implementation of the aliasHits rule in query.ts — the property
@@ -49,7 +43,7 @@ const aliasContain = (q: string, a: string) => {
 
 describe("lookup_rates", () => {
   it("returns matching rates for a tag", async () => {
-    const res = await lookupRates(tenv.DB, { tag_id: "dining", limit: 100 });
+    const res = await lookupRates(env.DB, { tag_id: "dining", limit: 100 });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     const ids = res.records.map((r) => r.rate_id);
@@ -59,14 +53,14 @@ describe("lookup_rates", () => {
   });
 
   it("ANDs tag, card and issuer filters", async () => {
-    const byCard = await lookupRates(tenv.DB, {
+    const byCard = await lookupRates(env.DB, {
       tag_id: "dining",
       card_ids: ["card_hsbc_red"],
     });
     expect(byCard.ok && byCard.records).toHaveLength(1);
     if (byCard.ok) expect(byCard.records[0].rate_id).toBe("rate_hsbc_dining");
 
-    const byIssuer = await lookupRates(tenv.DB, {
+    const byIssuer = await lookupRates(env.DB, {
       tag_id: "dining",
       issuer: "hsbc",
     });
@@ -79,7 +73,7 @@ describe("lookup_rates", () => {
   });
 
   it("returns an empty page with unknown_tag_id for an unknown tag", async () => {
-    const res = await lookupRates(tenv.DB, { tag_id: "nope" });
+    const res = await lookupRates(env.DB, { tag_id: "nope" });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.records).toEqual([]);
@@ -88,7 +82,7 @@ describe("lookup_rates", () => {
   });
 
   it("defaults limit to 5 and echoes no limit_requested", async () => {
-    const res = await lookupRates(tenv.DB, { tag_id: "dining" });
+    const res = await lookupRates(env.DB, { tag_id: "dining" });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.limit).toBe(5);
@@ -97,7 +91,7 @@ describe("lookup_rates", () => {
   });
 
   it("clamps limit above 100 and echoes limit_requested", async () => {
-    const res = await lookupRates(tenv.DB, { tag_id: "dining", limit: 200 });
+    const res = await lookupRates(env.DB, { tag_id: "dining", limit: 200 });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.limit).toBe(100);
@@ -107,15 +101,15 @@ describe("lookup_rates", () => {
 
   it("rejects a non-integer or sub-1 limit with invalid_limit", async () => {
     for (const limit of [0, -3, 1.5]) {
-      const res = await lookupRates(tenv.DB, { limit });
+      const res = await lookupRates(env.DB, { limit });
       expect(res.ok).toBe(false);
       if (!res.ok) expect(res.error).toBe("invalid_limit");
     }
   });
 
   it("reports total as the pre-limit count", async () => {
-    const res = await lookupRates(tenv.DB, { tag_id: "dining", limit: 1 });
-    const full = await lookupRates(tenv.DB, { tag_id: "dining", limit: 100 });
+    const res = await lookupRates(env.DB, { tag_id: "dining", limit: 1 });
+    const full = await lookupRates(env.DB, { tag_id: "dining", limit: 100 });
     expect(res.ok && full.ok).toBe(true);
     if (!res.ok || !full.ok) return;
     expect(res.records).toHaveLength(1);
@@ -128,7 +122,7 @@ describe("lookup_rates", () => {
       "card_hsbc_red",
       ...Array.from({ length: 150 }, (_, i) => `card_pad_${i}`),
     ];
-    const res = await lookupRates(tenv.DB, { card_ids: cardIds, limit: 100 });
+    const res = await lookupRates(env.DB, { card_ids: cardIds, limit: 100 });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.records.length).toBeGreaterThan(0);
@@ -138,7 +132,7 @@ describe("lookup_rates", () => {
 
 describe("get_card", () => {
   it("returns a card with its rates and cited term ids", async () => {
-    const res = await getCard(tenv.DB, "card_hsbc_red");
+    const res = await getCard(env.DB, "card_hsbc_red");
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.card.name).toBe("HSBC Red Credit Card");
@@ -152,13 +146,13 @@ describe("get_card", () => {
   });
 
   it("returns not_found for an unknown id", async () => {
-    const res = await getCard(tenv.DB, "card_nope");
+    const res = await getCard(env.DB, "card_nope");
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.error).toBe("not_found");
   });
 
   it("returns the card's fee records inline with per-record provenance", async () => {
-    const res = await getCard(tenv.DB, "card_hsbc_red");
+    const res = await getCard(env.DB, "card_hsbc_red");
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.fees.map((f) => f.id)).toEqual(["fee_hsbc_red_annual"]);
@@ -171,7 +165,7 @@ describe("get_card", () => {
   });
 
   it("verifies a fee on its own source_url, not the waiver citation", async () => {
-    const res = await getCard(tenv.DB, "card_dbs");
+    const res = await getCard(env.DB, "card_dbs");
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     // A community waiver citation does not verify the fee itself.
@@ -183,7 +177,7 @@ describe("get_card", () => {
   });
 
   it("marks a cited fee verified and lifts the payload to mixed-seed", async () => {
-    const res = await getCard(tenv.DB, "card_scb_simply");
+    const res = await getCard(env.DB, "card_scb_simply");
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     const fee = res.fees.find((f) => f.id === "fee_scb_simply_annual");
@@ -194,7 +188,7 @@ describe("get_card", () => {
   });
 
   it("returns an empty fees list for a card with no fee rows", async () => {
-    const res = await getCard(tenv.DB, "card_aeon");
+    const res = await getCard(env.DB, "card_aeon");
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.fees).toEqual([]);
@@ -202,7 +196,7 @@ describe("get_card", () => {
   });
 
   it("returns all fee rows ordered by id, including out-of-window rows", async () => {
-    const res = await getCard(tenv.DB, "card_boc_sogo");
+    const res = await getCard(env.DB, "card_boc_sogo");
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     // The fixture inserts the 2026 row before the 2025 row — the payload sorts.
@@ -225,16 +219,16 @@ describe("get_card", () => {
       );
       tagRows.push(`('rate_bulk_${i}', 'dining')`);
     }
-    await tenv.DB.batch([
-      tenv.DB.prepare(
+    await env.DB.batch([
+      env.DB.prepare(
         "INSERT INTO rates (id, card_id, kind, value, unit, source_url, " +
           `last_verified_at, effective_from, effective_to) VALUES ${rateRows.join(",")}`,
       ),
-      tenv.DB.prepare(
+      env.DB.prepare(
         `INSERT INTO rate_tags (rate_id, tag_id) VALUES ${tagRows.join(",")}`,
       ),
     ]);
-    const res = await getCard(tenv.DB, "card_hsbc_red");
+    const res = await getCard(env.DB, "card_hsbc_red");
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.rates).toHaveLength(112);
@@ -246,7 +240,7 @@ describe("get_card", () => {
 
 describe("get_term", () => {
   it("returns the term", async () => {
-    const res = await getTerm(tenv.DB, "term_hsbc_dining_cap");
+    const res = await getTerm(env.DB, "term_hsbc_dining_cap");
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.term.kind).toBe("cap");
@@ -255,7 +249,7 @@ describe("get_term", () => {
   });
 
   it("returns not_found for an unknown id", async () => {
-    const res = await getTerm(tenv.DB, "term_nope");
+    const res = await getTerm(env.DB, "term_nope");
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.error).toBe("not_found");
   });
@@ -276,7 +270,7 @@ describe("search_terms", () => {
 
   it("hydrates vector-ranked candidates from D1 in rank order", async () => {
     const res = await searchTerms(
-      tenv.DB,
+      env.DB,
       denseDeps([
         { id: "term_citi_super_cap", score: 0.9 },
         { id: "term_hsbc_dining_cap", score: 0.8 },
@@ -300,7 +294,7 @@ describe("search_terms", () => {
 
   it("drops candidates below min_similarity before hydration", async () => {
     const res = await searchTerms(
-      tenv.DB,
+      env.DB,
       denseDeps([
         { id: "term_citi_super_cap", score: 0.9 },
         { id: "term_hsbc_dining_cap", score: 0.4 },
@@ -327,10 +321,10 @@ describe("search_terms", () => {
       rows.push(`('${id}', 'card_hsbc_red', 'cap', 'bulk term ${i}')`);
       hits.push({ id, score: 0.9 - i * 0.001 });
     }
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       `INSERT INTO terms (id, card_id, kind, text) VALUES ${rows.join(",")}`,
     ).run();
-    const res = await searchTerms(tenv.DB, denseDeps(hits), {
+    const res = await searchTerms(env.DB, denseDeps(hits), {
       query: "zzznomatch",
       detail: "candidates",
       limit: 100,
@@ -344,7 +338,7 @@ describe("search_terms", () => {
 
   it("rejects an out-of-range min_similarity with invalid_query", async () => {
     for (const min_similarity of [-0.1, 1.5]) {
-      const res = await searchTerms(tenv.DB, denseDeps([]), {
+      const res = await searchTerms(env.DB, denseDeps([]), {
         query: "cap",
         min_similarity,
       });
@@ -355,7 +349,7 @@ describe("search_terms", () => {
 
   it("drops candidates that fail D1 revalidation and echoes dropped_ids", async () => {
     const res = await searchTerms(
-      tenv.DB,
+      env.DB,
       denseDeps([
         { id: "term_citi_expired_cap", score: 0.95 },
         { id: "term_ghost", score: 0.9 },
@@ -372,7 +366,7 @@ describe("search_terms", () => {
 
   it("returns compact candidate pointers with detail candidates", async () => {
     const res = await searchTerms(
-      tenv.DB,
+      env.DB,
       denseDeps([{ id: "term_hsbc_register", score: 0.88 }]),
       { query: "要唔要事先登記", detail: "candidates", as_of: "2026-11-01" },
     );
@@ -391,7 +385,7 @@ describe("search_terms", () => {
 
   it("scopes candidates to card_id at hydration, dropping other cards' ids", async () => {
     const res = await searchTerms(
-      tenv.DB,
+      env.DB,
       denseDeps([
         { id: "term_citi_super_cap", score: 0.9 },
         { id: "term_hsbc_dining_cap", score: 0.85 },
@@ -406,7 +400,7 @@ describe("search_terms", () => {
 
   it("returns an empty page with unknown_card_id for an unknown card", async () => {
     const res = await searchTerms(
-      tenv.DB,
+      env.DB,
       denseDeps([{ id: "term_hsbc_dining_cap", score: 0.9 }]),
       { query: "cap", card_id: "card_nope", as_of: "2026-11-01" },
     );
@@ -420,14 +414,14 @@ describe("search_terms", () => {
 
   it("rejects an empty query with invalid_query", async () => {
     for (const query of ["", "   "]) {
-      const res = await searchTerms(tenv.DB, denseDeps([]), { query });
+      const res = await searchTerms(env.DB, denseDeps([]), { query });
       expect(res.ok).toBe(false);
       if (!res.ok) expect(res.error).toBe("invalid_query");
     }
   });
 
   it("fails search_unavailable when retrieval is unconfigured or errors", async () => {
-    const unconfigured = await searchTerms(tenv.DB, null, {
+    const unconfigured = await searchTerms(env.DB, null, {
       query: "cap",
     });
     expect(unconfigured.ok).toBe(false);
@@ -436,7 +430,7 @@ describe("search_terms", () => {
     }
 
     const brokenEmbed = await searchTerms(
-      tenv.DB,
+      env.DB,
       denseDeps([], {
         embed: () => Promise.reject(new Error("ai down")),
       }),
@@ -448,7 +442,7 @@ describe("search_terms", () => {
     }
 
     const brokenIndex = await searchTerms(
-      tenv.DB,
+      env.DB,
       denseDeps([], {
         queryIndex: () => Promise.reject(new Error("index down")),
       }),
@@ -461,10 +455,10 @@ describe("search_terms", () => {
   });
 
   it("fails search_unavailable when hydration errors, like search_cards", async () => {
-    await tenv.DB.exec("ALTER TABLE terms RENAME TO terms_away");
+    await env.DB.exec("ALTER TABLE terms RENAME TO terms_away");
     try {
       const res = await searchTerms(
-        tenv.DB,
+        env.DB,
         denseDeps([{ id: "term_hsbc_octopus", score: 0.8 }]),
         { query: "octopus", as_of: "2026-11-01" },
       );
@@ -473,14 +467,14 @@ describe("search_terms", () => {
         expect(res.error).toBe("search_unavailable");
       }
     } finally {
-      await tenv.DB.exec("ALTER TABLE terms_away RENAME TO terms");
+      await env.DB.exec("ALTER TABLE terms_away RENAME TO terms");
     }
   });
 
   it("fuses a lexical-only candidate the vector arm missed", async () => {
-    await rebuildTermsFts(tenv.DB);
+    await rebuildTermsFts(env.DB);
     const res = await searchTerms(
-      tenv.DB,
+      env.DB,
       denseDeps([
         { id: "term_citi_super_cap", score: 0.9 },
         { id: "term_dbs_quota", score: 0.8 },
@@ -497,9 +491,9 @@ describe("search_terms", () => {
   });
 
   it("lifts a term above denser-only ids when the lexical arm ranks it", async () => {
-    await rebuildTermsFts(tenv.DB);
+    await rebuildTermsFts(env.DB);
     const res = await searchTerms(
-      tenv.DB,
+      env.DB,
       denseDeps([
         { id: "term_hsbc_dining_cap", score: 0.9 },
         { id: "term_hsbc_merchant_list", score: 0.85 },
@@ -517,9 +511,9 @@ describe("search_terms", () => {
   });
 
   it("drops lexical-only candidates when min_similarity is set", async () => {
-    await rebuildTermsFts(tenv.DB);
+    await rebuildTermsFts(env.DB);
     const res = await searchTerms(
-      tenv.DB,
+      env.DB,
       denseDeps([
         { id: "term_citi_super_cap", score: 0.9 },
         { id: "term_hsbc_octopus", score: 0.8 },
@@ -540,10 +534,10 @@ describe("search_terms", () => {
   });
 
   it("answers from the dense arm alone when the FTS table is missing", async () => {
-    await tenv.DB.exec("DROP TABLE terms_fts");
+    await env.DB.exec("DROP TABLE terms_fts");
     try {
       const res = await searchTerms(
-        tenv.DB,
+        env.DB,
         denseDeps([{ id: "term_hsbc_octopus", score: 0.8 }]),
         { query: "octopus", as_of: "2026-11-01" },
       );
@@ -551,7 +545,7 @@ describe("search_terms", () => {
       if (!res.ok || !("records" in res)) return;
       expect(res.records.map((r) => r.id)).toEqual(["term_hsbc_octopus"]);
     } finally {
-      await tenv.DB.exec(
+      await env.DB.exec(
         "CREATE VIRTUAL TABLE terms_fts USING fts5 " +
           "(term_id UNINDEXED, doc, tokenize = 'unicode61')",
       );
@@ -571,7 +565,7 @@ describe("search_terms", () => {
       ccy_scope?: string | null;
     } = {},
   ) =>
-    tenv.DB.prepare(
+    env.DB.prepare(
       "INSERT INTO terms (id, card_id, kind, text, source_url, " +
         "last_verified_at, effective_from, effective_to, cap_hkd, " +
         "threshold_hkd, period, ccy_scope) VALUES " +
@@ -592,7 +586,7 @@ describe("search_terms", () => {
       .run();
 
   const rebuildFamilies = () =>
-    rebuildClauseFamilies(tenv.DB, "2026-11-01");
+    rebuildClauseFamilies(env.DB, "2026-11-01");
 
   const seedClauseFamily = async () => {
     await insertFamilyTerm("term_fam_alpha", "card_hsbc_red",
@@ -609,7 +603,7 @@ describe("search_terms", () => {
   it("returns one representative per clause family", async () => {
     await seedClauseFamily();
     const res = await searchTerms(
-      tenv.DB,
+      env.DB,
       denseDeps([
         { id: "term_fam_beta", score: 0.9 },
         { id: "term_fam_alpha", score: 0.85 },
@@ -634,7 +628,7 @@ describe("search_terms", () => {
   it("lists corpus-wide active family members as sibling_term_ids", async () => {
     await seedClauseFamily();
     const res = await searchTerms(
-      tenv.DB,
+      env.DB,
       denseDeps([{ id: "term_fam_alpha", score: 0.9 }]),
       { query: "cross-border fee", detail: "candidates", as_of: "2026-11-01" },
     );
@@ -649,7 +643,7 @@ describe("search_terms", () => {
   it("keeps sibling_term_ids corpus-wide under a card_id scope", async () => {
     await seedClauseFamily();
     const res = await searchTerms(
-      tenv.DB,
+      env.DB,
       denseDeps([
         { id: "term_fam_alpha", score: 0.9 },
         { id: "term_fam_beta", score: 0.8 },
@@ -676,7 +670,7 @@ describe("search_terms", () => {
       "A 1% cross-border fee applies to HKD spend outside Hong Kong.");
     await rebuildFamilies();
     const res = await searchTerms(
-      tenv.DB,
+      env.DB,
       denseDeps([
         { id: "term_fam_beta", score: 0.9 },
         { id: "term_fam_alpha", score: 0.85 },
@@ -697,7 +691,7 @@ describe("search_terms", () => {
       "Cross-border fee of 2% on HKD spend outside Hong Kong.");
     await rebuildFamilies();
     const res = await searchTerms(
-      tenv.DB,
+      env.DB,
       denseDeps([
         { id: "term_fam_alpha", score: 0.9 },
         { id: "term_fam_delta", score: 0.85 },
@@ -724,7 +718,7 @@ describe("search_terms", () => {
       false, { kind: "cap", cap_hkd: 300, period: "calendar_month" });
     await rebuildFamilies();
     const res = await searchTerms(
-      tenv.DB,
+      env.DB,
       denseDeps([
         { id: "term_fam_alpha", score: 0.9 },
         { id: "term_fam_delta", score: 0.85 },
@@ -749,7 +743,7 @@ describe("search_terms", () => {
       "A 1% cross-border fee applies to HKD spend outside Hong Kong.");
     await rebuildFamilies();
     const res = await searchTerms(
-      tenv.DB,
+      env.DB,
       denseDeps([
         { id: "term_fam_alpha", score: 0.9 },
         { id: "term_fam_delta", score: 0.85 },
@@ -773,7 +767,7 @@ describe("search_terms", () => {
     await insertFamilyTerm("term_fam_beta", "card_citi_cash",
       "A 1% cross-border fee applies to HKD spend outside Hong Kong.");
     const res = await searchTerms(
-      tenv.DB,
+      env.DB,
       denseDeps([
         { id: "term_fam_alpha", score: 0.9 },
         { id: "term_fam_beta", score: 0.85 },
@@ -796,18 +790,18 @@ describe("search_terms", () => {
       "Cross-border fee of 1% on HKD spend outside Hong Kong.");
     await insertFamilyTerm("term_fam_delta", "card_citi_cash",
       "Cross-border fee of 2% on HKD spend outside Hong Kong.");
-    await tenv.DB.batch([
-      tenv.DB.prepare(
+    await env.DB.batch([
+      env.DB.prepare(
         "INSERT INTO clause_family (term_id, family_id) " +
           "VALUES ('term_fam_alpha', 'term_fam_alpha')",
       ),
-      tenv.DB.prepare(
+      env.DB.prepare(
         "INSERT INTO clause_family (term_id, family_id) " +
           "VALUES ('term_fam_delta', 'term_fam_alpha')",
       ),
     ]);
     const res = await searchTerms(
-      tenv.DB,
+      env.DB,
       denseDeps([
         { id: "term_fam_delta", score: 0.9 },
         { id: "term_fam_alpha", score: 0.85 },
@@ -823,7 +817,7 @@ describe("search_terms", () => {
 
   it("rebuildClauseFamilies maps active terms to their family root", async () => {
     await seedClauseFamily();
-    const { results } = await tenv.DB
+    const { results } = await env.DB
       .prepare(
         "SELECT term_id, family_id FROM clause_family " +
           "WHERE term_id LIKE 'term_fam_%' ORDER BY term_id",
@@ -838,14 +832,14 @@ describe("search_terms", () => {
 
   it("rebuildClauseFamilies drops a term that expired since the last rebuild", async () => {
     await seedClauseFamily();
-    await tenv.DB
+    await env.DB
       .prepare(
         "UPDATE terms SET effective_to = '2026-06-30' " +
           "WHERE id = 'term_fam_gamma'",
       )
       .run();
     await rebuildFamilies();
-    const { results } = await tenv.DB
+    const { results } = await env.DB
       .prepare(
         "SELECT term_id, family_id FROM clause_family " +
           "WHERE term_id LIKE 'term_fam_%' ORDER BY term_id",
@@ -858,7 +852,7 @@ describe("search_terms", () => {
 
   it("honors limit over family representatives and reports the pre-limit family total", async () => {
     const res = await searchTerms(
-      tenv.DB,
+      env.DB,
       denseDeps([
         { id: "term_hsbc_dining_cap", score: 0.9 },
         { id: "term_hsbc_octopus", score: 0.8 },
@@ -874,7 +868,7 @@ describe("search_terms", () => {
 
   it("groups hydrated survivors in fused order — no post-hydration reorder stage", async () => {
     const res = await searchTerms(
-      tenv.DB,
+      env.DB,
       denseDeps([
         { id: "term_citi_super_cap", score: 0.9 },
         { id: "term_hsbc_dining_cap", score: 0.8 },
@@ -893,7 +887,7 @@ describe("search_terms", () => {
 
   it("drops stale pointers at hydration before clause-family grouping", async () => {
     const res = await searchTerms(
-      tenv.DB,
+      env.DB,
       denseDeps([
         { id: "term_ghost", score: 0.95 },
         { id: "term_hsbc_octopus", score: 0.9 },
@@ -911,12 +905,12 @@ describe("search_terms", () => {
   });
 
   it("bridges a Cantonese-only query to English term text via curated glosses", async () => {
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "INSERT INTO search_glosses (surface, gloss) " +
         "VALUES ('登記', 'register registration')",
     ).run();
-    await rebuildTermsFts(tenv.DB);
-    const res = await searchTerms(tenv.DB, denseDeps([]), {
+    await rebuildTermsFts(env.DB);
+    const res = await searchTerms(env.DB, denseDeps([]), {
       query: "要唔要事先登記先有回贈",
       as_of: "2026-11-01",
     });
@@ -928,12 +922,12 @@ describe("search_terms", () => {
   });
 
   it("appends gloss tokens to the embedded query text", async () => {
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "INSERT INTO search_glosses (surface, gloss) " +
         "VALUES ('登記', 'register registration')",
     ).run();
     const embed = vi.fn((_texts: string[]) => Promise.resolve([[0.5, 0.5]]));
-    await searchTerms(tenv.DB, denseDeps([], { embed }), {
+    await searchTerms(env.DB, denseDeps([], { embed }), {
       query: "要唔要事先登記",
       as_of: "2026-11-01",
     });
@@ -945,7 +939,7 @@ describe("search_terms", () => {
 
   it("expands the query from existing card and tag aliases", async () => {
     const embed = vi.fn((_texts: string[]) => Promise.resolve([[0.5, 0.5]]));
-    await searchTerms(tenv.DB, denseDeps([], { embed }), {
+    await searchTerms(env.DB, denseDeps([], { embed }), {
       query: "滙豐Red 淘寶",
       as_of: "2026-11-01",
     });
@@ -956,17 +950,17 @@ describe("search_terms", () => {
 
   it("leaves the embedded query alone when no curated surface matches", async () => {
     const embed = vi.fn(() => Promise.resolve([[0.5, 0.5]]));
-    await searchTerms(tenv.DB, denseDeps([], { embed }), { query: "cap" });
+    await searchTerms(env.DB, denseDeps([], { embed }), { query: "cap" });
     expect(embed).toHaveBeenCalledWith(["cap"]);
   });
 
   it("degrades to the raw query with a logged error when the gloss lookup fails", async () => {
-    await tenv.DB.exec("DROP TABLE search_glosses");
+    await env.DB.exec("DROP TABLE search_glosses");
     try {
       const embed = vi.fn(() => Promise.resolve([[0.5, 0.5]]));
       const spy = vi.spyOn(console, "error").mockImplementation(() => {});
       const res = await searchTerms(
-        tenv.DB,
+        env.DB,
         denseDeps([{ id: "term_hsbc_octopus", score: 0.8 }], { embed }),
         { query: "octopus", as_of: "2026-11-01" },
       );
@@ -980,7 +974,7 @@ describe("search_terms", () => {
       if (!res.ok || !("records" in res)) return;
       expect(res.records.map((r) => r.id)).toEqual(["term_hsbc_octopus"]);
     } finally {
-      await tenv.DB.exec(
+      await env.DB.exec(
         "CREATE TABLE IF NOT EXISTS search_glosses " +
           "(surface TEXT PRIMARY KEY, gloss TEXT NOT NULL)",
       );
@@ -988,20 +982,20 @@ describe("search_terms", () => {
   });
 
   it("ignores a curated surface shorter than two characters", async () => {
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "INSERT INTO search_glosses (surface, gloss) VALUES ('費', 'fee')",
     ).run();
     const embed = vi.fn(() => Promise.resolve([[0.5, 0.5]]));
-    await searchTerms(tenv.DB, denseDeps([], { embed }), { query: "年費" });
+    await searchTerms(env.DB, denseDeps([], { embed }), { query: "年費" });
     expect(embed).toHaveBeenCalledWith(["年費"]);
   });
 
   it("echoes the raw query, never the expanded text", async () => {
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "INSERT INTO search_glosses (surface, gloss) " +
         "VALUES ('登記', 'register registration')",
     ).run();
-    const res = await searchTerms(tenv.DB, denseDeps([]), {
+    const res = await searchTerms(env.DB, denseDeps([]), {
       query: "要唔要事先登記",
       as_of: "2026-11-01",
     });
@@ -1013,7 +1007,7 @@ describe("search_terms", () => {
 
 describe("list_tags", () => {
   it("returns tags honoring limit and total", async () => {
-    const all = await listTags(tenv.DB, { limit: 100 });
+    const all = await listTags(env.DB, { limit: 100 });
     expect(all.ok).toBe(true);
     if (!all.ok) return;
     expect(all.records).toHaveLength(all.total);
@@ -1021,7 +1015,7 @@ describe("list_tags", () => {
       expect.arrayContaining(["dining", "online", "overseas", "supermarket"]),
     );
 
-    const one = await listTags(tenv.DB, { limit: 1 });
+    const one = await listTags(env.DB, { limit: 1 });
     expect(one.ok && one.records).toHaveLength(1);
     if (one.ok) expect(one.total).toBe(all.total);
   });
@@ -1029,7 +1023,7 @@ describe("list_tags", () => {
 
 describe("resolve_alias", () => {
   it("resolves a merchant alias to its tags", async () => {
-    const res = await resolveAlias(tenv.DB, { query: "茶餐廳" });
+    const res = await resolveAlias(env.DB, { query: "茶餐廳" });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     const hit = res.matches.find((m) => m.text === "茶餐廳");
@@ -1039,7 +1033,7 @@ describe("resolve_alias", () => {
   it("resolves spoken dining merchant names to the dining tag", async () => {
     // Hero-demo merchants (BRA-22): the names a caller passes as said.
     for (const query of ["譚仔", "TamJai", "壽司郎"]) {
-      const res = await resolveAlias(tenv.DB, { query });
+      const res = await resolveAlias(env.DB, { query });
       expect(res.ok).toBe(true);
       if (!res.ok) continue;
       const dining = res.matches.find((m) => m.tag_ids.includes("dining"));
@@ -1048,13 +1042,13 @@ describe("resolve_alias", () => {
   });
 
   it("resolves a card nickname and contains-matches a longer query", async () => {
-    const exact = await resolveAlias(tenv.DB, { query: "hsbc red" });
+    const exact = await resolveAlias(env.DB, { query: "hsbc red" });
     const cardHit = exact.ok
       ? exact.matches.find((m) => m.text === "hsbc red")
       : undefined;
     expect(cardHit?.card_ids).toContain("card_hsbc_red");
 
-    const contains = await resolveAlias(tenv.DB, { query: "red" });
+    const contains = await resolveAlias(env.DB, { query: "red" });
     expect(contains.ok).toBe(true);
     if (contains.ok) {
       expect(contains.matches.map((m) => m.text)).toContain("hsbc red");
@@ -1062,14 +1056,14 @@ describe("resolve_alias", () => {
   });
 
   it("returns an empty matches array when nothing hits", async () => {
-    const res = await resolveAlias(tenv.DB, { query: "八達通" });
+    const res = await resolveAlias(env.DB, { query: "八達通" });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.matches).toEqual([]);
   });
 
   it("resolves a CJK issuer name to the canonical issuer string", async () => {
-    const res = await resolveAlias(tenv.DB, { query: "匯豐" });
+    const res = await resolveAlias(env.DB, { query: "匯豐" });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     const hit = res.matches.find((m) => m.text === "匯豐");
@@ -1079,7 +1073,7 @@ describe("resolve_alias", () => {
   it("shows both readings of an ambiguous issuer query", async () => {
     // "hsbc" hits the exact issuer alias AND the longer "hsbc red" card
     // alias — the caller sees both candidates instead of a silent pick.
-    const res = await resolveAlias(tenv.DB, { query: "hsbc" });
+    const res = await resolveAlias(env.DB, { query: "hsbc" });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     const issuerHit = res.matches.find((m) => m.text === "hsbc");
@@ -1089,7 +1083,7 @@ describe("resolve_alias", () => {
   });
 
   it("resolves a CJK network name to the canonical network string", async () => {
-    const res = await resolveAlias(tenv.DB, { query: "銀聯" });
+    const res = await resolveAlias(env.DB, { query: "銀聯" });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     const hit = res.matches.find((m) => m.text === "銀聯");
@@ -1100,18 +1094,18 @@ describe("resolve_alias", () => {
 describe("score_candidates", () => {
   it("rejects a non-positive amount with invalid_amount", async () => {
     for (const amount_hkd of [0, -100]) {
-      const res = await scoreCandidates(tenv.DB, { amount_hkd, tag_ids: ["dining"] });
+      const res = await scoreCandidates(env.DB, { amount_hkd, tag_ids: ["dining"] });
       expect(res.ok).toBe(false);
       if (!res.ok) expect(res.error).toBe("invalid_amount");
     }
   });
 
   it("rejects a spend with no tags or usable alias as missing_spend", async () => {
-    const res = await scoreCandidates(tenv.DB, { amount_hkd: 800 });
+    const res = await scoreCandidates(env.DB, { amount_hkd: 800 });
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.error).toBe("missing_spend");
 
-    const badAlias = await scoreCandidates(tenv.DB, {
+    const badAlias = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       alias: "八達通",
     });
@@ -1119,7 +1113,7 @@ describe("score_candidates", () => {
   });
 
   it("clarifies an unmapped merchant instead of generic missing_spend", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 4700,
       merchant: "GoogaVision",
     });
@@ -1134,7 +1128,7 @@ describe("score_candidates", () => {
   });
 
   it("keeps missing_spend when the call has no merchant either", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 4700,
       card_ids: ["card_aeon"],
     });
@@ -1143,7 +1137,7 @@ describe("score_candidates", () => {
   });
 
   it("calculates rebate as amount × value / 100", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
     });
@@ -1156,7 +1150,7 @@ describe("score_candidates", () => {
   });
 
   it("returns null and flags points_value when hkd_per_point is absent", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 1000,
       tag_ids: ["overseas"],
     });
@@ -1168,7 +1162,7 @@ describe("score_candidates", () => {
   });
 
   it("values points with hkd_per_point when supplied", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 1000,
       tag_ids: ["overseas"],
       assumptions: { hkd_per_point: 0.05 },
@@ -1181,7 +1175,7 @@ describe("score_candidates", () => {
   });
 
   it("flags cap_remaining when month-to-date is absent", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
     });
@@ -1195,7 +1189,7 @@ describe("score_candidates", () => {
   });
 
   it("clamps to the remaining cap when month-to-date is present", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
       assumptions: { month_to_date_rebate_hkd: 250 },
@@ -1210,13 +1204,13 @@ describe("score_candidates", () => {
   });
 
   it("flags cap unchecked when cap_hkd is unset", async () => {
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       `INSERT INTO terms (id, card_id, kind, text) VALUES ('term_null_cap', 'card_aeon', 'cap', 'Illustrative cap with no amount.')`,
     ).run();
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       `INSERT INTO rate_terms (rate_id, term_id) VALUES ('rate_aeon_dining', 'term_null_cap')`,
     ).run();
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
       card_ids: ["card_aeon"],
@@ -1233,13 +1227,13 @@ describe("score_candidates", () => {
   });
 
   it("flags cap unchecked even when the rebate is already voided", async () => {
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       `INSERT INTO terms (id, card_id, kind, text) VALUES ('term_null_cap_scb', 'card_scb_simply', 'cap', 'Illustrative cap with no amount.')`,
     ).run();
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       `INSERT INTO rate_terms (rate_id, term_id) VALUES ('rate_scb_overseas', 'term_null_cap_scb')`,
     ).run();
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["overseas"],
       card_ids: ["card_scb_simply"],
@@ -1257,7 +1251,7 @@ describe("score_candidates", () => {
   });
 
   it("lists unchecked exclusions and hides checked ones", async () => {
-    const unchecked = await scoreCandidates(tenv.DB, {
+    const unchecked = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
     });
@@ -1266,7 +1260,7 @@ describe("score_candidates", () => {
       : undefined;
     expect(hsbcU?.unknown_exclusions).toContain("octopus_topup");
 
-    const checked = await scoreCandidates(tenv.DB, {
+    const checked = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
       assumptions: { checked_exclusions: ["octopus_topup"] },
@@ -1278,7 +1272,7 @@ describe("score_candidates", () => {
   });
 
   it("orders rows by card_id then rate_id", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
     });
@@ -1295,7 +1289,7 @@ describe("score_candidates", () => {
   it("never reads card_fees — a fee is per-year, not per-spend", async () => {
     // card_dbs carries a fee row in the fixture; scoring it must not
     // surface fee fields on the payload or any candidate.
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
       card_ids: ["card_dbs"],
@@ -1310,7 +1304,7 @@ describe("score_candidates", () => {
   });
 
   it("echoes the assumptions it used", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
       assumptions: {
@@ -1327,7 +1321,7 @@ describe("score_candidates", () => {
   });
 
   it("resolves a spend from an alias as well as tag_ids", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       alias: "茶餐廳",
     });
@@ -1341,7 +1335,7 @@ describe("score_candidates", () => {
 // PRD v0.3 contract deltas — landed with the tests that gated them.
 describe("contract deltas — PRD v0.3", () => {
   it("returns the requested limit between 21 and 100", async () => {
-    const res = await lookupRates(tenv.DB, { tag_id: "dining", limit: 50 });
+    const res = await lookupRates(env.DB, { tag_id: "dining", limit: 50 });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.limit).toBe(50);
@@ -1349,7 +1343,7 @@ describe("contract deltas — PRD v0.3", () => {
   });
 
   it("filters rates by card_ids for the held-set path", async () => {
-    const res = await lookupRates(tenv.DB, { card_ids: ["card_hsbc_red"] });
+    const res = await lookupRates(env.DB, { card_ids: ["card_hsbc_red"] });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.records.length).toBeGreaterThan(0);
@@ -1361,7 +1355,7 @@ describe("contract deltas — PRD v0.3", () => {
   });
 
   it("restricts scored rows to confirmed card_ids", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
       card_ids: ["card_hsbc_red"],
@@ -1375,13 +1369,13 @@ describe("contract deltas — PRD v0.3", () => {
   });
 
   it("echoes unit on each rate row", async () => {
-    const res = await lookupRates(tenv.DB, { tag_id: "dining" });
+    const res = await lookupRates(env.DB, { tag_id: "dining" });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     for (const row of res.records) {
       expect(typeof row.unit).toBe("string");
     }
-    const overseas = await lookupRates(tenv.DB, { tag_id: "overseas" });
+    const overseas = await lookupRates(env.DB, { tag_id: "overseas" });
     const points = overseas.ok
       ? overseas.records.find((r) => r.rate_id === "rate_scb_overseas")
       : undefined;
@@ -1389,12 +1383,12 @@ describe("contract deltas — PRD v0.3", () => {
   });
 
   it("echoes seed_as_of on the envelope", async () => {
-    const res = await lookupRates(tenv.DB, { tag_id: "dining" });
+    const res = await lookupRates(env.DB, { tag_id: "dining" });
     expect(res.ok && res.seed_as_of).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
   it("narrows the scored set by card hits from an alias", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
       alias: "hsbc red",
@@ -1408,7 +1402,7 @@ describe("contract deltas — PRD v0.3", () => {
   });
 
   it("filters terms outside their effective window by as_of", async () => {
-    const today = await scoreCandidates(tenv.DB, {
+    const today = await scoreCandidates(env.DB, {
       amount_hkd: 1000,
       tag_ids: ["overseas"],
     });
@@ -1420,7 +1414,7 @@ describe("contract deltas — PRD v0.3", () => {
     );
 
     // Same score dated inside the promo window: the cap is applied, not skipped.
-    const feb = await scoreCandidates(tenv.DB, {
+    const feb = await scoreCandidates(env.DB, {
       amount_hkd: 1000,
       tag_ids: ["overseas"],
       as_of: "2026-02-01",
@@ -1437,7 +1431,7 @@ describe("contract deltas — PRD v0.3", () => {
   });
 
   it("surfaces fx_fee terms until the caller settles them", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 1000,
       tag_ids: ["overseas"],
     });
@@ -1446,7 +1440,7 @@ describe("contract deltas — PRD v0.3", () => {
     const citi = res.candidates.find((c) => c.rate_id === "rate_citi_overseas");
     expect(citi?.unknown_exclusions).toContain("fx_fee:term_citi_fx_fee");
 
-    const settled = await scoreCandidates(tenv.DB, {
+    const settled = await scoreCandidates(env.DB, {
       amount_hkd: 1000,
       tag_ids: ["overseas"],
       assumptions: { checked_exclusions: ["fx_fee:term_citi_fx_fee"] },
@@ -1462,7 +1456,7 @@ describe("contract deltas — PRD v0.3", () => {
   });
 
   it("writes report_issue to the quarantined reports table", async () => {
-    const res = await reportIssue(tenv.DB, {
+    const res = await reportIssue(env.DB, {
       rate_id: "rate_hsbc_dining",
       field: "value",
       claimed_value: "6",
@@ -1475,7 +1469,7 @@ describe("contract deltas — PRD v0.3", () => {
 
     // Re-read through the maintenance surface: the report lands in
     // quarantine for triage, never in a query-tool payload.
-    const list = await listReports(tenv.DB, {});
+    const list = await listReports(env.DB, {});
     expect(list.ok).toBe(true);
     if (!list.ok) return;
     const row = list.reports.find((r) => r.id === res.report_id);
@@ -1487,14 +1481,14 @@ describe("contract deltas — PRD v0.3", () => {
   });
 
   it("rejects a report missing target, field, or claimed_value", async () => {
-    const noTarget = await reportIssue(tenv.DB, {
+    const noTarget = await reportIssue(env.DB, {
       field: "value",
       claimed_value: "6",
     });
     expect(noTarget.ok).toBe(false);
     if (!noTarget.ok) expect(noTarget.error).toBe("invalid_report");
 
-    const twoTargets = await reportIssue(tenv.DB, {
+    const twoTargets = await reportIssue(env.DB, {
       card_id: "card_hsbc_red",
       rate_id: "rate_hsbc_dining",
       field: "value",
@@ -1502,12 +1496,12 @@ describe("contract deltas — PRD v0.3", () => {
     });
     expect(twoTargets.ok).toBe(false);
 
-    const noField = await reportIssue(tenv.DB, { card_id: "card_hsbc_red" });
+    const noField = await reportIssue(env.DB, { card_id: "card_hsbc_red" });
     expect(noField.ok).toBe(false);
   });
 
   it("returns not_found for a report on an unknown target", async () => {
-    const res = await reportIssue(tenv.DB, {
+    const res = await reportIssue(env.DB, {
       card_id: "card_nope",
       field: "name",
       claimed_value: "X",
@@ -1524,7 +1518,7 @@ describe("contract deltas — PRD v0.3", () => {
       "not-a-url",
       "https://example.com/" + "a".repeat(2048),
     ]) {
-      const res = await reportIssue(tenv.DB, {
+      const res = await reportIssue(env.DB, {
         card_id: "card_hsbc_red",
         field: "value",
         claimed_value: "6",
@@ -1536,7 +1530,7 @@ describe("contract deltas — PRD v0.3", () => {
   });
 
   it("accepts http(s) evidence_url but rejects overlong free text", async () => {
-    const ok = await reportIssue(tenv.DB, {
+    const ok = await reportIssue(env.DB, {
       card_id: "card_hsbc_red",
       field: "value",
       claimed_value: "6",
@@ -1549,7 +1543,7 @@ describe("contract deltas — PRD v0.3", () => {
       { claimed_value: "c".repeat(501) },
       { note: "n".repeat(2001) },
     ]) {
-      const res = await reportIssue(tenv.DB, {
+      const res = await reportIssue(env.DB, {
         card_id: "card_hsbc_red",
         field: "value",
         claimed_value: "6",
@@ -1561,7 +1555,7 @@ describe("contract deltas — PRD v0.3", () => {
   });
 
   it("rejects new reports once the daily intake cap is hit", async () => {
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 500)
        INSERT INTO reports (id, target_kind, target_id, field, claimed_value, reported_at)
        SELECT 'rpt_fill_' || x, 'card', 'card_hsbc_red', 'f', 'v', ?1 FROM c`,
@@ -1569,7 +1563,7 @@ describe("contract deltas — PRD v0.3", () => {
       .bind(new Date().toISOString())
       .run();
 
-    const res = await reportIssue(tenv.DB, {
+    const res = await reportIssue(env.DB, {
       card_id: "card_hsbc_red",
       field: "value",
       claimed_value: "6",
@@ -1585,7 +1579,7 @@ describe("contract deltas — PRD v0.3", () => {
 describe("contract deltas — PRD v0.4", () => {
   it("rejects a filter-less lookup_rates call with missing_filter", async () => {
     for (const input of [{}, { limit: 5 }, { card_ids: [] }]) {
-      const res = await lookupRates(tenv.DB, input);
+      const res = await lookupRates(env.DB, input);
       expect(res.ok).toBe(false);
       if (!res.ok) expect(res.error).toBe("missing_filter");
     }
@@ -1595,7 +1589,7 @@ describe("contract deltas — PRD v0.4", () => {
     // Old behaviour was substring instr(): issuer:"a" matched AEON + Amex +
     // anything containing the letter. Canonical-or-alias resolution returns
     // an honest empty page.
-    const res = await lookupRates(tenv.DB, { issuer: "a" });
+    const res = await lookupRates(env.DB, { issuer: "a" });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.total).toBe(0);
@@ -1603,14 +1597,14 @@ describe("contract deltas — PRD v0.4", () => {
   });
 
   it("resolves an issuer through the alias map to the canonical string", async () => {
-    const zh = await lookupRates(tenv.DB, { issuer: "匯豐" });
+    const zh = await lookupRates(env.DB, { issuer: "匯豐" });
     expect(zh.ok).toBe(true);
     if (!zh.ok) return;
     expect(zh.total).toBe(2);
     expect(zh.records.every((r) => r.issuer === "HSBC")).toBe(true);
     expect(zh.filters.issuer_canonical).toEqual(["HSBC"]);
 
-    const abbr = await lookupRates(tenv.DB, { issuer: "sc" });
+    const abbr = await lookupRates(env.DB, { issuer: "sc" });
     expect(abbr.ok).toBe(true);
     if (!abbr.ok) return;
     expect(abbr.records.every((r) => r.issuer === "Standard Chartered")).toBe(
@@ -1619,7 +1613,7 @@ describe("contract deltas — PRD v0.4", () => {
   });
 
   it("echoes the filters actually applied", async () => {
-    const res = await lookupRates(tenv.DB, {
+    const res = await lookupRates(env.DB, {
       tag_id: "online",
       card_ids: ["card_hsbc_red"],
       issuer: "hsbc",
@@ -1635,7 +1629,7 @@ describe("contract deltas — PRD v0.4", () => {
       as_of: "2026-11-01",
     });
 
-    const sparse = await lookupRates(tenv.DB, { tag_id: "dining" });
+    const sparse = await lookupRates(env.DB, { tag_id: "dining" });
     expect(sparse.ok).toBe(true);
     if (!sparse.ok) return;
     expect(sparse.filters.tag_id).toBe("dining");
@@ -1645,7 +1639,7 @@ describe("contract deltas — PRD v0.4", () => {
   });
 
   it("echoes filters on the unknown_tag_id page too", async () => {
-    const res = await lookupRates(tenv.DB, { tag_id: "nope" });
+    const res = await lookupRates(env.DB, { tag_id: "nope" });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.filters.tag_id).toBe("nope");
@@ -1653,7 +1647,7 @@ describe("contract deltas — PRD v0.4", () => {
   });
 
   it("flags unknown tag_ids on score_candidates while scoring the rest", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining", "bogus"],
     });
@@ -1667,7 +1661,7 @@ describe("contract deltas — PRD v0.4", () => {
   });
 
   it("returns ok with empty candidates when every tag is unknown", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["bogus"],
     });
@@ -1681,7 +1675,7 @@ describe("contract deltas — PRD v0.4", () => {
   });
 
   it("omits unknown_tag_ids when every tag resolves", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
     });
@@ -1706,7 +1700,7 @@ describe("audit-driven term kinds", () => {
   it.each(SURFACE_CASES)(
     "surfaces %s:%s in unknown_exclusions until the caller settles it",
     async (kind, termId, rateId, tag) => {
-      const res = await scoreCandidates(tenv.DB, {
+      const res = await scoreCandidates(env.DB, {
         amount_hkd: 800,
         tag_ids: [tag],
       });
@@ -1715,7 +1709,7 @@ describe("audit-driven term kinds", () => {
       const row = res.candidates.find((c) => c.rate_id === rateId);
       expect(row?.unknown_exclusions).toContain(`${kind}:${termId}`);
 
-      const settled = await scoreCandidates(tenv.DB, {
+      const settled = await scoreCandidates(env.DB, {
         amount_hkd: 800,
         tag_ids: [tag],
         assumptions: { checked_exclusions: [`${kind}:${termId}`] },
@@ -1728,7 +1722,7 @@ describe("audit-driven term kinds", () => {
   );
 
   it("clears per-transaction min_spend when the amount meets the threshold", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
     });
@@ -1740,7 +1734,7 @@ describe("audit-driven term kinds", () => {
   });
 
   it("returns null and flags min_spend_unmet when amount is below the per-transaction threshold", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 100,
       tag_ids: ["dining"],
     });
@@ -1752,7 +1746,7 @@ describe("audit-driven term kinds", () => {
   });
 
   it("surfaces cumulative min_spend when month_to_date_spend_hkd is absent", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["supermarket"],
     });
@@ -1763,7 +1757,7 @@ describe("audit-driven term kinds", () => {
   });
 
   it("flags min_spend_unmet when cumulative spend stays below the threshold", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["supermarket"],
       assumptions: { month_to_date_spend_hkd: 1000 },
@@ -1776,7 +1770,7 @@ describe("audit-driven term kinds", () => {
   });
 
   it("clears cumulative min_spend when month_to_date + amount meets the threshold", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["supermarket"],
       assumptions: { month_to_date_spend_hkd: 1500 },
@@ -1790,7 +1784,7 @@ describe("audit-driven term kinds", () => {
   });
 
   it("clears merchant_list when merchant matches a whitelist member", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
       merchant: "sushiro",
@@ -1805,7 +1799,7 @@ describe("audit-driven term kinds", () => {
   });
 
   it("echoes merchant_checked and keeps merchant_list unknown when no member matches", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
       merchant: "random shop",
@@ -1826,7 +1820,7 @@ describe("audit-driven term kinds", () => {
   });
 
   it("surfaces merchant_list when merchant is not supplied", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
     });
@@ -1839,7 +1833,7 @@ describe("audit-driven term kinds", () => {
   });
 
   it("clears merchant_list when merchant matches a zh member name", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
       merchant: "壽司郎",
@@ -1855,7 +1849,7 @@ describe("audit-driven term kinds", () => {
 
   it("scores the hero path: alias supplies the tag, merchant clears the whitelist", async () => {
     // BRA-22 — same shape as the site demo call in packages/site/src/data/demo.ts.
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 280,
       alias: "譚仔",
       merchant: "譚仔",
@@ -1872,7 +1866,7 @@ describe("audit-driven term kinds", () => {
   });
 
   it("echoes exclusive_group and priority on competing rate rows", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
     });
@@ -1887,14 +1881,14 @@ describe("audit-driven term kinds", () => {
   });
 
   it("returns the new term fields from get_term", async () => {
-    const min = await getTerm(tenv.DB, "term_dbs_min_spend");
+    const min = await getTerm(env.DB, "term_dbs_min_spend");
     expect(min.ok && min.term.threshold_hkd).toBe(300);
     expect(min.ok && min.term.period).toBe("per_transaction");
 
-    const quota = await getTerm(tenv.DB, "term_dbs_quota");
+    const quota = await getTerm(env.DB, "term_dbs_quota");
     expect(quota.ok && quota.term.quota_n).toBe(10000);
 
-    const reg = await getTerm(tenv.DB, "term_hsbc_register");
+    const reg = await getTerm(env.DB, "term_hsbc_register");
     expect(reg.ok && reg.term.register_by).toBe("2026-10-31");
   });
 });
@@ -1904,23 +1898,23 @@ describe("audit-driven term kinds", () => {
 // last_verified_at is set. The envelope summarizes the returned rows.
 describe("per-record provenance — ADR 0005", () => {
   async function insertVerifiedDiningRate() {
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "INSERT INTO cards (id, name, issuer, network) " +
         "VALUES ('card_bea', 'BEA Visa Signature', 'BEA', 'visa')",
     ).run();
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "INSERT INTO rates (id, card_id, kind, value, unit, source_url, " +
         "last_verified_at, effective_from, effective_to, exclusive_group, priority) " +
         "VALUES ('rate_bea_dining', 'card_bea', 'rebate_percent', 3.6, 'percent', " +
         "'https://www.hkbea.com.example-check/terms', '2026-10-30', NULL, NULL, NULL, NULL)",
     ).run();
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "INSERT INTO rate_tags (rate_id, tag_id) VALUES ('rate_bea_dining', 'dining')",
     ).run();
   }
 
   it("marks fixture rows illustrative and echoes source fields on each rate row", async () => {
-    const res = await lookupRates(tenv.DB, { tag_id: "dining", limit: 100 });
+    const res = await lookupRates(env.DB, { tag_id: "dining", limit: 100 });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.provenance).toMatchObject({
@@ -1937,7 +1931,7 @@ describe("per-record provenance — ADR 0005", () => {
 
   it("reads cited-seed when every returned record is verified", async () => {
     await insertVerifiedDiningRate();
-    const res = await lookupRates(tenv.DB, { card_ids: ["card_bea"] });
+    const res = await lookupRates(env.DB, { card_ids: ["card_bea"] });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.provenance).toMatchObject({
@@ -1954,7 +1948,7 @@ describe("per-record provenance — ADR 0005", () => {
 
   it("reads mixed-seed when the page mixes verified and illustrative rows", async () => {
     await insertVerifiedDiningRate();
-    const res = await lookupRates(tenv.DB, { tag_id: "dining", limit: 100 });
+    const res = await lookupRates(env.DB, { tag_id: "dining", limit: 100 });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.provenance).toMatchObject({ kind: "mixed-seed", illustrative: true });
@@ -1965,21 +1959,21 @@ describe("per-record provenance — ADR 0005", () => {
   });
 
   it("flags get_term and score_candidates rows per record", async () => {
-    const unverified = await getTerm(tenv.DB, "term_dbs_quota");
+    const unverified = await getTerm(env.DB, "term_dbs_quota");
     expect(unverified.ok && unverified.term.illustrative).toBe(true);
     expect(unverified.ok && unverified.provenance.kind).toBe("synthetic-seed");
 
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "INSERT INTO terms (id, card_id, kind, text, source_url, last_verified_at) " +
         "VALUES ('term_bea_check', 'card_citi_cash', 'eligibility', 'Verified term.', " +
         "'https://www.hkbea.com.example-check/terms', '2026-10-30')",
     ).run();
-    const verified = await getTerm(tenv.DB, "term_bea_check");
+    const verified = await getTerm(env.DB, "term_bea_check");
     expect(verified.ok && verified.term.illustrative).toBe(false);
     expect(verified.ok && verified.provenance.kind).toBe("cited-seed");
 
     await insertVerifiedDiningRate();
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 1000,
       tag_ids: ["dining"],
     });
@@ -1993,16 +1987,16 @@ describe("per-record provenance — ADR 0005", () => {
   });
 
   it("marks a record missing either evidence column as illustrative", async () => {
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "INSERT INTO rates (id, card_id, kind, value, unit, source_url, " +
         "last_verified_at, effective_from, effective_to, exclusive_group, priority) " +
         "VALUES ('rate_unverified', 'card_citi_cash', 'rebate_percent', 2, 'percent', " +
         "'https://www.citibank.com.hk/real-terms', NULL, NULL, NULL, NULL, NULL)",
     ).run();
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "INSERT INTO rate_tags (rate_id, tag_id) VALUES ('rate_unverified', 'dining')",
     ).run();
-    const res = await lookupRates(tenv.DB, { tag_id: "dining", limit: 100 });
+    const res = await lookupRates(env.DB, { tag_id: "dining", limit: 100 });
     if (!res.ok) return;
     const row = res.records.find((r) => r.rate_id === "rate_unverified");
     expect(row?.illustrative).toBe(true);
@@ -2015,7 +2009,7 @@ describe("per-record provenance — ADR 0005", () => {
 // keeps it in unknown_exclusions for the caller to cost.
 describe("score currency — ADR 0006", () => {
   it("converts a non-HKD amount before scoring and echoes the fx inputs", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount: 100,
       currency: "USD",
       tag_ids: ["dining"],
@@ -2032,7 +2026,7 @@ describe("score currency — ADR 0006", () => {
   });
 
   it("rejects a non-HKD amount without hkd_per_foreign_unit", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount: 100,
       currency: "USD",
       tag_ids: ["dining"],
@@ -2042,7 +2036,7 @@ describe("score currency — ADR 0006", () => {
   });
 
   it("requires exactly one of amount_hkd and amount", async () => {
-    const both = await scoreCandidates(tenv.DB, {
+    const both = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       amount: 100,
       currency: "USD",
@@ -2052,7 +2046,7 @@ describe("score currency — ADR 0006", () => {
     expect(both.ok).toBe(false);
     if (!both.ok) expect(both.error).toBe("invalid_amount");
 
-    const neither = await scoreCandidates(tenv.DB, {
+    const neither = await scoreCandidates(env.DB, {
       tag_ids: ["dining"],
     } as Parameters<typeof scoreCandidates>[1]);
     expect(neither.ok).toBe(false);
@@ -2061,7 +2055,7 @@ describe("score currency — ADR 0006", () => {
 
   it("rejects a currency that is not three letters", async () => {
     for (const currency of ["US", "USDX", "H1D"]) {
-      const res = await scoreCandidates(tenv.DB, {
+      const res = await scoreCandidates(env.DB, {
         amount_hkd: 800,
         currency,
         tag_ids: ["dining"],
@@ -2072,7 +2066,7 @@ describe("score currency — ADR 0006", () => {
   });
 
   it("normalizes the currency code for the echo and fx_fee logic", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount: 100,
       currency: "usd",
       tag_ids: ["dining"],
@@ -2082,7 +2076,7 @@ describe("score currency — ADR 0006", () => {
   });
 
   it("clears fx_fee on an explicit HKD currency but keeps it for non-HKD", async () => {
-    const hkd = await scoreCandidates(tenv.DB, {
+    const hkd = await scoreCandidates(env.DB, {
       amount_hkd: 1000,
       currency: "HKD",
       tag_ids: ["overseas"],
@@ -2095,7 +2089,7 @@ describe("score currency — ADR 0006", () => {
       );
     }
 
-    const usd = await scoreCandidates(tenv.DB, {
+    const usd = await scoreCandidates(env.DB, {
       amount_hkd: 1000,
       currency: "USD",
       tag_ids: ["overseas"],
@@ -2110,7 +2104,7 @@ describe("score currency — ADR 0006", () => {
   });
 
   it("keeps fx_fee unknown when currency is absent, as before", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 1000,
       tag_ids: ["overseas"],
     });
@@ -2125,7 +2119,7 @@ describe("score currency — ADR 0006", () => {
 
 describe("settlement scope — PRD §5", () => {
   it("surfaces settlement when currency is absent", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 1000,
       tag_ids: ["overseas"],
     });
@@ -2139,7 +2133,7 @@ describe("settlement scope — PRD §5", () => {
   });
 
   it("fails a settlement-gated rate on an explicit HKD currency", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 1000,
       currency: "HKD",
       tag_ids: ["overseas"],
@@ -2157,7 +2151,7 @@ describe("settlement scope — PRD §5", () => {
   });
 
   it("clears settlement on a non-HKD currency", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 1000,
       currency: "USD",
       tag_ids: ["overseas"],
@@ -2175,7 +2169,7 @@ describe("settlement scope — PRD §5", () => {
   });
 
   it("keeps a cross-border fx_fee unknown when currency is absent", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 1000,
       tag_ids: ["overseas"],
     });
@@ -2186,7 +2180,7 @@ describe("settlement scope — PRD §5", () => {
   });
 
   it("clears a cross-border fx_fee on a non-HKD currency", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 1000,
       currency: "USD",
       tag_ids: ["overseas"],
@@ -2198,7 +2192,7 @@ describe("settlement scope — PRD §5", () => {
   });
 
   it("keeps a cross-border fx_fee unknown for an outside-Hong-Kong merchant", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 1000,
       currency: "HKD",
       merchant_outside_hk: true,
@@ -2210,7 +2204,7 @@ describe("settlement scope — PRD §5", () => {
     const citi = res.candidates.find((c) => c.rate_id === "rate_citi_overseas");
     expect(citi?.unknown_exclusions).toContain("fx_fee:term_citi_dcc_fee");
 
-    const unset = await scoreCandidates(tenv.DB, {
+    const unset = await scoreCandidates(env.DB, {
       amount_hkd: 1000,
       currency: "HKD",
       tag_ids: ["overseas"],
@@ -2224,7 +2218,7 @@ describe("settlement scope — PRD §5", () => {
   });
 
   it("clears a cross-border fx_fee for an in-Hong-Kong merchant", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 1000,
       currency: "HKD",
       merchant_outside_hk: false,
@@ -2241,7 +2235,7 @@ describe("settlement scope — PRD §5", () => {
   });
 
   it("clears a local-scope settlement term for an in-Hong-Kong merchant", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 1000,
       currency: "HKD",
       merchant_outside_hk: false,
@@ -2261,7 +2255,7 @@ describe("settlement scope — PRD §5", () => {
   });
 
   it("fails a local-scope settlement term on an outside-Hong-Kong or non-HKD bill", async () => {
-    const hkdOutside = await scoreCandidates(tenv.DB, {
+    const hkdOutside = await scoreCandidates(env.DB, {
       amount_hkd: 1000,
       currency: "HKD",
       merchant_outside_hk: true,
@@ -2277,7 +2271,7 @@ describe("settlement scope — PRD §5", () => {
       "settlement_unmet:term_citi_local_settlement",
     );
 
-    const usd = await scoreCandidates(tenv.DB, {
+    const usd = await scoreCandidates(env.DB, {
       amount_hkd: 1000,
       currency: "USD",
       tag_ids: ["in_store"],
@@ -2294,7 +2288,7 @@ describe("settlement scope — PRD §5", () => {
   });
 
   it("keeps a local-scope settlement term unknown when merchant location is unasserted", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 1000,
       currency: "HKD",
       tag_ids: ["in_store"],
@@ -2314,14 +2308,14 @@ describe("settlement scope — PRD §5", () => {
 // regardless of its window.
 describe("effective windows — PRD §3.3", () => {
   async function insertExpiredPromoRate() {
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "INSERT INTO rates (id, card_id, kind, value, unit, source_url, " +
         "last_verified_at, effective_from, effective_to, exclusive_group, priority) " +
         "VALUES ('rate_expired_promo', 'card_aeon', 'rebate_percent', 10, 'percent', " +
         "'https://example.invalid/aeon-promo', '2026-10-01', " +
         "'2026-01-01', '2026-02-01', NULL, NULL)",
     ).run();
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "INSERT INTO rate_tags (rate_id, tag_id) " +
         "VALUES ('rate_expired_promo', 'dining')",
     ).run();
@@ -2330,7 +2324,7 @@ describe("effective windows — PRD §3.3", () => {
   it("drops an out-of-window rate from lookup_rates and score_candidates", async () => {
     await insertExpiredPromoRate();
 
-    const lookup = await lookupRates(tenv.DB, { tag_id: "dining", limit: 100 });
+    const lookup = await lookupRates(env.DB, { tag_id: "dining", limit: 100 });
     expect(lookup.ok).toBe(true);
     if (lookup.ok) {
       expect(lookup.records.map((r) => r.rate_id)).not.toContain(
@@ -2338,7 +2332,7 @@ describe("effective windows — PRD §3.3", () => {
       );
     }
 
-    const score = await scoreCandidates(tenv.DB, {
+    const score = await scoreCandidates(env.DB, {
       amount_hkd: 1000,
       tag_ids: ["dining"],
     });
@@ -2353,7 +2347,7 @@ describe("effective windows — PRD §3.3", () => {
   it("returns the expired rate when as_of lands inside its window", async () => {
     await insertExpiredPromoRate();
 
-    const lookup = await lookupRates(tenv.DB, {
+    const lookup = await lookupRates(env.DB, {
       tag_id: "dining",
       as_of: "2026-01-15",
       limit: 100,
@@ -2365,7 +2359,7 @@ describe("effective windows — PRD §3.3", () => {
       );
     }
 
-    const score = await scoreCandidates(tenv.DB, {
+    const score = await scoreCandidates(env.DB, {
       amount_hkd: 1000,
       tag_ids: ["dining"],
       as_of: "2026-01-15",
@@ -2379,12 +2373,12 @@ describe("effective windows — PRD §3.3", () => {
   });
 
   it("returns an out-of-window record through the by-id fetch tools", async () => {
-    const term = await getTerm(tenv.DB, "term_citi_expired_cap");
+    const term = await getTerm(env.DB, "term_citi_expired_cap");
     expect(term.ok).toBe(true);
     if (term.ok) expect(term.term.effective_to).toBe("2026-03-31");
 
     await insertExpiredPromoRate();
-    const card = await getCard(tenv.DB, "card_aeon");
+    const card = await getCard(env.DB, "card_aeon");
     expect(card.ok).toBe(true);
     if (card.ok) {
       expect(card.rates.map((r) => r.rate_id)).toContain("rate_expired_promo");
@@ -2396,7 +2390,7 @@ describe("effective windows — PRD §3.3", () => {
 
     // The unfiltered get_card audit path lists the expired promo — the
     // dates are what let the caller see it is expired, not current.
-    const card = await getCard(tenv.DB, "card_aeon");
+    const card = await getCard(env.DB, "card_aeon");
     expect(card.ok).toBe(true);
     if (!card.ok) return;
     const promo = card.rates.find((r) => r.rate_id === "rate_expired_promo");
@@ -2407,7 +2401,7 @@ describe("effective windows — PRD §3.3", () => {
     expect(standing?.effective_from).toBeNull();
     expect(standing?.effective_to).toBeNull();
 
-    const lookup = await lookupRates(tenv.DB, {
+    const lookup = await lookupRates(env.DB, {
       tag_id: "dining",
       as_of: "2026-01-15",
       limit: 100,
@@ -2422,7 +2416,7 @@ describe("effective windows — PRD §3.3", () => {
   });
 
   it("echoes the rate window on score_candidates rows", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
     });
@@ -2443,17 +2437,17 @@ describe("effective windows — PRD §3.3", () => {
 // never a guessed number.
 describe("points units — PRD §5", () => {
   it("values an hkd_per_mile rate as amount ÷ value × hkd_per_point", async () => {
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "INSERT INTO rates (id, card_id, kind, value, unit, source_url, " +
         "last_verified_at, effective_from, effective_to, exclusive_group, priority) " +
         "VALUES ('rate_miles', 'card_aeon', 'points', 15, 'hkd_per_mile', " +
         "'https://example.invalid/miles', '2026-10-01', NULL, NULL, NULL, NULL)",
     ).run();
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "INSERT INTO rate_tags (rate_id, tag_id) VALUES ('rate_miles', 'dining')",
     ).run();
 
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 1500,
       tag_ids: ["dining"],
       assumptions: { hkd_per_point: 0.1 },
@@ -2467,18 +2461,18 @@ describe("points units — PRD §5", () => {
   });
 
   it("flags an unrecognized points unit instead of computing a guess", async () => {
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "INSERT INTO rates (id, card_id, kind, value, unit, source_url, " +
         "last_verified_at, effective_from, effective_to, exclusive_group, priority) " +
         "VALUES ('rate_odd_unit', 'card_aeon', 'points', 2, 'miles_per_hkd', " +
         "'https://example.invalid/odd', '2026-10-01', NULL, NULL, NULL, NULL)",
     ).run();
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "INSERT INTO rate_tags (rate_id, tag_id) " +
         "VALUES ('rate_odd_unit', 'dining')",
     ).run();
 
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 1500,
       tag_ids: ["dining"],
       assumptions: { hkd_per_point: 0.1 },
@@ -2496,7 +2490,7 @@ describe("points units — PRD §5", () => {
 // kinds the tool can check itself.
 describe("checked_exclusions — PRD §5", () => {
   it("clears cap and exclusion terms by <kind>:<term id>", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
       assumptions: {
@@ -2516,7 +2510,7 @@ describe("checked_exclusions — PRD §5", () => {
   });
 
   it("clears a checkable min_spend the caller settled", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 100,
       tag_ids: ["dining"],
       assumptions: { checked_exclusions: ["min_spend:term_dbs_min_spend"] },
@@ -2532,7 +2526,7 @@ describe("checked_exclusions — PRD §5", () => {
   });
 
   it("clears a merchant_list the caller settled without naming a merchant", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
       assumptions: {
@@ -2550,7 +2544,7 @@ describe("checked_exclusions — PRD §5", () => {
   it("surfaces an anchored rolling-window min_spend until settled", async () => {
     // term_dbs_welcome gates on issuance + 60 days — spend inputs cannot
     // prove it, so it rides the cumulative path and stays unknown.
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
     });
@@ -2574,7 +2568,7 @@ describe("candidate conditions — ADR 0009", () => {
   }
 
   it("lists every cited term with its settle key and status", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
     });
@@ -2600,7 +2594,7 @@ describe("candidate conditions — ADR 0009", () => {
   });
 
   it("marks verified gates passed", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
       merchant: "sushiro",
@@ -2616,7 +2610,7 @@ describe("candidate conditions — ADR 0009", () => {
   });
 
   it("marks fx_fee passed on an explicit HKD currency", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 1000,
       currency: "HKD",
       tag_ids: ["overseas"],
@@ -2632,7 +2626,7 @@ describe("candidate conditions — ADR 0009", () => {
       [250, 50],
       [400, 0],
     ] as const) {
-      const res = await scoreCandidates(tenv.DB, {
+      const res = await scoreCandidates(env.DB, {
         amount_hkd: 800,
         tag_ids: ["dining"],
         assumptions: { month_to_date_rebate_hkd: mtd },
@@ -2648,7 +2642,7 @@ describe("candidate conditions — ADR 0009", () => {
   });
 
   it("marks an unmet min_spend failed", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 100,
       tag_ids: ["dining"],
     });
@@ -2660,7 +2654,7 @@ describe("candidate conditions — ADR 0009", () => {
   });
 
   it("marks caller-asserted terms caller_settled by either settle token", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
       assumptions: {
@@ -2682,7 +2676,7 @@ describe("candidate conditions — ADR 0009", () => {
   });
 
   it("marks an inactive term outside_window", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 1000,
       tag_ids: ["overseas"],
     });
@@ -2698,7 +2692,7 @@ describe("candidate conditions — ADR 0009", () => {
   });
 
   it("flags checked_exclusions keys that matched nothing, omits the field when all consume", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
       assumptions: {
@@ -2712,7 +2706,7 @@ describe("candidate conditions — ADR 0009", () => {
         .unmatched_checked_exclusions,
     ).toEqual(["cap:term_typo"]);
 
-    const clean = await scoreCandidates(tenv.DB, {
+    const clean = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
       assumptions: { checked_exclusions: ["octopus_topup"] },
@@ -2724,7 +2718,7 @@ describe("candidate conditions — ADR 0009", () => {
 
 describe("cap clamp — PRD §5", () => {
   it("clamps to zero, never negative, when month-to-date exhausts the cap", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
       assumptions: { month_to_date_rebate_hkd: 400 },
@@ -2741,13 +2735,13 @@ describe("cap clamp — PRD §5", () => {
 // { ok: false, error, detail? } plus the same provenance and seed_as_of.
 describe("shared envelope — PRD §4", () => {
   it("carries provenance and seed_as_of on failure payloads", async () => {
-    const filtered = await lookupRates(tenv.DB, {});
+    const filtered = await lookupRates(env.DB, {});
     expect(filtered.ok).toBe(false);
     if (filtered.ok) return;
     expect(filtered.provenance.kind).toBe("synthetic-seed");
     expect(filtered.seed_as_of).toBe("2026-11-01");
 
-    const missing = await getTerm(tenv.DB, "term_nope");
+    const missing = await getTerm(env.DB, "term_nope");
     expect(missing.ok).toBe(false);
     if (!missing.ok) {
       expect(missing.provenance.kind).toBe("synthetic-seed");
@@ -2759,14 +2753,14 @@ describe("shared envelope — PRD §4", () => {
 // Contract gaps against §4–§6 that the earlier describes did not pin.
 describe("score plumbing — PRD §4–§6", () => {
   it("rejects a malformed as_of with invalid_date", async () => {
-    const lookup = await lookupRates(tenv.DB, {
+    const lookup = await lookupRates(env.DB, {
       tag_id: "dining",
       as_of: "yesterday",
     });
     expect(lookup.ok).toBe(false);
     if (!lookup.ok) expect(lookup.error).toBe("invalid_date");
 
-    const score = await scoreCandidates(tenv.DB, {
+    const score = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
       as_of: "2026/01/01",
@@ -2776,7 +2770,7 @@ describe("score plumbing — PRD §4–§6", () => {
   });
 
   it("pages scored rows by limit and reports the pre-limit total", async () => {
-    const paged = await scoreCandidates(tenv.DB, {
+    const paged = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
       limit: 2,
@@ -2786,7 +2780,7 @@ describe("score plumbing — PRD §4–§6", () => {
     expect(paged.candidates).toHaveLength(2);
     expect(paged.total).toBe(4);
 
-    const clamped = await scoreCandidates(tenv.DB, {
+    const clamped = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
       limit: 500,
@@ -2797,7 +2791,7 @@ describe("score plumbing — PRD §4–§6", () => {
   });
 
   it("rejects an alias that resolves only to cards as missing_spend", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       alias: "hsbc red",
     });
@@ -2806,7 +2800,7 @@ describe("score plumbing — PRD §4–§6", () => {
   });
 
   it("treats amount with no currency as HKD units", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount: 800,
       tag_ids: ["dining"],
       card_ids: ["card_aeon"],
@@ -2819,7 +2813,7 @@ describe("score plumbing — PRD §4–§6", () => {
   });
 
   it("names no winner — the payload orders rows, the caller ranks", async () => {
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
     });
@@ -2838,14 +2832,14 @@ describe("score plumbing — PRD §4–§6", () => {
 // spaces — then exact, or either-contains when both sides are ≥2 chars.
 describe("resolve_alias normalization — PRD §4", () => {
   it("matches after trim, case-fold, and space collapse", async () => {
-    const res = await resolveAlias(tenv.DB, { query: "  HSBC   Red  " });
+    const res = await resolveAlias(env.DB, { query: "  HSBC   Red  " });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.matches.map((m) => m.text)).toContain("hsbc red");
   });
 
   it("refuses a single-character contains match", async () => {
-    const res = await resolveAlias(tenv.DB, { query: "z" });
+    const res = await resolveAlias(env.DB, { query: "z" });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.matches).toEqual([]);
@@ -2854,7 +2848,7 @@ describe("resolve_alias normalization — PRD §4", () => {
 
 describe("report targets — PRD §4", () => {
   it("accepts a term target as well as card and rate", async () => {
-    const res = await reportIssue(tenv.DB, {
+    const res = await reportIssue(env.DB, {
       term_id: "term_dbs_quota",
       field: "quota_n",
       claimed_value: "15000",
@@ -2920,7 +2914,7 @@ describe("input invariants", () => {
   it("resolve_alias returns only matches satisfying the containment rule", async () => {
     const corpus = [
       ...(
-        await tenv.DB.prepare("SELECT text FROM aliases").all<{
+        await env.DB.prepare("SELECT text FROM aliases").all<{
           text: string;
         }>()
       ).results.map((r) => r.text),
@@ -2940,7 +2934,7 @@ describe("input invariants", () => {
     );
     await fc.assert(
       fc.asyncProperty(queryArb, async (query) => {
-        const res = await resolveAlias(tenv.DB, { query, limit: 100 });
+        const res = await resolveAlias(env.DB, { query, limit: 100 });
         if (!res.ok) return;
         for (const m of res.matches) {
           expect(aliasContain(query, m.text)).toBe(true);
@@ -2954,7 +2948,7 @@ describe("input invariants", () => {
     // are only meaningful when corpus queries actually match.
     let hits = 0;
     for (const query of corpus) {
-      const res = await resolveAlias(tenv.DB, { query, limit: 100 });
+      const res = await resolveAlias(env.DB, { query, limit: 100 });
       if (!res.ok) continue;
       for (const m of res.matches) {
         expect(aliasContain(query, m.text)).toBe(true);
@@ -2983,7 +2977,7 @@ describe("input invariants", () => {
     );
     await fc.assert(
       fc.asyncProperty(overBound, async (extra) => {
-        const res = await reportIssue(tenv.DB, { ...base, ...extra });
+        const res = await reportIssue(env.DB, { ...base, ...extra });
         expect(res).toMatchObject({ ok: false, error: "invalid_report" });
       }),
       { numRuns: 30 },
@@ -2996,7 +2990,7 @@ describe("input invariants", () => {
     });
     await fc.assert(
       fc.asyncProperty(atBound, async (input) => {
-        const res = await reportIssue(tenv.DB, {
+        const res = await reportIssue(env.DB, {
           card_id: "card_dbs",
           ...input,
         });
@@ -3023,9 +3017,9 @@ describe("read-model invariants", () => {
       ["rate_pbt_open_from", null, "2026-06-30"],
       ["rate_pbt_open_to", "2026-06-01", null],
     ];
-    await tenv.DB.batch(
+    await env.DB.batch(
       windowFixtures.map(([id, from, to]) =>
-        tenv.DB
+        env.DB
           .prepare(
             `INSERT INTO rates (id, card_id, kind, value, unit, ` +
               `effective_from, effective_to) VALUES (?, 'card_dbs', ` +
@@ -3036,7 +3030,7 @@ describe("read-model invariants", () => {
     );
 
     const rates = (
-      await tenv.DB
+      await env.DB
         .prepare(
           "SELECT r.id, r.card_id, r.effective_from, r.effective_to, " +
             "c.issuer FROM rates r JOIN cards c ON c.id = r.card_id",
@@ -3051,15 +3045,15 @@ describe("read-model invariants", () => {
     ).results;
     const tagIds = new Set(
       (
-        await tenv.DB.prepare("SELECT id FROM tags").all<{ id: string }>()
+        await env.DB.prepare("SELECT id FROM tags").all<{ id: string }>()
       ).results.map((r) => r.id),
     );
     const cardIdList = (
-      await tenv.DB.prepare("SELECT id FROM cards").all<{ id: string }>()
+      await env.DB.prepare("SELECT id FROM cards").all<{ id: string }>()
     ).results.map((r) => r.id);
     const tagsByRate = new Map<string, string[]>();
     for (const row of (
-      await tenv.DB
+      await env.DB
         .prepare("SELECT rate_id, tag_id FROM rate_tags")
         .all<{ rate_id: string; tag_id: string }>()
     ).results) {
@@ -3278,7 +3272,7 @@ describe("read-model invariants", () => {
     let matched = 0;
     await fc.assert(
       fc.asyncProperty(inputArb, async (input: LookupInput) => {
-        const res = await lookupRates(tenv.DB, input);
+        const res = await lookupRates(env.DB, input);
         const expected = model(input);
         if ("error" in expected) {
           expect(res).toMatchObject({ ok: false, error: expected.error });
@@ -3304,7 +3298,7 @@ describe("read-model invariants", () => {
 
   it("list_tags returns the id-ordered prefix capped by limit", async () => {
     const all = (
-      await tenv.DB.prepare("SELECT id FROM tags ORDER BY id").all<{
+      await env.DB.prepare("SELECT id FROM tags ORDER BY id").all<{
         id: string;
       }>()
     ).results.map((r) => r.id);
@@ -3312,7 +3306,7 @@ describe("read-model invariants", () => {
       fc.asyncProperty(
         fc.integer({ min: -3, max: 130 }),
         async (limit) => {
-          const res = await listTags(tenv.DB, { limit });
+          const res = await listTags(env.DB, { limit });
           if (limit < 1) {
             expect(res).toMatchObject({ ok: false, error: "invalid_limit" });
             return;
@@ -3330,11 +3324,11 @@ describe("read-model invariants", () => {
 
   it("get_card returns all rates of the card ordered by id", async () => {
     const cardIds = (
-      await tenv.DB.prepare("SELECT id FROM cards").all<{ id: string }>()
+      await env.DB.prepare("SELECT id FROM cards").all<{ id: string }>()
     ).results.map((r) => r.id);
     const ratesByCard = new Map<string, string[]>();
     for (const row of (
-      await tenv.DB
+      await env.DB
         .prepare("SELECT card_id, id FROM rates ORDER BY id")
         .all<{ card_id: string; id: string }>()
     ).results) {
@@ -3347,7 +3341,7 @@ describe("read-model invariants", () => {
       fc.asyncProperty(
         fc.oneof(fc.constantFrom(...cardIds), fc.string({ minLength: 1 })),
         async (id) => {
-          const res = await getCard(tenv.DB, id);
+          const res = await getCard(env.DB, id);
           if (!cardIds.includes(id)) {
             expect(res).toMatchObject({ ok: false, error: "not_found" });
             return;
@@ -3371,7 +3365,7 @@ describe("exact decimal scoring — ADR 0011", () => {
   it("rounds calculated_rebate_hkd half-up on a .xx5 midpoint", async () => {
     // 125.5 × 1% = 1.255 — binary stores 1.2549999…, so a naive
     // Math.round(x * 100) / 100 drops a cent.
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 125.5,
       tag_ids: ["dining"],
       card_ids: ["card_dbs"],
@@ -3385,7 +3379,7 @@ describe("exact decimal scoring — ADR 0011", () => {
   it("rounds a converted amount half-up to cents", async () => {
     // 1.55 USD × 0.5 = 0.775 — binary stores 0.7749999…, naive rounding
     // drops it to 0.77.
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount: 1.55,
       currency: "USD",
       tag_ids: ["dining"],
@@ -3399,7 +3393,7 @@ describe("exact decimal scoring — ADR 0011", () => {
   it("applies the remaining cap without subtraction drift", async () => {
     // 300 − 298.995 is 1.005 in decimal but 1.0049999… in binary — the
     // clamped figure must round to 1.01, not 1.00.
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
       card_ids: ["card_hsbc_red"],
@@ -3414,16 +3408,16 @@ describe("exact decimal scoring — ADR 0011", () => {
   it("compares a cumulative min_spend exactly at the threshold", async () => {
     // 0.1 + 0.7 < 0.8 in binary (0.7999999999999999): a gate the spend
     // exactly meets must not fail. Fixture threshold is HK$0.80.
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "INSERT INTO rates (id, card_id, kind, value, unit, source_url, " +
         "last_verified_at, effective_from, effective_to, exclusive_group, priority) " +
         "VALUES ('rate_edge_min', 'card_aeon', 'rebate_percent', 1, 'percent', " +
         "'https://example.invalid/edge', '2026-10-01', NULL, NULL, NULL, NULL)",
     ).run();
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "INSERT INTO rate_tags (rate_id, tag_id) VALUES ('rate_edge_min', 'dining')",
     ).run();
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "INSERT INTO terms (id, card_id, kind, text, source_url, last_verified_at, " +
         "effective_from, effective_to, cap_hkd, threshold_hkd, quota_n, " +
         "register_by, post_within_days, anchor, anchor_days, period, exclusion_key) " +
@@ -3431,11 +3425,11 @@ describe("exact decimal scoring — ADR 0011", () => {
         "'https://example.invalid/edge', '2026-10-01', NULL, NULL, NULL, 0.8, NULL, " +
         "NULL, NULL, NULL, NULL, 'calendar_month', NULL)",
     ).run();
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "INSERT INTO rate_terms (rate_id, term_id) VALUES ('rate_edge_min', 'term_edge_min')",
     ).run();
 
-    const res = await scoreCandidates(tenv.DB, {
+    const res = await scoreCandidates(env.DB, {
       amount_hkd: 0.7,
       tag_ids: ["dining"],
       card_ids: ["card_aeon"],
@@ -3449,14 +3443,14 @@ describe("exact decimal scoring — ADR 0011", () => {
   });
 
   it("rejects non-finite numeric input with invalid_amount or missing_fx_rate", async () => {
-    const inf = await scoreCandidates(tenv.DB, {
+    const inf = await scoreCandidates(env.DB, {
       amount_hkd: Infinity,
       tag_ids: ["dining"],
     });
     expect(inf.ok).toBe(false);
     if (!inf.ok) expect(inf.error).toBe("invalid_amount");
 
-    const nanPoint = await scoreCandidates(tenv.DB, {
+    const nanPoint = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["overseas"],
       assumptions: { hkd_per_point: Number.NaN },
@@ -3464,7 +3458,7 @@ describe("exact decimal scoring — ADR 0011", () => {
     expect(nanPoint.ok).toBe(false);
     if (!nanPoint.ok) expect(nanPoint.error).toBe("invalid_amount");
 
-    const infMtd = await scoreCandidates(tenv.DB, {
+    const infMtd = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
       assumptions: { month_to_date_rebate_hkd: Infinity },
@@ -3472,7 +3466,7 @@ describe("exact decimal scoring — ADR 0011", () => {
     expect(infMtd.ok).toBe(false);
     if (!infMtd.ok) expect(infMtd.error).toBe("invalid_amount");
 
-    const infFx = await scoreCandidates(tenv.DB, {
+    const infFx = await scoreCandidates(env.DB, {
       amount: 100,
       currency: "USD",
       tag_ids: ["dining"],
@@ -3484,7 +3478,7 @@ describe("exact decimal scoring — ADR 0011", () => {
 
   it("rejects a supplied non-finite hkd_per_foreign_unit on an HKD spend", async () => {
     for (const fx of [Infinity, Number.NaN]) {
-      const res = await scoreCandidates(tenv.DB, {
+      const res = await scoreCandidates(env.DB, {
         amount_hkd: 800,
         tag_ids: ["dining"],
         assumptions: { hkd_per_foreign_unit: fx },
@@ -3501,7 +3495,7 @@ describe("exact decimal scoring — ADR 0011", () => {
       fc.asyncProperty(
         fc.integer({ min: 1, max: 10_000_000 }),
         async (cents) => {
-          const res = await scoreCandidates(tenv.DB, {
+          const res = await scoreCandidates(env.DB, {
             amount_hkd: cents / 100,
             tag_ids: ["dining"],
             card_ids: ["card_dbs"],

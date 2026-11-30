@@ -67,6 +67,17 @@ interface VectorQueryBinding {
 
 type SearchBindings = { AI?: EmbeddingBinding; TERMS_INDEX?: VectorQueryBinding };
 
+interface VectorIndexBinding extends VectorQueryBinding {
+  getByIds: TermIndexDeps["getByIds"];
+  upsert: TermIndexDeps["upsert"];
+  deleteByIds: TermIndexDeps["deleteByIds"];
+}
+
+type TermIndexBindings = {
+  AI?: EmbeddingBinding;
+  TERMS_INDEX?: VectorIndexBinding;
+};
+
 // ADR 0014: wire the deployed bindings into the injected deps the query
 // layer uses — a missing binding (or a test calling with no deps) makes the
 // tool answer search_unavailable rather than guess at a fallback.
@@ -128,7 +139,7 @@ export function cardSearchDeps(env: SearchBindings): CardSearchDeps | null {
 
 // ADR 0015: the scheduled reconcile needs the same embed plus the index's
 // mutation surface. Same fail-closed rule — absent bindings mean no run.
-export function termIndexDeps(env: Partial<Env>): TermIndexDeps | null {
+export function termIndexDeps(env: TermIndexBindings): TermIndexDeps | null {
   if (!env.AI || !env.TERMS_INDEX) return null;
   const ai = env.AI;
   const index = env.TERMS_INDEX;
