@@ -14,7 +14,7 @@ The check reads the source for facts — the dirty `SELECT`, the drain `WHERE`, 
 From the repo root:
 
 ```bash
-node .agents/skills/verify-index-sync/check.mjs
+node .agents/skills/verify-index-sync/check.mjs   # or: pnpm verify:index-sync
 ```
 
 Exit 0 means the drain matches the snapshotted triple and the model proves all three properties. Exit 1 prints one shortest trace per finding in the code's words. Exit 2 means a source fact could not be read, the code has a shape no spec models, or the model no longer produces the findings the code predicts. Re-read `reconcileSearchIndex` and `dirtyMarkStatements` before moving the sync commit.
