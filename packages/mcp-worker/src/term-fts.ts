@@ -6,7 +6,12 @@
 // way and OR'd into a MATCH expression.
 
 import type { DocTerm } from "./term-index-sync.js";
-import { TERMS_DOC_SQL, embedHash, termDocument } from "./term-index-sync.js";
+import {
+  TERMS_DOC_SQL,
+  embedHash,
+  groupBy,
+  termDocument,
+} from "./term-index-sync.js";
 
 const STOPWORDS = new Set([
   "a", "an", "and", "are", "at", "be", "by", "card", "for", "from",
@@ -47,18 +52,6 @@ function ftsDocument(
   return ftsTokens(raw).join(" ");
 }
 
-function groupBy<K, V>(
-  rows: { key: K; value: V }[],
-): Map<K, V[]> {
-  const out = new Map<K, V[]>();
-  for (const { key, value } of rows) {
-    const list = out.get(key);
-    if (list) list.push(value);
-    else out.set(key, [value]);
-  }
-  return out;
-}
-
 // ADR 0027: a fingerprint of the generated docs gates the rewrite — a
 // zero-change tick or apply writes nothing. The stored hash is trusted
 // only together with the live row count, so a drifted or truncated
@@ -87,10 +80,14 @@ export async function rebuildTermsFts(
     )
     .all<{ term_id: string; alias: string }>();
   const cardAliases = groupBy(
-    cardRows.map((r) => ({ key: r.card_id, value: r.alias_text })),
+    cardRows,
+    (r) => r.card_id,
+    (r) => r.alias_text,
   );
   const tagAliases = groupBy(
-    termTagAliasRows.map((r) => ({ key: r.term_id, value: r.alias })),
+    termTagAliasRows,
+    (r) => r.term_id,
+    (r) => r.alias,
   );
 
   const docs = terms

@@ -10,20 +10,12 @@ import { buildServer } from "./server";
 // every tool its server registers, and its ## Tools table may not claim a
 // tool the server does not have. Rename or add a tool and this goes red
 // until the doc catches up.
-const tenv = env as unknown as {
-  DB: D1Database;
-  TEST_MIGRATIONS: D1Migration[];
-  SEED_SQL: string;
-  CARDEX_SKILL: string;
-  MAINTAINER_SKILL: string;
-};
-
 beforeEach(async () => {
-  await applyD1Migrations(tenv.DB, tenv.TEST_MIGRATIONS);
-  const statements = tenv.SEED_SQL.split(";")
+  await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+  const statements = env.SEED_SQL.split(";")
     .map((s) => s.trim())
     .filter(Boolean);
-  await tenv.DB.batch(statements.map((sql) => tenv.DB.prepare(sql)));
+  await env.DB.batch(statements.map((sql) => env.DB.prepare(sql)));
 });
 
 async function registeredTools(server: McpServer): Promise<string[]> {
@@ -52,11 +44,11 @@ function claimedTools(skillMd: string): string[] {
 }
 
 describe.each([
-  ["cardex", () => buildServer(tenv.DB), () => tenv.CARDEX_SKILL],
+  ["cardex", () => buildServer(env.DB), () => env.CARDEX_SKILL],
   [
     "cardex-maintainer",
-    () => buildMaintainerServer(tenv.DB),
-    () => tenv.MAINTAINER_SKILL,
+    () => buildMaintainerServer(env.DB),
+    () => env.MAINTAINER_SKILL,
   ],
 ])("%s consumer skill stays in sync with its server", (_, build, skillMd) => {
   it("names every registered tool somewhere in the doc", async () => {
