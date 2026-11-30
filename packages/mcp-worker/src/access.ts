@@ -139,6 +139,7 @@ function claimsEmail(
   return payload.email ?? null;
 }
 
+// model-checked: .agents/skills/verify-access-boundary
 export async function verifyAccessJwt(
   assertion: string,
   jwks: AccessJwks,
