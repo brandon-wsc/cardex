@@ -9,17 +9,13 @@ type AiRun = (model: string, input: unknown) => Promise<unknown>;
 type IndexQuery = (
   vector: unknown,
   options: { filter?: unknown },
-) => Promise<unknown>;
+) => Promise<{ matches: { id: string; score: number }[] }>;
 
-const fakeAi = (run: AiRun): Partial<Env> => ({
-  AI: { run } as Env["AI"],
-});
-const fakeIndex = (query: IndexQuery): Partial<Env> => ({
-  TERMS_INDEX: { query } as Env["TERMS_INDEX"],
-});
+const fakeAi = (run: AiRun) => ({ AI: { run } });
+const fakeIndex = (query: IndexQuery) => ({ TERMS_INDEX: { query } });
 
 describe("termSearchDeps wiring", () => {
-  const fakeEnv = (run: AiRun): Partial<Env> => ({
+  const fakeEnv = (run: AiRun) => ({
     ...fakeAi(run),
     ...fakeIndex(() =>
       Promise.resolve({ matches: [{ id: "term_a", score: 0.8 }] }),
@@ -28,9 +24,7 @@ describe("termSearchDeps wiring", () => {
 
   it("fails closed when either binding is missing", () => {
     expect(termSearchDeps({})).toBeNull();
-    expect(
-      termSearchDeps(fakeAi(() => Promise.resolve({}))),
-    ).toBeNull();
+    expect(termSearchDeps(fakeAi(() => Promise.resolve({})))).toBeNull();
     expect(
       termSearchDeps(fakeIndex(() => Promise.resolve({ matches: [] }))),
     ).toBeNull();
@@ -58,14 +52,13 @@ describe("termSearchDeps wiring", () => {
 describe("cardSearchDeps wiring", () => {
   it("filters card hits to doc_kind=card but keeps the term arm $ne — pre-0024 term vectors stay evidence-eligible", async () => {
     const filters: unknown[] = [];
-    const env: Partial<Env> = {
+    const deps = cardSearchDeps({
       ...fakeAi(() => Promise.resolve({ data: [[0.1, 0.2]] })),
       ...fakeIndex((_vector, options) => {
         filters.push(options.filter);
         return Promise.resolve({ matches: [] });
       }),
-    };
-    const deps = cardSearchDeps(env);
+    });
     await deps!.queryIndex([0.1, 0.2], 3, "card");
     await deps!.queryIndex([0.1, 0.2], 3, "term");
     expect(filters).toEqual([
