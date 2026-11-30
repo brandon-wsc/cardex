@@ -17,12 +17,12 @@ From the repo root:
 node .agents/skills/verify-index-sync/check.mjs   # or: pnpm verify:index-sync
 ```
 
-Exit 0 means the drain matches the snapshotted triple and the model proves all three properties. Exit 1 prints one shortest trace per finding in the code's words. Exit 2 means a source fact could not be read, the code has a shape no spec models, or the model no longer produces the findings the code predicts. Re-read `reconcileSearchIndex` and `dirtyMarkStatements` before moving the sync commit.
+Exit 0 means the drain matches the snapshotted triple and the model proves all three properties. Exit 1 prints the violating trace in the code's words — one per predicted finding under the regressed drain, the checker's single trace under the exact-tuple drain. Exit 2 means a source fact could not be read, the code has a shape no spec models, or the model no longer produces the findings the code predicts. Re-read `reconcileSearchIndex` and `dirtyMarkStatements` before moving the sync commit.
 
 ## How to read a failure
 
 - `remark-wiped`: the drain deleted a row whose `queued_at` it never read. A re-mark that replaced the snapshotted row during the run is gone, and no run classified it.
-- `orphan-vector`: a deleted doc's vector that no later reconcile can reap. The mark that named it was deleted along with an older one, and the binding cannot list index ids.
+- `orphan-vector`: a deleted doc's vector that no later reconcile can reap. The mark that named it was deleted along with an older one, and the binding cannot list index ids. The latch fires on the wipe itself, so the shortest printed trace can end converged — the variant that leaves a live vector behind exists one landing deeper, which is why `MaxGen` is 3.
 
 A finding name outside these two cannot appear — the check only reports invariants it maps. A violation the code shape does not predict is exit 2, not a finding.
 
@@ -34,7 +34,7 @@ A missing expected finding means this skill no longer matches the function. Re-r
 
 Checked against commit `76b7f07b139ce05270a7c1aeae1daa93aadfb1a5`. The skill itself lands in the child of that commit.
 
-Covers `reconcileSearchIndex` from the dirty read to the drain, plus the apply batch that lands the mark. The dirty `SELECT` and the live-doc reads are two actions, so a batch landing between them is modeled — the run carries `snap` older than `snapLive`. One doc, two appliers, one reconcile at a time, three generations, one row per `(doc_kind, doc_id)`. The harm shows at generation 2 against generation 1, so the bound is the claim's edge. A trace that needs a fourth landing is outside it.
+Covers `reconcileSearchIndex` from the dirty read to the drain, plus the apply batch that lands the mark. The dirty `SELECT` and the live-doc reads are two actions, so a batch landing between them is modeled — the run carries `snap` older than `snapLive`. One doc, two appliers, one reconcile at a time, three generations, one row per `(doc_kind, doc_id)`. `remark-wiped` shows at generation 2; `orphan-vector` needs the third — a live re-mark wiped after a later delete. A trace that needs a fourth landing is outside the bound.
 
 A fact write that never touches `dirtyMarkStatements` — an owner console edit, a future code path — is modeled as `AdHocWrite` plus the `floorDebt` ghost: the sweep must heal it before the state counts as quiescent. A mark-less delete is not modeled, and that is honest: nothing can name the vector of a doc the index cannot list, so no floor exists to demonstrate. A mark-less *update* to a live doc is not modeled either: `live` is a set, not a versioned map, so an edit that keeps the doc live stores nothing the sweep could be asked to heal. Whether the real sweep catches it turns on `embed_hash`, which this model does not carry.
 
