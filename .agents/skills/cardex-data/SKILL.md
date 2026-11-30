@@ -22,15 +22,15 @@ pnpm export-seed   # rebuild seed/seed.sql from prod D1 — needs owner-authenti
 
 ## Facts-integrity gate
 
-`scripts/data-check.mjs` runs semantic rules that cannot live in DDL — one SELECT per rule returning only violation rows:
+`scripts/data-check.mjs` runs semantic rules — one SELECT per rule returning only violation rows:
 
 1. Orphan FKs on every declared facts relation (rates/terms→cards, both sides of rate_tags, rate_terms, term_merchants, alias_tags, alias_cards).
 2. `unit` matches `kind` — rebate_percent is `percent`; points uses the units `score_candidates` interprets (points_per_hkd, hkd_per_mile, hkd_per_point).
-3. `rates.value > 0`.
+3. `rates.value` positive and numeric.
 4. Closed effective windows ordered: `effective_from <= effective_to`.
 5. `exclusive_group` pairs with integer `priority` (NULL for ungrouped rates).
 
-Exception: the card_fees fee/waiver pairing rules ARE restated in DDL (migration 0005 CHECKs). Their audit queries stay for snapshot forensics with `ddlEnforced` — the selftest requires the schema itself to reject the planted write.
+Rules 2–5 and the card_fees fee/waiver pairing are also enforced in DDL (0005 + 0015 CHECKs — ADR 0029) and flagged `ddlEnforced` — the selftest requires the schema itself to reject the planted write, and the queries stay as the audit mirror. The orphan-FK rules have no DDL twin beyond the declared FKs; they stay advisory-only.
 
 Before querying the real DB the script self-tests: rebuild migrations + seed in memory, plant a violation per rule, require the check to catch it — a silently broken check cannot go green. `node scripts/data-check.mjs --selftest-only` runs just the proof, no D1 needed. Exit 1 prints offending row ids. CI runs it on every PR, no path filter.
 
