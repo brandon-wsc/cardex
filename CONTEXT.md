@@ -60,6 +60,10 @@ _Avoid_: Discount, exemption
 How a transaction is billed — `local_hkd` (HKD at a Hong Kong merchant), `hkd_outside_hk` (HKD at a merchant outside Hong Kong), or `non_hkd` (a foreign currency). Issuers price the three differently: a foreign-currency rebate needs a foreign-currency bill, and an HKD bill at an outside-Hong-Kong merchant attracts its own cross-border fee.
 _Avoid_: DCC, currency conversion (those describe mechanics, not the spend's class)
 
+**Effective window**:
+The period a rate, term, or fee is valid for — `effective_from` to `effective_to`. Either side NULL means open-ended; an inverted window is a data bug, not a state the record can hold.
+_Avoid_: Promo period, validity (those sound like properties of an offer; the window is just the record's bounds)
+
 **Clause family**:
 A set of terms on different cards that instantiate the same clause concept — near-identical wording *plus* identical structured facts (kind, amounts, period, scope, and the numbers in the text). Different amounts mean different facts and never group. `search_terms` returns one representative per family and lists the remaining members as `sibling_term_ids`; grouping ranks the result list, it never removes a term.
 _Avoid_: Duplicate, cluster, collapse

@@ -2460,29 +2460,6 @@ describe("points units — PRD §5", () => {
     expect(row?.unknown_exclusions).not.toContain("points_value");
   });
 
-  it("flags an unrecognized points unit instead of computing a guess", async () => {
-    await env.DB.prepare(
-      "INSERT INTO rates (id, card_id, kind, value, unit, source_url, " +
-        "last_verified_at, effective_from, effective_to, exclusive_group, priority) " +
-        "VALUES ('rate_odd_unit', 'card_aeon', 'points', 2, 'miles_per_hkd', " +
-        "'https://example.invalid/odd', '2026-10-01', NULL, NULL, NULL, NULL)",
-    ).run();
-    await env.DB.prepare(
-      "INSERT INTO rate_tags (rate_id, tag_id) " +
-        "VALUES ('rate_odd_unit', 'dining')",
-    ).run();
-
-    const res = await scoreCandidates(env.DB, {
-      amount_hkd: 1500,
-      tag_ids: ["dining"],
-      assumptions: { hkd_per_point: 0.1 },
-    });
-    expect(res.ok).toBe(true);
-    if (!res.ok) return;
-    const row = res.candidates.find((c) => c.rate_id === "rate_odd_unit");
-    expect(row?.calculated_rebate_hkd).toBeNull();
-    expect(row?.unknown_exclusions).toContain("points_unit:miles_per_hkd");
-  });
 });
 
 // PRD §5: checked_exclusions clears any term by <kind>:<term id> — the

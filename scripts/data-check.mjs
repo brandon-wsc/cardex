@@ -153,6 +153,7 @@ const CHECKS = [
              VALUES ('zz_bad_window_fee', 'card_hsbc_red', 'annual', 'unknown', 'x',
              '2027-01-01', '2026-01-01')`,
     planted: "zz_bad_window_fee",
+    ddlEnforced: true,
   },
   {
     rule: "card_fees.fee_hkd is NULL or non-negative",
@@ -188,6 +189,7 @@ const CHECKS = [
           FROM rates WHERE kind = 'rebate_percent' AND unit <> 'percent'`,
     mutate: `UPDATE rates SET unit = 'zz_bogus' WHERE id = 'rate_hsbc_dining'`,
     planted: "rate_hsbc_dining",
+    ddlEnforced: true,
   },
   {
     rule: "points rates use a points unit",
@@ -196,6 +198,7 @@ const CHECKS = [
             AND unit NOT IN ('points_per_hkd', 'hkd_per_mile', 'hkd_per_point')`,
     mutate: `UPDATE rates SET unit = 'percent' WHERE id = 'rate_hs_enjoy_other'`,
     planted: "rate_hs_enjoy_other",
+    ddlEnforced: true,
   },
   {
     rule: "rates.value is positive",
@@ -203,6 +206,7 @@ const CHECKS = [
           FROM rates WHERE value <= 0`,
     mutate: `UPDATE rates SET value = 0 WHERE id = 'rate_hsbc_dining'`,
     planted: "rate_hsbc_dining",
+    ddlEnforced: true,
   },
   {
     rule: "rates effective window is ordered",
@@ -213,6 +217,7 @@ const CHECKS = [
     mutate: `UPDATE rates SET effective_from = '2027-01-01', effective_to = '2026-01-01'
              WHERE id = 'rate_citi_overseas'`,
     planted: "rate_citi_overseas",
+    ddlEnforced: true,
   },
   {
     rule: "terms effective window is ordered",
@@ -223,6 +228,7 @@ const CHECKS = [
     mutate: `UPDATE terms SET effective_from = '2027-01-01', effective_to = '2026-01-01'
              WHERE id = 'term_hsbc_dining_cap'`,
     planted: "term_hsbc_dining_cap",
+    ddlEnforced: true,
   },
   {
     rule: "exclusive_group requires priority",
@@ -233,6 +239,7 @@ const CHECKS = [
     mutate: `UPDATE rates SET exclusive_group = 'zz_grp', priority = NULL
              WHERE id = 'rate_amex_blue_base'`,
     planted: "rate_amex_blue_base",
+    ddlEnforced: true,
   },
   {
     rule: "priority requires exclusive_group",
@@ -242,6 +249,7 @@ const CHECKS = [
             AND (exclusive_group IS NULL OR exclusive_group = '')`,
     mutate: `UPDATE rates SET priority = 9 WHERE id = 'rate_amex_blue_base'`,
     planted: "rate_amex_blue_base",
+    ddlEnforced: true,
   },
   {
     rule: "priority is an integer",
@@ -249,6 +257,7 @@ const CHECKS = [
           FROM rates WHERE priority IS NOT NULL AND typeof(priority) <> 'integer'`,
     mutate: `UPDATE rates SET priority = 1.5 WHERE id = 'rate_hsbc_dining'`,
     planted: "rate_hsbc_dining",
+    ddlEnforced: true,
   },
 ];
 
