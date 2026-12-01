@@ -1,6 +1,6 @@
 # mcp-worker
 
-The v1 Worker: a remote MCP endpoint (`/mcp`, streamable HTTP via `createMcpHandler` from the agents SDK — not deprecated `McpAgent`) backed by D1. Query data lives in D1 — `seed/seed.sql` is a generated export snapshot of prod and loads it locally ([ADR 0002](../../docs/adr/0002-maintenance-surface.md)); rows carry their own `source_url` + `illustrative` flag, and `provenance` summarizes them per payload.
+The v1 Worker: a remote MCP endpoint (`/mcp`, streamable HTTP via `createMcpHandler` from the agents SDK — not deprecated `McpAgent`) backed by D1. Query data lives in D1 — `seed/seed.sql` is a generated export snapshot of prod and loads it locally ([ADR 0002](../../docs/adr/0002-maintenance-surface.md)); rows carry `source_url` + `last_verified_at`; the `illustrative` flag on each payload row is derived from those at query time, not stored, and `provenance` summarizes it per payload.
 
 Runtime rules live in `wrangler.jsonc` and the Cloudflare Workers guidance. The compatibility date is the day the Worker was created (or the newest date the pinned workerd supports), and logs and traces are on (`observability.enabled`, `observability.traces.enabled`). `pnpm types` regenerates `worker-configuration.d.ts` after config changes.
 
