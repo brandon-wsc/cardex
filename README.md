@@ -4,7 +4,7 @@
 
 Under the hood Cardex is a pair: an **Agent Skill** ([`skills/cardex`](skills/cardex/SKILL.md)) that teaches the assistant what to check, and a public **remote MCP** endpoint that returns structured, sourced facts. The assistant does the comparing; Cardex never names a best card and never sees your cards.
 
-> **Status:** pre-alpha, live at [cardex.brandonhk.com](https://cardex.brandonhk.com). Facts are cited — ~15 of the most-held HK cards carry a real `source_url` and `last_verified_at`; anything still unverified is flagged `illustrative`.
+> **Status:** v1.1.0, live at [cardex.brandonhk.com](https://cardex.brandonhk.com). Facts are cited — ~15 of the most-held HK cards carry a real `source_url` and `last_verified_at`; anything still unverified is flagged `illustrative`.
 
 ## Review it in 10 minutes
 
@@ -95,8 +95,8 @@ Two more surfaces share the Worker ([ADR 0002](docs/adr/0002-maintenance-surface
 | `get_term`         | Fetch a specific term/condition (cap, exclusion, validity) by `id`       |
 | `list_tags`        | List known spend tags                                                    |
 | `resolve_alias`    | Map a free-text name to canonical tag(s) or card(s)                      |
-| `search_terms`     | Experimental semantic Term discovery — vector candidates, each revalidated against D1 ([ADR 0014](docs/adr/0014-semantic-term-search.md)) |
-| `search_cards`     | Experimental semantic Card discovery — vector candidates, each revalidated against D1 ([ADR 0024](docs/adr/0024-card-discovery.md)) |
+| `search_terms`     | Semantic Term discovery — vector candidates, each revalidated against D1 ([ADR 0014](docs/adr/0014-semantic-term-search.md)) |
+| `search_cards`     | Semantic Card discovery — vector candidates, each revalidated against D1 ([ADR 0024](docs/adr/0024-card-discovery.md)) |
 | `score_candidates` | Score cards for a spend under explicit `assumptions`, and report `unknown_exclusions` |
 | `report_issue`     | File a wrong-or-stale fact into the quarantine queue for the maintenance loop |
 

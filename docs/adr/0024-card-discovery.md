@@ -1,6 +1,6 @@
-# ADR 0024 — Semantic card discovery over card summary docs (experimental)
+# ADR 0024 — Semantic card discovery over card summary docs
 
-- **Status:** Experimental — extends the still-experimental [0014](0014-semantic-term-search.md); §7 cites the pre-rename `term_index_dirty` — the generalized table shipped as `search_index_dirty` (migration 0010)
+- **Status:** Accepted — promoted by [0032](0032-search-discovery-stable.md); extends [0014](0014-semantic-term-search.md); §7 cites the pre-rename `term_index_dirty` — the generalized table shipped as `search_index_dirty` (migration 0010)
 - **Date:** 2026-11-25
 - **Amends:** [0014](0014-semantic-term-search.md) decision 1 — "Terms are the only semantically searchable record" — narrowly, for Card discovery only. Cards remain structured/direct-id for their fact reads; this adds a discovery path, not a second facts surface.
 
@@ -39,6 +39,6 @@ Residual risks are the same family as `search_terms`: all dense arms return cand
 
 - The Worker gains no new bindings — same `AI` and `TERMS_INDEX`; `doc_kind` distinguishes payloads at hydration.
 - `search_glosses` stays unseeded by deliberate choice, not deferral: dictionary expansion is neither free (hand-curated maintenance) nor complete (coverage is unverifiable — the same objection that motivates this tool). Card discovery ships expansion-independent — the eval's 0.815 unscoped-yue recall was measured with no gloss rows at all. If a real zh gap ever surfaces, the remedy under evaluation is a fused multi-query model arm, not a larger dictionary.
-- Promotion to Accepted needs the same bar as 0014: real-query evidence that recall holds and an honest no-answer posture. Retirement deletes the tool and the card-doc rows — D1 is untouched.
+- Promotion to Accepted needed the same bar as 0014: real-query evidence that recall holds and an honest no-answer posture. [0032](0032-search-discovery-stable.md) promoted this status to Accepted and closed that bar; the rationale stays here. Retirement deletes the tool and the card-doc rows — D1 is untouched.
 - This tool returns candidates with evidence — it never names a best card, and `score_candidates` still owns applicability under caller assumptions.
 - Rate-level docs (embedding rate rows so "4% online"-memory queries and condition-vocabulary queries hit directly) are a documented upgrade path pending eval evidence; the spike's miss profile already shows where they would pay.

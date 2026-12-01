@@ -1,6 +1,6 @@
 # ADR 0026 — Materialized clause-family mapping
 
-- **Status:** Experimental — extends the still-experimental [0014](0014-semantic-term-search.md); supersedes the "computed at request time" posture in [0019](0019-search-terms-clause-family.md) §1. The family definition (0019 §1 as gated by [0020](0020-search-terms-gated-clause-family.md) §1–§2) and representative semantics (0019 §2–§4) stand.
+- **Status:** Accepted — promoted by [0032](0032-search-discovery-stable.md); extends [0014](0014-semantic-term-search.md); supersedes the "computed at request time" posture in [0019](0019-search-terms-clause-family.md) §1. The family definition (0019 §1 as gated by [0020](0020-search-terms-gated-clause-family.md) §1–§2) and representative semantics (0019 §2–§4) stand.
 - **Date:** 2026-11-29
 
 ## Context

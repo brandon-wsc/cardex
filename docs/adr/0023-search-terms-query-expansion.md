@@ -1,6 +1,6 @@
 # ADR 0023 — Query-side expansion for search_terms
 
-- **Status:** Experimental — extends the still-experimental [0014](0014-semantic-term-search.md)
+- **Status:** Accepted — promoted by [0032](0032-search-discovery-stable.md); extends [0014](0014-semantic-term-search.md)
 - **Date:** 2026-11-25
 
 ## Context
