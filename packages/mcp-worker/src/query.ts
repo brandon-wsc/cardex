@@ -1088,9 +1088,6 @@ export async function searchTerms(
 
 export interface CardSearchDeps {
   embed(texts: string[]): Promise<number[][]>;
-  // docKind selects which side of the shared cardex-terms index to query.
-  // The server wires it to a metadata filter; hydration re-verifies it —
-  // a term pointer under the card arm is a stale pointer, not a card.
   queryIndex(
     vector: number[],
     topK: number,
