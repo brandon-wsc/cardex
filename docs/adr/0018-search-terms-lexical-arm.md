@@ -1,6 +1,6 @@
 # ADR 0018 — Hybrid lexical arm for search_terms (FTS5 + rank fusion)
 
-- **Status:** Experimental — extends the still-experimental [0014](0014-semantic-term-search.md); promotes or retires with it. §6's unconditional rebuild cadence is amended by [0027](0027-fts-rebuild-skip.md) (skip when inputs are unchanged); this record cites the pre-rename `reconcileTermIndex`/`term_index_dirty` names
+- **Status:** Accepted — promoted by [0032](0032-search-discovery-stable.md); extends [0014](0014-semantic-term-search.md). §6's unconditional rebuild cadence is amended by [0027](0027-fts-rebuild-skip.md) (skip when inputs are unchanged); this record cites the pre-rename `reconcileTermIndex`/`term_index_dirty` names
 - **Date:** 2026-11-22
 
 ## Context

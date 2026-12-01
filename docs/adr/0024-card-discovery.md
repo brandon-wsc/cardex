@@ -1,6 +1,6 @@
-# ADR 0024 — Semantic card discovery over card summary docs (experimental)
+# ADR 0024 — Semantic card discovery over card summary docs
 
-- **Status:** Experimental — extends the still-experimental [0014](0014-semantic-term-search.md); §7 cites the pre-rename `term_index_dirty` — the generalized table shipped as `search_index_dirty` (migration 0010)
+- **Status:** Accepted — promoted by [0032](0032-search-discovery-stable.md); extends [0014](0014-semantic-term-search.md); §7 cites the pre-rename `term_index_dirty` — the generalized table shipped as `search_index_dirty` (migration 0010)
 - **Date:** 2026-11-25
 - **Amends:** [0014](0014-semantic-term-search.md) decision 1 — "Terms are the only semantically searchable record" — narrowly, for Card discovery only. Cards remain structured/direct-id for their fact reads; this adds a discovery path, not a second facts surface.
 
