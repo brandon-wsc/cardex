@@ -32,7 +32,7 @@ A missing expected finding means this skill no longer matches the function. Re-r
 
 ## Coverage
 
-Checked against commit `76b7f07b139ce05270a7c1aeae1daa93aadfb1a5`. The skill itself lands in the child of that commit.
+Checked against commit `1173d02d8a3d9d97999109b26993692d1014802b`. The skill first landed in the child of `76b7f07b139ce05270a7c1aeae1daa93aadfb1a5`.
 
 Covers `reconcileSearchIndex` from the dirty read to the drain, plus the apply batch that lands the mark. The dirty `SELECT` and the live-doc reads are two actions, so a batch landing between them is modeled — the run carries `snap` older than `snapLive`. One doc, two appliers, one reconcile at a time, three generations, one row per `(doc_kind, doc_id)`. `remark-wiped` shows at generation 2; `orphan-vector` needs the third — a live re-mark wiped after a later delete. A trace that needs a fourth landing is outside the bound.
 
