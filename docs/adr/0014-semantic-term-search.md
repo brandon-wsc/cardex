@@ -34,5 +34,5 @@ ADR 0002's boundary — "lookups are structured; request-time scraping and embed
 
 - The Worker gains `AI` and `TERMS_INDEX` bindings in `wrangler.jsonc`; the index (`cardex-terms`, 1024 dims, cosine) must be created and populated before deploy — the owner runs the script, matching ADR 0002's rule that agents hold no account credentials.
 - `AGENTS.md` boundary 2 is amended: embedding search is permitted in the derived-index, D1-revalidated shape described here — and only for Terms.
-- This ADR was Experimental when written; [0032](0032-search-discovery-stable.md) promoted it to Accepted. Retirement still needs only deleting the tool, the binding, and the index — D1 is untouched either way.
+- Written as **Experimental**, this ADR records a reversible prototype. Its promotion bar was real-query evidence that recall holds, a no-answer posture that does not mislead, and an index-sync cadence the owner accepts. Retirement needs only deleting the tool, the binding, and the index — D1 is untouched either way. [0032](0032-search-discovery-stable.md) promoted this status to Accepted and closed that bar; the rationale stays here.
 - Index staleness is observable (`dropped_ids`) but not alarming: a Term deleted in D1 keeps no dangerous residue because hydration hides it; the residue is only wasted index space until the script's delete list runs.

@@ -58,7 +58,7 @@
       "migrations_dir": "migrations"
     }
   ],
-  // ADR 0014 (experimental): search_terms embeds the query with Workers AI
+  // ADR 0014: search_terms embeds the query with Workers AI
   // bge-m3, takes nearest neighbors from a Vectorize index of Term pointers,
   // then revalidates every hit against D1. The index is a derived candidate
   // store only — it never serves facts. The owner creates/populates

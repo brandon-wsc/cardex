@@ -631,7 +631,7 @@ export async function getTerm(db: Db, id: string) {
   };
 }
 
-// ADR 0014 (experimental): semantic Term discovery. The vector index only
+// ADR 0014: semantic Term discovery. The vector index only
 // ever nominates candidate term ids — hydration applies the card_id filter
 // and the as_of window against D1, so the index can shrink the result set
 // (stale/expired pointers drop out as dropped_ids) but can never widen it
@@ -1094,7 +1094,7 @@ export async function searchTerms(
   });
 }
 
-// ADR 0024 (experimental): semantic Card discovery. Same contract as
+// ADR 0024: semantic Card discovery. Same contract as
 // search_terms — the index only nominates ids; hydration enforces the
 // issuer / tag_id / as_of scopes against D1, so the index can shrink the
 // result set (stale or foreign pointers drop out as dropped_ids) but can
