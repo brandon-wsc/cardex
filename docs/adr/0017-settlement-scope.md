@@ -1,6 +1,6 @@
 # ADR 0017 — Settlement scope: billing-currency gates and the cross-border HKD fee
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-20
 - **Supersedes:** —
 

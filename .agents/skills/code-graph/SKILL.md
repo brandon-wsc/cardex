@@ -9,7 +9,7 @@ triggers:
 # Cardex knowledge graph
 
 This repo publishes a graphify knowledge graph on every `dev` push
-(daily semantic enrichment on top). Fetch it over HTTP — works for any
+(weekly semantic enrichment on top). Fetch it over HTTP — works for any
 agent, no local install:
 
 - Report — agents start here: https://cardex-graph.unhinted.workers.dev/GRAPH_REPORT.md

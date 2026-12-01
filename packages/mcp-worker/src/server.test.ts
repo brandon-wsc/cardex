@@ -183,6 +183,32 @@ describe("strict tool input", () => {
     }
   });
 
+  it("accepts the documented currency and settlement inputs", async () => {
+    const { client, server } = await connect();
+    try {
+      const res = await client.callTool({
+        name: "score_candidates",
+        arguments: {
+          amount: 100,
+          currency: "USD",
+          tag_ids: ["dining"],
+          merchant_outside_hk: true,
+          assumptions: { hkd_per_foreign_unit: 7.8 },
+        },
+      });
+      expect(res.isError).not.toBe(true);
+      expect(res.structuredContent).toMatchObject({
+        ok: true,
+        amount_hkd: 780,
+        currency: "USD",
+        merchant_outside_hk: true,
+      });
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
   it("still answers a well-formed lookup_rates call", async () => {
     const { client, server } = await connect();
     try {

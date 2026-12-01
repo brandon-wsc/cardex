@@ -20,7 +20,7 @@ Product and architecture decisions. STATUS may point here; **ADRs are the record
 | [0014](./0014-semantic-term-search.md) | Semantic term search over a derived Vectorize index | Experimental — decision 7 superseded by 0015; decision 1 amended by 0024 |
 | [0015](./0015-term-index-sync.md) | Term-index sync via apply-time dirty marks + scheduled reconcile | Accepted — supersedes 0014 decision 7; extended to card docs by 0024 |
 | [0016](./0016-usage-counters.md) | Server-side usage counters via Workers Analytics Engine | Accepted |
-| [0017](./0017-settlement-scope.md) | Settlement scope: billing-currency gates and the cross-border HKD fee | Proposed |
+| [0017](./0017-settlement-scope.md) | Settlement scope: billing-currency gates and the cross-border HKD fee | Accepted |
 | [0018](./0018-search-terms-lexical-arm.md) | Hybrid lexical arm for search_terms (D1 FTS5 + rank fusion) | Experimental — extends 0014; §6 cadence amended by 0027 |
 | [0019](./0019-search-terms-clause-family.md) | Clause-family grouping for search_terms results | Experimental — extends 0014; family definition superseded by 0020, §1 request-time posture by 0026 |
 | [0020](./0020-search-terms-gated-clause-family.md) | Gated similarity clustering for clause families | Experimental — supersedes 0019 §1 |
