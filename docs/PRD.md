@@ -1,6 +1,6 @@
 # Cardex — PRD
 
-Status: Draft v0.6 · Owner: Brandon · Last updated: 2026-11-30
+Status: Draft v0.6 · Owner: Brandon · Last updated: 2026-12-01
 
 Cardex is a pair: a **playbook** that teaches a personal agent how to reason about Hong Kong credit cards, and a **facts backend** — a Cloudflare Worker in `packages/mcp-worker`, a public remote MCP endpoint backed by D1. The playbook ships in `skills/cardex` ([ADR 0001](adr/0001-product-shape.md)); this document specifies the backend and its contract. Query data is a generated export of the prod D1 facts in `seed/seed.sql` — verified rows carry a real `source_url` and `last_verified_at`; rows still being researched are flagged `illustrative` and must not be cited as issuer terms.
 
@@ -258,9 +258,9 @@ Dependencies are pinned. `.npmrc` refuses a release younger than 7 days.
 | P | Feature |
 |---|---|
 | **P0** (done) | D1 schema + synthetic seed, the six tools, provenance on every payload, `limit` cap, `wrangler dev` + `pnpm demo` |
-| **P1** | Contract deltas — `card_ids`, `as_of`, `limit` → 100, rate `unit`, `last_verified_at`, `seed_as_of`, `reports` table + `report_issue`, expanded term kinds (post-audit); vitest + CI test job |
-| **P2** | Cited seed (popular-cards-first), real `database_id` + workers.dev route, playbook content in `skills/cardex`, `skills/cardex-maintainer` + the live maintenance loop — `/maintainer` endpoint, `proposals` table, `/admin` portal, scheduled seed export ([ADR 0002](adr/0002-maintenance-surface.md)) |
-| **P3** | Rate limiting if abuse shows up, pasteable packaging for non-MCP clients, freshness cadence tuning |
+| **P1** (done) | Contract deltas — `card_ids`, `as_of`, `limit` → 100, rate `unit`, `last_verified_at`, `seed_as_of`, `reports` table + `report_issue`, expanded term kinds (post-audit); vitest + CI test job |
+| **P2** (done) | Cited seed (popular-cards-first), real `database_id` + workers.dev route, playbook content in `skills/cardex`, `skills/cardex-maintainer` + the live maintenance loop — `/maintainer` endpoint, `proposals` table, `/admin` portal, scheduled seed export ([ADR 0002](adr/0002-maintenance-surface.md)) |
+| **P3** | Abuse-driven rate-limit tuning, pasteable packaging for non-MCP clients, freshness cadence tuning |
 
 ## 11. Out of Scope
 
@@ -268,12 +268,8 @@ A consumer "which card" app, a wallet, a second approver on the portal (one owne
 
 ## 12. Open Questions
 
-Resolved by the [term-kind audit](term-kind-audit.md): the term-kind enum (12 kinds), effective windows on rates, and the `period` vocabulary.
+The [term-kind audit](term-kind-audit.md) fixed the original 12 kinds, effective windows on rates, and the `period` vocabulary; [ADR 0017](adr/0017-settlement-scope.md) later added `settlement`, so the enum now has 13 kinds. The cited-seed card list has landed, `score_candidates` is shipped, and ADR 0029 freezes the rate `unit` vocabulary in the schema.
 
-1. The cited-seed card list — which ~15–20 most-held cards? Owner picks; the maintenance agent researches.
-2. Does `score_candidates` still ship to real callers only once the cited seed lands?
-3. `resolve_alias`: keep exact-or-contains, or tighten short tokens like `red`?
-4. Maintenance cadence — weekly or biweekly scheduled passes, and what reactive triggers exist beyond the owner asking?
-5. `report_issue` at scale — when does rate limiting move from P3?
-6. `unit` vocabulary on rates — a fixed enum or an open string?
-7. Watchlist mechanics deferred to `text`: `mission` (nth-transaction rewards), banded/marginal rebate, recurring day-of-month schedules — revisit if the cited seed shows them often.
+1. `resolve_alias`: keep exact-or-contains, or tighten short tokens like `red`?
+2. Maintenance cadence — weekly or biweekly scheduled passes, and what reactive triggers exist beyond the owner asking?
+3. Watchlist mechanics deferred to `text`: `mission` (nth-transaction rewards), banded/marginal rebate, recurring day-of-month schedules — revisit if the cited seed shows them often.
