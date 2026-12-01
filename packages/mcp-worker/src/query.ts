@@ -631,14 +631,6 @@ export async function getTerm(db: Db, id: string) {
   };
 }
 
-// ADR 0014 (experimental): semantic Term discovery. The vector index only
-// ever nominates candidate term ids — hydration applies the card_id filter
-// and the as_of window against D1, so the index can shrink the result set
-// (stale/expired pointers drop out as dropped_ids) but can never widen it
-// or supply a fact. Every hit carries its raw retrieval `similarity` —
-// a rank signal for the caller, never a fact, confidence, or an
-// applicability claim; no calibrated cutoff exists, so the optional
-// min_similarity floor is a caller knob, not a Cardex policy.
 export interface TermSearchDeps {
   embed(texts: string[]): Promise<number[][]>;
   queryIndex(
@@ -1094,19 +1086,8 @@ export async function searchTerms(
   });
 }
 
-// ADR 0024 (experimental): semantic Card discovery. Same contract as
-// search_terms — the index only nominates ids; hydration enforces the
-// issuer / tag_id / as_of scopes against D1, so the index can shrink the
-// result set (stale or foreign pointers drop out as dropped_ids) but can
-// never widen it or supply a fact. Retrieval is a single dense arm —
-// no lexical arm, and expansion is a soft dep that can only append
-// tokens. matched_term_ids echoes the same query's term hits on the
-// card — evidence of why it surfaced, never a vote in ranking.
 export interface CardSearchDeps {
   embed(texts: string[]): Promise<number[][]>;
-  // docKind selects which side of the shared cardex-terms index to query.
-  // The server wires it to a metadata filter; hydration re-verifies it —
-  // a term pointer under the card arm is a stale pointer, not a card.
   queryIndex(
     vector: number[],
     topK: number,

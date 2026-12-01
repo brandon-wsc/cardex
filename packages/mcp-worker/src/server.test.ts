@@ -2,6 +2,7 @@ import { applyD1Migrations, env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { D1Migration } from "@cloudflare/vitest-plugin";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { buildMaintainerServer } from "./maintainer-server";
 import { buildServer } from "./server";
 
 // Wire-level contract specs for PRD v0.4: every tool input schema is strict.
@@ -56,6 +57,32 @@ describe("public tool surface", () => {
     } finally {
       await client.close();
       await server.close();
+    }
+  });
+
+  it("describes search_terms and search_cards as stable discovery", async () => {
+    for (const build of [
+      () => buildServer(env.DB),
+      () => buildMaintainerServer(env.DB),
+    ]) {
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      const server = build();
+      await server.connect(serverTransport);
+      const client = new Client({ name: "cardex-test", version: "0.0.0" });
+      await client.connect(clientTransport);
+      try {
+        const { tools } = await client.listTools();
+        for (const name of ["search_terms", "search_cards"]) {
+          const description =
+            tools.find((tool) => tool.name === name)?.description ?? "";
+          expect(description).not.toMatch(/experimental/i);
+          expect(description.startsWith("Discovery of ")).toBe(true);
+        }
+      } finally {
+        await client.close();
+        await server.close();
+      }
     }
   });
 });

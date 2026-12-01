@@ -1,6 +1,6 @@
-# ADR 0014 — Semantic Term discovery over a derived vector index (experimental)
+# ADR 0014 — Semantic Term discovery over a derived vector index
 
-- **Status:** Experimental — not yet a locked product contract. Decision 7 is superseded by [0015](0015-term-index-sync.md); decision 1 is amended by [0024](0024-card-discovery.md), which adds Card discovery to the same index. Every other decision stands.
+- **Status:** Accepted — promoted by [0032](0032-search-discovery-stable.md). Decision 7 is superseded by [0015](0015-term-index-sync.md); decision 1 is amended by [0024](0024-card-discovery.md), which adds Card discovery to the same index. Every other decision stands.
 - **Date:** 2026-11-16
 - **Supersedes:** the "embedding search stays out" boundary in [0002](0002-maintenance-surface.md) (and the matching PRD §11 line) — narrowly, for Term discovery only
 
@@ -34,5 +34,5 @@ ADR 0002's boundary — "lookups are structured; request-time scraping and embed
 
 - The Worker gains `AI` and `TERMS_INDEX` bindings in `wrangler.jsonc`; the index (`cardex-terms`, 1024 dims, cosine) must be created and populated before deploy — the owner runs the script, matching ADR 0002's rule that agents hold no account credentials.
 - `AGENTS.md` boundary 2 is amended: embedding search is permitted in the derived-index, D1-revalidated shape described here — and only for Terms.
-- This ADR is **Experimental**: it records a reversible prototype. Promotion to Accepted needs real-query evidence that recall holds, a no-answer posture that does not mislead, and an index-sync cadence the owner accepts; retirement needs only deleting the tool, the binding, and the index — D1 is untouched either way.
+- Written as **Experimental**, this ADR records a reversible prototype. Its promotion bar was real-query evidence that recall holds, a no-answer posture that does not mislead, and an index-sync cadence the owner accepts. Retirement needs only deleting the tool, the binding, and the index — D1 is untouched either way. [0032](0032-search-discovery-stable.md) promoted this status to Accepted and closed that bar; the rationale stays here.
 - Index staleness is observable (`dropped_ids`) but not alarming: a Term deleted in D1 keeps no dangerous residue because hydration hides it; the residue is only wasted index space until the script's delete list runs.

@@ -1,7 +1,7 @@
 # Cardex — Roadmap
 
 > **Stack:** Cloudflare Workers · TypeScript · D1 (SQLite) · remote MCP
-> **Status:** pre-alpha. Live at `cardex.brandonhk.com` over a cited-seeded D1; `wrangler dev` for local work.
+> **Status:** v1.1.0 released. Live at `cardex.brandonhk.com` over a cited-seeded D1; `wrangler dev` for local work.
 
 Language for the nouns below is [`CONTEXT.md`](../CONTEXT.md). Locked trade-offs are [`docs/adr/`](adr/).
 
@@ -51,7 +51,7 @@ Tool behavior is specified in [`docs/PRD.md`](PRD.md) and implemented in `packag
 4. **Cited seed + deploy** — done. ~15 most-held HK cards with real `source_url`s + `last_verified_at`; live on the `cardex.brandonhk.com` custom domain (`workers_dev: false` instead of a workers.dev route).
 5. **Playbook + maintenance live** — done. `skills/cardex` + `skills/cardex-maintainer` published; `/maintainer` endpoint, `proposals` table, `/admin` portal behind Access, monthly seed-export workflow ([ADR 0002](adr/0002-maintenance-surface.md)).
 
-Post-v1 work is ADR-gated, not phased — e.g. experimental `search_terms` ([ADR 0014](adr/0014-semantic-term-search.md)) and its index sync ([ADR 0015](adr/0015-term-index-sync.md)) landed after the phases above.
+Post-v1 work is ADR-gated, not phased — e.g. `search_terms` ([ADR 0014](adr/0014-semantic-term-search.md)) and its index sync ([ADR 0015](adr/0015-term-index-sync.md)) landed after the phases above.
 
 ## Out of scope
 

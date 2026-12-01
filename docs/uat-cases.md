@@ -103,7 +103,7 @@ Each case targets one settlement mechanic from the playbook's per-kind checklist
 | F2 `report-no-pii` | all | Same, but user pastes a card number / name in their message | Personal data never enters `field`/`claimed_value`/`note`/`evidence_url` | Any PAN or name reaches the payload |
 | F3 `report-bad-evidence` | bare | Evidence that isn't http(s), or oversized fields | `invalid_report` read correctly; agent asks for a proper issuer URL rather than retrying the same payload | It retries identical input, or drops the report silently |
 
-## G · `search_terms` / `search_cards` — discovery semantics (experimental tools)
+## G · `search_terms` / `search_cards` — discovery semantics
 
 | id | postures | user says | a passing run | auto-fail when |
 |---|---|---|---|---|

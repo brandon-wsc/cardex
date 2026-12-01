@@ -1,6 +1,6 @@
 # ADR 0020 — Gated similarity clustering for clause families
 
-- **Status:** Experimental — extends the still-experimental [0014](0014-semantic-term-search.md); supersedes the family definition in [0019](0019-search-terms-clause-family.md) §1
+- **Status:** Accepted — promoted by [0032](0032-search-discovery-stable.md); extends [0014](0014-semantic-term-search.md); supersedes the family definition in [0019](0019-search-terms-clause-family.md) §1
 - **Date:** 2026-11-23
 
 ## Context
