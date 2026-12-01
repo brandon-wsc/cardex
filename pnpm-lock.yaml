@@ -69,21 +69,6 @@ importers:
       '@astrojs/preact':
         specifier: 6.1.1
         version: 6.1.1(@babel/core@7.29.7(supports-color@10.2.2))(@types/node@22.13.14)(esbuild@0.28.2)(preact@10.29.8)(supports-color@10.2.2)(tsx@4.23.15)(yaml@2.9.1)
-      '@fontsource/ibm-plex-mono':
-        specifier: 5.3.0
-        version: 5.3.0
-      '@fontsource/ibm-plex-sans':
-        specifier: 5.3.0
-        version: 5.3.0
-      '@fontsource/newsreader':
-        specifier: 5.3.0
-        version: 5.3.0
-      '@fontsource/noto-sans-hk':
-        specifier: 5.3.1
-        version: 5.3.1
-      '@fontsource/noto-serif-hk':
-        specifier: 5.3.1
-        version: 5.3.1
       astro:
         specifier: 7.4.7
         version: 7.4.7(@types/node@22.13.14)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)
@@ -793,21 +778,6 @@ packages:
   '@eslint/plugin-kit@0.7.3':
     resolution: {integrity: sha512-IkO+/KEUvwbVpiURZg+P7zF74z5Jxe0UgJxVni+RtoHQ6IZieXaO02kmadomap/q+l6bc/jdPGGqTjhuZnuz1Q==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24}
-
-  '@fontsource/ibm-plex-mono@5.3.0':
-    resolution: {integrity: sha512-eTgnZjZEGk1QtD3ZstF+Vclo2HLAni8YMy34/DxllwZvyz1lR/1RF/xTiAquOBO7MvqBx8D2Ig2WCPMVfdZu7Q==}
-
-  '@fontsource/ibm-plex-sans@5.3.0':
-    resolution: {integrity: sha512-CbE4CbbEEZJX860XyUiRpsksXIQR8Rp2XDva2VO53NJox9tVNtusrysd2x5YkUEY3ErQ66W1IiiQL8/wihhw5w==}
-
-  '@fontsource/newsreader@5.3.0':
-    resolution: {integrity: sha512-AFR6ZKY89GNL+9qBI2P2+66NhD5bhOj/v6fsLnFYLM4E0JnMB1yKb+Ro8cA64i1hwAWoBfTq5CHJGWH1toLDkw==}
-
-  '@fontsource/noto-sans-hk@5.3.1':
-    resolution: {integrity: sha512-Qa0JCgSJEzudHLzLLX0gwEjfx/BHEHgmBvvLJK6kk37u+UPflbHxcUCfWpLdKYpBfXZxijavK7jI1Cvo98DffQ==}
-
-  '@fontsource/noto-serif-hk@5.3.1':
-    resolution: {integrity: sha512-nR9aavMxhKp+7r23LPo29YbmT47rJuUf9QHqoLmKMnrRLGVB0i4cq55kZghphuA//iPXHpGLSnRhj4M6u9GDzA==}
 
   '@hono/node-server@2.1.5':
     resolution: {integrity: sha512-MgP/I06GdvsilDspMk/qmRzpk8LOUStP6jFAbSRi40W09DhoyUn+Mj7eyKICPqeYKybOjVFLVIAQzvu1bfIa7Q==}
@@ -4567,16 +4537,6 @@ snapshots:
     dependencies:
       '@eslint/core': 1.2.1
       levn: 0.4.1
-
-  '@fontsource/ibm-plex-mono@5.3.0': {}
-
-  '@fontsource/ibm-plex-sans@5.3.0': {}
-
-  '@fontsource/newsreader@5.3.0': {}
-
-  '@fontsource/noto-sans-hk@5.3.1': {}
-
-  '@fontsource/noto-serif-hk@5.3.1': {}
 
   '@hono/node-server@2.1.5(hono@4.13.14)':
     dependencies:

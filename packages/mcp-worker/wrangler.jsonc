@@ -45,6 +45,11 @@
   // (`wrangler secret put ADMIN_EMAIL`) so the owner address never lands
   // in committed config. Cloudflare Access is the real boundary; this is
   // the second check inside the Worker.
+  //
+  // ADR 0030: /mcp reads ride env.DB.withSession("first-unconstrained") so
+  // read replicas can answer the day replication is enabled. The toggle is
+  // database-level (dashboard/API — wrangler config cannot express it) and
+  // is deliberately OFF while the feature is beta and callers are HK-based.
   "d1_databases": [
     {
       "binding": "DB",

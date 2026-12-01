@@ -2,7 +2,7 @@
 
 ## Starting point
 
-The public contract is a facts backend, not an answer generator: `resolve_alias` maps known words to references; `lookup_rates` and `score_candidates` query D1 with explicit filters; rate and term records carry provenance and effective windows. Embedding search is currently out of scope, so shipping it would require a PRD change and an architectural decision. The existing D1 dataset is the agreed reference corpus for this retrieval eval; [STATUS](STATUS.md) still describes its facts as synthetic, so retrieval performance is not evidence of issuer-term accuracy. Sources: [PRD §§3–5, 11](PRD.md), [ADR 0001](adr/0001-product-shape.md), [ADR 0002](adr/0002-maintenance-surface.md), [ADR 0003](adr/0003-facts-language.md), [query implementation](../packages/mcp-worker/src/query.ts).
+The public contract is a facts backend, not an answer generator: `resolve_alias` maps known words to references; `lookup_rates` and `score_candidates` query D1 with explicit filters; rate and term records carry provenance and effective windows. Embedding search is currently out of scope, so shipping it would require a PRD change and an architectural decision. The existing D1 dataset is the agreed reference corpus for this retrieval eval; [STATUS](STATUS.md) described its facts as synthetic at the time, so retrieval performance here is not evidence of issuer-term accuracy. Sources: [PRD §§3–5, 11](PRD.md), [ADR 0001](adr/0001-product-shape.md), [ADR 0002](adr/0002-maintenance-surface.md), [ADR 0003](adr/0003-facts-language.md), [query implementation](../packages/mcp-worker/src/query.ts).
 
 ## Agreed question and scope
 

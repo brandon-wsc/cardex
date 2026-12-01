@@ -4,12 +4,9 @@
 //
 // Each check is one SELECT that returns only violation rows (id + detail),
 // so a clean snapshot returns zero rows. The rules are derived from the
-// PRD and migrations 0001-0005, not restated in DDL — that is why they
-// live here as a gate instead of schema constraints.
-//
-// Exception: the card_fees fee/waiver pairing rules ARE restated in DDL
-// (migration 0005 CHECKs). Their audit queries stay for snapshot
-// forensics, and they carry `ddlEnforced` — for those, the selftest
+// PRD and migrations 0001-0005; the DDL-expressible ones are also enforced
+// as schema CHECKs (0005 card_fees pairing, 0015 facts checks — ADR 0029)
+// and carry `ddlEnforced` — for those, the selftest
 // requires the schema itself to reject the planted write. A successful
 // insert means the guard regressed, not that the check works:
 //
@@ -153,11 +150,14 @@ const CHECKS = [
              VALUES ('zz_bad_window_fee', 'card_hsbc_red', 'annual', 'unknown', 'x',
              '2027-01-01', '2026-01-01')`,
     planted: "zz_bad_window_fee",
+    ddlEnforced: true,
   },
   {
     rule: "card_fees.fee_hkd is NULL or non-negative",
     sql: `SELECT id, 'fee_hkd ' || fee_hkd AS detail
-          FROM card_fees WHERE fee_hkd < 0`,
+          FROM card_fees WHERE fee_hkd < 0
+            OR (fee_hkd IS NOT NULL
+                AND typeof(fee_hkd) NOT IN ('integer', 'real'))`,
     mutate: `INSERT INTO card_fees (id, card_id, kind, fee_hkd, waiver_policy, text)
              VALUES ('zz_neg_fee', 'card_hsbc_red', 'annual', -5, 'unknown', 'x')`,
     planted: "zz_neg_fee",
@@ -188,6 +188,7 @@ const CHECKS = [
           FROM rates WHERE kind = 'rebate_percent' AND unit <> 'percent'`,
     mutate: `UPDATE rates SET unit = 'zz_bogus' WHERE id = 'rate_hsbc_dining'`,
     planted: "rate_hsbc_dining",
+    ddlEnforced: true,
   },
   {
     rule: "points rates use a points unit",
@@ -196,13 +197,16 @@ const CHECKS = [
             AND unit NOT IN ('points_per_hkd', 'hkd_per_mile', 'hkd_per_point')`,
     mutate: `UPDATE rates SET unit = 'percent' WHERE id = 'rate_hs_enjoy_other'`,
     planted: "rate_hs_enjoy_other",
+    ddlEnforced: true,
   },
   {
     rule: "rates.value is positive",
     sql: `SELECT id, 'value ' || value AS detail
-          FROM rates WHERE value <= 0`,
+          FROM rates WHERE value <= 0
+            OR typeof(value) NOT IN ('integer', 'real')`,
     mutate: `UPDATE rates SET value = 0 WHERE id = 'rate_hsbc_dining'`,
     planted: "rate_hsbc_dining",
+    ddlEnforced: true,
   },
   {
     rule: "rates effective window is ordered",
@@ -213,6 +217,7 @@ const CHECKS = [
     mutate: `UPDATE rates SET effective_from = '2027-01-01', effective_to = '2026-01-01'
              WHERE id = 'rate_citi_overseas'`,
     planted: "rate_citi_overseas",
+    ddlEnforced: true,
   },
   {
     rule: "terms effective window is ordered",
@@ -223,6 +228,7 @@ const CHECKS = [
     mutate: `UPDATE terms SET effective_from = '2027-01-01', effective_to = '2026-01-01'
              WHERE id = 'term_hsbc_dining_cap'`,
     planted: "term_hsbc_dining_cap",
+    ddlEnforced: true,
   },
   {
     rule: "exclusive_group requires priority",
@@ -233,6 +239,7 @@ const CHECKS = [
     mutate: `UPDATE rates SET exclusive_group = 'zz_grp', priority = NULL
              WHERE id = 'rate_amex_blue_base'`,
     planted: "rate_amex_blue_base",
+    ddlEnforced: true,
   },
   {
     rule: "priority requires exclusive_group",
@@ -242,6 +249,7 @@ const CHECKS = [
             AND (exclusive_group IS NULL OR exclusive_group = '')`,
     mutate: `UPDATE rates SET priority = 9 WHERE id = 'rate_amex_blue_base'`,
     planted: "rate_amex_blue_base",
+    ddlEnforced: true,
   },
   {
     rule: "priority is an integer",
@@ -249,6 +257,7 @@ const CHECKS = [
           FROM rates WHERE priority IS NOT NULL AND typeof(priority) <> 'integer'`,
     mutate: `UPDATE rates SET priority = 1.5 WHERE id = 'rate_hsbc_dining'`,
     planted: "rate_hsbc_dining",
+    ddlEnforced: true,
   },
 ];
 

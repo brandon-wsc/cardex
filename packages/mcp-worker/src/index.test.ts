@@ -7,22 +7,16 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { D1Migration } from "@cloudflare/vitest-plugin";
 import worker from "./index";
 
-const tenv = env as unknown as {
-  DB: D1Database;
-  TEST_MIGRATIONS: D1Migration[];
-  SEED_SQL: string;
-};
-
 beforeEach(async () => {
-  await applyD1Migrations(tenv.DB, tenv.TEST_MIGRATIONS);
-  const statements = tenv.SEED_SQL.split(";")
+  await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+  const statements = env.SEED_SQL.split(";")
     .map((s) => s.trim())
     .filter(Boolean);
-  await tenv.DB.batch(statements.map((sql) => tenv.DB.prepare(sql)));
+  await env.DB.batch(statements.map((sql) => env.DB.prepare(sql)));
 });
 
 const baseEnv = {
-  DB: tenv.DB,
+  DB: env.DB,
   MAINTAINER_TOKEN: "test-token",
   ADMIN_EMAIL: "owner@example.com",
   DEV_ADMIN_EMAIL: "owner@example.com",
@@ -272,6 +266,51 @@ describe("admin api write checks", () => {
     await expect(res.json()).resolves.toMatchObject({
       error: "invalid_decision",
     });
+  });
+});
+
+// ADR 0030: the /mcp handler must open a first-unconstrained session per
+// request — a regression back to the raw env.DB handle would silently pin
+// every read to the primary even after replication is enabled.
+describe("mcp session wiring", () => {
+  it("serves /mcp through a first-unconstrained D1 session", async () => {
+    const constraints: unknown[] = [];
+    const spyDb = new Proxy(env.DB, {
+      get(target, prop, recv) {
+        if (prop === "withSession") {
+          return (constraint?: unknown) => {
+            constraints.push(constraint);
+            return target.withSession(
+              constraint as "first-unconstrained",
+            );
+          };
+        }
+        return Reflect.get(target, prop, recv);
+      },
+    });
+    const res = await call(
+      "/mcp",
+      post(
+        {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "list_tags", arguments: {} },
+        },
+        { accept: "application/json, text/event-stream" },
+      ),
+      { DB: spyDb },
+    );
+    expect(res.status).toBe(200);
+    expect(constraints).toEqual(["first-unconstrained"]);
+    // Streamable HTTP answers as SSE — the JSON-RPC payload rides the data line.
+    const data = (await res.text())
+      .split("\n")
+      .find((l) => l.startsWith("data: "));
+    const body = JSON.parse(data!.slice(6)) as {
+      result?: { structuredContent?: { ok?: boolean } };
+    };
+    expect(body.result?.structuredContent?.ok).toBe(true);
   });
 });
 

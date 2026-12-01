@@ -5,7 +5,7 @@ import cardex from "./scripts/eslint-local-rules.mjs";
 export default tseslint.config(
   {
     // Generated declarations and vendored trees are not reviewed code.
-    ignores: ["**/*.d.ts", "**/dist/**", "**/node_modules/**"],
+    ignores: ["**/*.d.ts", "**/.wrangler/**", "**/dist/**", "**/node_modules/**"],
   },
   {
     files: ["packages/mcp-worker/src/**/*.ts"],

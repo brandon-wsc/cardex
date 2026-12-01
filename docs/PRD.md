@@ -1,6 +1,6 @@
 # Cardex — PRD
 
-Status: Draft v0.6 · Owner: Brandon · Last updated: 2026-11-30
+Status: Draft v0.6 · Owner: Brandon · Last updated: 2026-12-01
 
 Cardex is a pair: a **playbook** that teaches a personal agent how to reason about Hong Kong credit cards, and a **facts backend** — a Cloudflare Worker in `packages/mcp-worker`, a public remote MCP endpoint backed by D1. The playbook ships in `skills/cardex` ([ADR 0001](adr/0001-product-shape.md)); this document specifies the backend and its contract. Query data is a generated export of the prod D1 facts in `seed/seed.sql` — verified rows carry a real `source_url` and `last_verified_at`; rows still being researched are flagged `illustrative` and must not be cited as issuer terms.
 
@@ -82,7 +82,7 @@ Shared envelope on every success and failure:
 { "provenance": { "kind": "synthetic-seed" | "mixed-seed" | "cited-seed", "illustrative": true | false, "note": "…" }, "seed_as_of": "2026-10-31" }
 ```
 
-`provenance` is computed per payload, not a fixed constant. A rate or term record is **verified** when `source_url` is a real URL — anything but the seed placeholder host `example.invalid` — and `last_verified_at` is set; every other record is `illustrative: true`. The envelope summarizes the fact records the payload returned: `cited-seed` (`illustrative: false`) when all are verified, `mixed-seed` (`illustrative: true`) when some are, and `synthetic-seed` (`illustrative: true`) when all are — or when the payload carries no fact records at all (errors, empty pages, tag and alias lists, report acknowledgements). The per-record `illustrative` flag is the truth; the envelope is the summary.
+`provenance` is computed per payload, not a fixed constant. A rate or term record is **verified** when `source_url` is a real URL — anything but the seed placeholder host `example.invalid` — and `last_verified_at` is set; every other record is `illustrative: true`. The envelope summarizes the fact records the payload returned: `cited-seed` (`illustrative: false`) when all are verified, `mixed-seed` (`illustrative: true`) when some are, and `synthetic-seed` (`illustrative: true`) when all are — or when the payload carries no fact records at all (errors, empty pages, tag and alias lists, report acknowledgements). The per-record `illustrative` flag is the truth; the envelope is the summary. `note` is a caller-facing caveat describing the page's verification state — descriptive prose, not a machine-readable code; `kind` and `illustrative` carry the contract.
 
 `limit` above 100 is clamped. The payload echoes `limit_requested` and `clamped: true`. `limit` below 1 is `invalid_limit`. Omitted `limit` becomes 5. There is no offset by design — the catalog is small, and follow-up reads are by `id`.
 
@@ -97,7 +97,7 @@ Tool inputs are strict objects: an unrecognized key (`tag` instead of `tag_id`, 
 | `resolve_alias` | `query`, `limit?` | Each hit: the alias text, tag ids, card ids, issuers, networks. DB aliases and the code-side issuer/network maps are merged by alias text. No hit → `matches: []`. Match is normalized (trim, lowercase, collapsed spaces): exact, or either string contains the other when both are at least 2 characters |
 | `search_terms` | `query`, `as_of?`, `card_id?`, `limit?`, `detail?: "terms" \| "candidates"`, `min_similarity?` | Experimental semantic Term discovery ([ADR 0014](adr/0014-semantic-term-search.md)): the query is first **expanded** with curated vocabulary — `search_glosses` surfaces and card/tag aliases found in the query resolve to English retrieval tokens appended to the query text that both retrieval arms see ([ADR 0023](adr/0023-search-terms-query-expansion.md)); a failed lookup degrades to the raw query with a logged error. The expanded query is embedded and tokenized; candidates are the nearest term vectors **fused** (reciprocal rank fusion, k=60) with a lexical FTS5 arm over a D1-derived index whose documents add curated card and tag-path aliases ([ADR 0018](adr/0018-search-terms-lexical-arm.md)). Every candidate is revalidated against D1 — `card_id` scope and the `as_of` window are enforced at hydration, and ids that fail (deleted, expired, another card's) echo as `dropped_ids`. Surviving terms are then grouped into *clause families* — terms on **different cards** whose normalized wording overlaps (Jaccard ≥ 0.45 over signature tokens: case, card name, digits, and punctuation removed) **and** which agree on every fact column (`kind`, `cap_hkd`, `threshold_hkd`, `quota_n`, `register_by`, `post_within_days`, `anchor`, `anchor_days`, `period`, `exclusion_key`, `ccy_scope`) and on the number tokens in `text` share a family; the field agreement is a hard gate — similarity alone never merges ([ADR 0019](adr/0019-search-terms-clause-family.md), gated by [ADR 0020](adr/0020-search-terms-gated-clause-family.md)). The partition is **materialized** in `clause_family` — rebuilt on each applied proposal and on the scheduled reconcile from the terms active at rebuild time, so a term inactive at the last rebuild has no row and is its own family ([ADR 0026](adr/0026-materialized-clause-family.md)). One representative per family is returned — the member earliest in the fused order — and each returned row carries `sibling_term_ids`: every other active same-family term id, sorted by id, regardless of `card_id` scope or whether it was retrieved. Listed members are filtered exactly by the request's `as_of` window, but family membership is the current-corpus partition — under a non-default `as_of` the grouping is best-effort, not the partition that date's corpus would have implied ([ADR 0026](adr/0026-materialized-clause-family.md)). `limit` counts representatives and `total` counts families that survived revalidation — `total` exceeding the returned count means more families exist than the page shows — a survival count, never a relevance estimate — so callers cover enumeration breadth with a higher `limit`, up to `total`; grouping re-ranks only — no term is removed from the answer, and callers fan out siblings with `get_term`. Default `detail: "terms"` returns the rows in the `get_term` shape plus `similarity` and `sibling_term_ids`; `"candidates"` returns `{term_id, card_id, kind, similarity, sibling_term_ids}` pointers for a follow-up `get_term`. `similarity` is the dense score only — a retrieval signal, never a fact, confidence measure, or applicability claim; lexical-only hits carry `similarity: null`, and no calibrated cutoff exists. `min_similarity` (0–1) is a caller-side filter on that score applied before hydration: sub-floor ids — including lexical-only ids, which have no score — are removed and are not echoed in `dropped_ids`. A failed or empty lexical arm degrades to a dense-only answer. An empty answer means nothing survived revalidation, not that no such term exists. Unknown `card_id` → empty page plus `unknown_card_id` |
 | `search_cards` | `query`, `as_of?`, `issuer?`, `tag_id?`, `limit?`, `detail?: "cards" \| "candidates"`, `min_similarity?` | Experimental semantic Card discovery ([ADR 0024](adr/0024-card-discovery.md)): the query is embedded and matched against per-card summary docs — derived text built from the card's name, issuer, network, fee and waiver phrase, rate values on tag labels, and `alias_cards` surfaces — held in the same `cardex-terms` index under `doc_kind="card"`; retrieval is a single dense arm (no lexical arm, no expansion dependency). `issuer` (alias-resolved as in `lookup_rates`) and `tag_id` scopes plus the `as_of` window — the card must carry at least one in-window rate — are enforced at D1 hydration; hits that fail revalidation echo as `dropped_ids`, and `doc_kind` is re-verified so term docs never surface here nor card docs in `search_terms`. `detail: "cards"` (default) returns the `get_card` shape plus `matched_evidence` and `fact_counts`; `"candidates"` returns `{card_id, similarity, matched_evidence}` pointers. `matched_evidence.matched_term_ids` echoes the same query's term hits belonging to the card — evidence of *why* it surfaced, never a vote in ranking. `similarity` is a raw retrieval signal; `min_similarity` is a caller-side floor. A failed soft-dep arm (expansion lookup, evidence query) degrades with `degraded_arms` echoed — a degraded path still runs D1 revalidation |
-| `score_candidates` | `amount_hkd`, `tag_ids?`, `card_ids?`, `alias?`, `merchant?`, `assumptions?`, `as_of?`, `limit?` | One row per matching rate. See §5 |
+| `score_candidates` | `amount_hkd` or `amount`, `currency?`, `tag_ids?`, `card_ids?`, `alias?`, `merchant?`, `merchant_outside_hk?`, `assumptions?`, `as_of?`, `limit?` | One row per matching rate. See §5 |
 | `report_issue` | exactly one of `card_id` / `rate_id` / `term_id`, `field`, `claimed_value`, `evidence_url?`, `note?` | `{ ok: true, report_id }`. Writes only to the reports table. There is no public read-back tool |
 
 Failures are `{ ok: false, error, detail? }` plus the same provenance. They are not a thrown stack. A failure payload also sets the MCP `isError` flag, so a caller that only checks the protocol layer still sees the call failed. Partial successes — `ok: true` payloads carrying flags such as `unknown_tag_id`/`unknown_tag_ids` or `unmatched_checked_exclusions`, or an empty page — do **not** set `isError`: the tool answered, and the flag is part of the answer.
@@ -135,6 +135,7 @@ For each matching rate:
 | `points` and `hkd_per_point` is absent | `calculated_rebate_hkd: null`. `unknown_exclusions` includes `points_value` |
 | Cap term, month-to-date **absent** | Do not clamp. `unknown_exclusions` includes `cap_remaining:<term id>` |
 | Cap term, month-to-date **present** | Clamp to `max(0, cap_hkd − month_to_date)` |
+| Cap term, `cap_hkd` unset | Do not clamp. `unknown_exclusions` includes `cap:<term id>` |
 | `min_spend`, `per_transaction`, amount **below** `threshold_hkd` | `calculated_rebate_hkd: null`. `failed_terms` includes `min_spend_unmet:<term id>` |
 | `min_spend`, `per_transaction`, amount meets threshold | Cleared silently |
 | `min_spend`, cumulative, `month_to_date_spend_hkd` **absent** | `unknown_exclusions` includes `min_spend:<term id>` |
@@ -183,7 +184,7 @@ A cleared exclusion is the caller saying "this does not apply", not Cardex decid
 | Unknown tag ids on score | `ok: true`, `unknown_tag_ids` lists them; all-unknown → empty `candidates` |
 | Alias matches nothing | `ok: true`, `matches: []` |
 | `search_terms` with an empty `query` | `ok: false`, `error: "invalid_query"` |
-| `search_terms` retrieval unconfigured or the embed/index call fails | `ok: false`, `error: "search_unavailable"` — never a silent lexical fallback |
+| `search_terms` retrieval unconfigured or the embed/index/hydration call fails | `ok: false`, `error: "search_unavailable"` — never a silent lexical fallback |
 | `search_terms` lexical arm missing, empty, or erroring | `ok: true` — dense-only answer, degradation logged ([ADR 0018](adr/0018-search-terms-lexical-arm.md)) |
 | `search_terms` expansion lookup missing or erroring | `ok: true` — raw-query answer, degradation logged ([ADR 0023](adr/0023-search-terms-query-expansion.md)) |
 | Candidate nominated only by the lexical arm | Returned with `similarity: null`; dropped outright when `min_similarity` is set |
@@ -257,9 +258,9 @@ Dependencies are pinned. `.npmrc` refuses a release younger than 7 days.
 | P | Feature |
 |---|---|
 | **P0** (done) | D1 schema + synthetic seed, the six tools, provenance on every payload, `limit` cap, `wrangler dev` + `pnpm demo` |
-| **P1** | Contract deltas — `card_ids`, `as_of`, `limit` → 100, rate `unit`, `last_verified_at`, `seed_as_of`, `reports` table + `report_issue`, expanded term kinds (post-audit); vitest + CI test job |
-| **P2** | Cited seed (popular-cards-first), real `database_id` + workers.dev route, playbook content in `skills/cardex`, `skills/cardex-maintainer` + the live maintenance loop — `/maintainer` endpoint, `proposals` table, `/admin` portal, scheduled seed export ([ADR 0002](adr/0002-maintenance-surface.md)) |
-| **P3** | Rate limiting if abuse shows up, pasteable packaging for non-MCP clients, freshness cadence tuning |
+| **P1** (done) | Contract deltas — `card_ids`, `as_of`, `limit` → 100, rate `unit`, `last_verified_at`, `seed_as_of`, `reports` table + `report_issue`, expanded term kinds (post-audit); vitest + CI test job |
+| **P2** (done) | Cited seed (popular-cards-first), real `database_id` + workers.dev route, playbook content in `skills/cardex`, `skills/cardex-maintainer` + the live maintenance loop — `/maintainer` endpoint, `proposals` table, `/admin` portal, scheduled seed export ([ADR 0002](adr/0002-maintenance-surface.md)) |
+| **P3** | Abuse-driven rate-limit tuning, pasteable packaging for non-MCP clients, freshness cadence tuning |
 
 ## 11. Out of Scope
 
@@ -267,12 +268,8 @@ A consumer "which card" app, a wallet, a second approver on the portal (one owne
 
 ## 12. Open Questions
 
-Resolved by the [term-kind audit](term-kind-audit.md): the term-kind enum (12 kinds), effective windows on rates, and the `period` vocabulary.
+The [term-kind audit](term-kind-audit.md) fixed the original 12 kinds, effective windows on rates, and the `period` vocabulary; [ADR 0017](adr/0017-settlement-scope.md) later added `settlement`, so the enum now has 13 kinds. The cited-seed card list has landed, `score_candidates` is shipped, and ADR 0029 freezes the rate `unit` vocabulary in the schema.
 
-1. The cited-seed card list — which ~15–20 most-held cards? Owner picks; the maintenance agent researches.
-2. Does `score_candidates` still ship to real callers only once the cited seed lands?
-3. `resolve_alias`: keep exact-or-contains, or tighten short tokens like `red`?
-4. Maintenance cadence — weekly or biweekly scheduled passes, and what reactive triggers exist beyond the owner asking?
-5. `report_issue` at scale — when does rate limiting move from P3?
-6. `unit` vocabulary on rates — a fixed enum or an open string?
-7. Watchlist mechanics deferred to `text`: `mission` (nth-transaction rewards), banded/marginal rebate, recurring day-of-month schedules — revisit if the cited seed shows them often.
+1. `resolve_alias`: keep exact-or-contains, or tighten short tokens like `red`?
+2. Maintenance cadence — weekly or biweekly scheduled passes, and what reactive triggers exist beyond the owner asking?
+3. Watchlist mechanics deferred to `text`: `mission` (nth-transaction rewards), banded/marginal rebate, recurring day-of-month schedules — revisit if the cited seed shows them often.

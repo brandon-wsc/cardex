@@ -1,6 +1,8 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
+import type { Db } from "./db.js";
+
 import {
   getCard,
   getTerm,
@@ -17,7 +19,7 @@ import type { TermIndexDeps } from "./term-index-sync.js";
 import { trackTool, type ToolUsage } from "./usage.js";
 
 const SEED_NOTE =
-  "Synthetic seed. Illustrative numbers, not issuer terms. Does not name a best card. Confirm with the issuer.";
+  "Cited issuer figures; unverified rows are flagged illustrative, not issuer terms. Does not name a best card. Confirm with the issuer.";
 
 // A strict object whose unrecognized-key error also lists the valid keys —
 // zod's default names only the rejected key and leaves the caller guessing
@@ -50,13 +52,43 @@ const limit = z.number().int().optional();
 
 export const TERM_SEARCH_MODEL = "@cf/baai/bge-m3";
 
+interface EmbeddingBinding {
+  run(model: string, inputs: unknown): Promise<unknown>;
+}
+
+interface VectorQueryBinding {
+  query(
+    vector: number[],
+    options?: {
+      topK?: number;
+      filter?: unknown;
+      returnMetadata?: unknown;
+    },
+  ): Promise<{ matches: { id: string; score: number }[] }>;
+}
+
+type SearchBindings = { AI?: EmbeddingBinding; TERMS_INDEX?: VectorQueryBinding };
+
+interface VectorIndexBinding extends VectorQueryBinding {
+  getByIds: TermIndexDeps["getByIds"];
+  upsert: TermIndexDeps["upsert"];
+  deleteByIds: TermIndexDeps["deleteByIds"];
+}
+
+type TermIndexBindings = {
+  AI?: EmbeddingBinding;
+  TERMS_INDEX?: VectorIndexBinding;
+};
+
 // ADR 0014: wire the deployed bindings into the injected deps the query
 // layer uses — a missing binding (or a test calling with no deps) makes the
 // tool answer search_unavailable rather than guess at a fallback.
-function bgeEmbed(ai: Ai) {
+function bgeEmbed(ai: EmbeddingBinding) {
   return async (texts: string[]) => {
-    const out = await ai.run(TERM_SEARCH_MODEL, { text: texts });
-    if (!("data" in out) || !out.data) {
+    const out = (await ai.run(TERM_SEARCH_MODEL, { text: texts })) as {
+      data?: number[][];
+    };
+    if (!out?.data) {
       throw new Error("bge-m3 returned no embedding data");
     }
     return out.data;
@@ -68,7 +100,7 @@ function bgeEmbed(ai: Ai) {
 // hydration re-verifies doc_kind regardless.
 const TERM_ARM_FILTER = { doc_kind: { $ne: "card" } };
 
-export function termSearchDeps(env: Env): TermSearchDeps | null {
+export function termSearchDeps(env: SearchBindings): TermSearchDeps | null {
   if (!env.AI || !env.TERMS_INDEX) return null;
   const ai = env.AI;
   const index = env.TERMS_INDEX;
@@ -87,7 +119,7 @@ export function termSearchDeps(env: Env): TermSearchDeps | null {
 
 // ADR 0024: card discovery uses the same bindings — the embed is shared,
 // and queryIndex pins the doc_kind filter per arm.
-export function cardSearchDeps(env: Env): CardSearchDeps | null {
+export function cardSearchDeps(env: SearchBindings): CardSearchDeps | null {
   if (!env.AI || !env.TERMS_INDEX) return null;
   const ai = env.AI;
   const index = env.TERMS_INDEX;
@@ -109,7 +141,7 @@ export function cardSearchDeps(env: Env): CardSearchDeps | null {
 
 // ADR 0015: the scheduled reconcile needs the same embed plus the index's
 // mutation surface. Same fail-closed rule — absent bindings mean no run.
-export function termIndexDeps(env: Env): TermIndexDeps | null {
+export function termIndexDeps(env: TermIndexBindings): TermIndexDeps | null {
   if (!env.AI || !env.TERMS_INDEX) return null;
   const ai = env.AI;
   const index = env.TERMS_INDEX;
@@ -132,7 +164,7 @@ export interface SearchDeps {
 
 export function registerReadTools(
   server: McpServer,
-  db: D1Database,
+  db: Db,
   deps: SearchDeps = {},
 ): void {
   const { terms: searchDeps = null, cards: cardDeps = null } = deps;
@@ -281,7 +313,7 @@ export function trackServerTools(
 }
 
 export function buildServer(
-  db: D1Database,
+  db: Db,
   deps: SearchDeps = {},
   usage?: ToolUsage,
 ): McpServer {

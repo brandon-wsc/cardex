@@ -136,7 +136,7 @@ export function cardDocument(card: DocCard): string {
   return parts.join("; ");
 }
 
-function groupBy<K, V, R>(
+export function groupBy<K, V, R>(
   rows: V[],
   key: (row: V) => K,
   value: (row: V) => R,
@@ -387,6 +387,7 @@ export async function reconcileSearchIndex(
   // snapshotted, chunked under D1's 100-parameter limit. Every mark is
   // stamped unique (iso#uuid), so an in-flight update/delete mark is never
   // wiped — not even a re-mark sharing the same millisecond timestamp.
+  // model-checked: .agents/skills/verify-index-sync
   for (const batch of chunk(dirtyRows, D1_DELETE_BATCH)) {
     await db.batch(
       batch.map((r) =>

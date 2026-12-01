@@ -7,7 +7,7 @@ Product and architecture decisions. STATUS may point here; **ADRs are the record
 | [0001](./0001-product-shape.md) | Product shape: playbook over a public, human-maintained facts backend | Accepted — parts superseded by 0002 |
 | [0002](./0002-maintenance-surface.md) | Maintenance surface: D1 as truth, proposals + portal, agent at capability distance | Accepted — report reads superseded by 0007 |
 | [0003](./0003-facts-language.md) | Facts are English-canonical; other languages live in the lookup layer | Accepted |
-| [0004](./0004-public-site.md) | Public site on the same Worker: Astro static assets, Preact admin island | Accepted |
+| [0004](./0004-public-site.md) | Public site on the same Worker: Astro static assets, Preact admin island | Accepted — font mechanism amended by 0031 |
 | [0005](./0005-record-provenance.md) | Per-record provenance, computed envelope | Accepted |
 | [0006](./0006-score-currency.md) | Currency-aware scoring input | Accepted |
 | [0007](./0007-owner-only-report-triage.md) | Owner-only report triage | Accepted — supersedes 0002 report reads |
@@ -20,7 +20,7 @@ Product and architecture decisions. STATUS may point here; **ADRs are the record
 | [0014](./0014-semantic-term-search.md) | Semantic term search over a derived Vectorize index | Experimental — decision 7 superseded by 0015; decision 1 amended by 0024 |
 | [0015](./0015-term-index-sync.md) | Term-index sync via apply-time dirty marks + scheduled reconcile | Accepted — supersedes 0014 decision 7; extended to card docs by 0024 |
 | [0016](./0016-usage-counters.md) | Server-side usage counters via Workers Analytics Engine | Accepted |
-| [0017](./0017-settlement-scope.md) | Settlement scope: billing-currency gates and the cross-border HKD fee | Proposed |
+| [0017](./0017-settlement-scope.md) | Settlement scope: billing-currency gates and the cross-border HKD fee | Accepted |
 | [0018](./0018-search-terms-lexical-arm.md) | Hybrid lexical arm for search_terms (D1 FTS5 + rank fusion) | Experimental — extends 0014; §6 cadence amended by 0027 |
 | [0019](./0019-search-terms-clause-family.md) | Clause-family grouping for search_terms results | Experimental — extends 0014; family definition superseded by 0020, §1 request-time posture by 0026 |
 | [0020](./0020-search-terms-gated-clause-family.md) | Gated similarity clustering for clause families | Experimental — supersedes 0019 §1 |
@@ -32,6 +32,9 @@ Product and architecture decisions. STATUS may point here; **ADRs are the record
 | [0026](./0026-materialized-clause-family.md) | Materialized clause-family partition | Experimental — supersedes 0019 §1 request-time posture |
 | [0027](./0027-fts-rebuild-skip.md) | terms_fts rebuild skips unchanged inputs | Accepted — amends 0018 §6 |
 | [0028](./0028-proposal-intake-dedup.md) | Proposal intake dedup by content fingerprint | Accepted |
+| [0029](./0029-facts-check-constraints.md) | Facts-integrity rules enforced as D1 CHECK constraints | Accepted |
+| [0030](./0030-d1-read-sessions.md) | Public reads run on a D1 session; replication held off | Accepted — toggle held |
+| [0031](./0031-font-subsetting.md) | Build-time font subsetting for the public site | Accepted — amends 0004 decision 7 |
 
 ## Format
 

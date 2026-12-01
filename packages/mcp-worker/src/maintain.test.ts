@@ -19,24 +19,18 @@ import { getCard, getTerm } from "./query";
 
 // Specs for the maintenance surface in ADR 0002: structured patches only,
 // propose ≠ apply, approve is atomic.
-const tenv = env as unknown as {
-  DB: D1Database;
-  TEST_MIGRATIONS: D1Migration[];
-  SEED_SQL: string;
-};
-
 beforeEach(async () => {
-  await applyD1Migrations(tenv.DB, tenv.TEST_MIGRATIONS);
-  const statements = tenv.SEED_SQL.split(";")
+  await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+  const statements = env.SEED_SQL.split(";")
     .map((s) => s.trim())
     .filter(Boolean);
-  await tenv.DB.batch(statements.map((sql) => tenv.DB.prepare(sql)));
+  await env.DB.batch(statements.map((sql) => env.DB.prepare(sql)));
 });
 
 describe("validatePatch", () => {
   it("accepts a well-formed update on a facts table", async () => {
     expect(
-      await validatePatch(tenv.DB, {
+      await validatePatch(env.DB, {
         op: "update",
         table: "terms",
         id: "term_dbs_quota",
@@ -47,7 +41,7 @@ describe("validatePatch", () => {
 
   it("accepts a well-formed insert on card_fees", async () => {
     expect(
-      await validatePatch(tenv.DB, {
+      await validatePatch(env.DB, {
         op: "insert",
         table: "card_fees",
         id: "fee_mox_annual",
@@ -67,7 +61,7 @@ describe("validatePatch", () => {
       [800, "not_applicable" as const],
       [-5, "unknown" as const],
     ]) {
-      const errors = await validatePatch(tenv.DB, {
+      const errors = await validatePatch(env.DB, {
         op: "insert",
         table: "card_fees",
         id: "fee_bad_pair",
@@ -86,7 +80,7 @@ describe("validatePatch", () => {
   });
 
   it("rejects an update that would make fee_hkd contradict waiver_policy", async () => {
-    const errors = await validatePatch(tenv.DB, {
+    const errors = await validatePatch(env.DB, {
       op: "update",
       table: "card_fees",
       id: "fee_scb_simply_annual",
@@ -98,7 +92,7 @@ describe("validatePatch", () => {
   });
 
   it("rejects a table outside the facts whitelist", async () => {
-    const errors = await validatePatch(tenv.DB, {
+    const errors = await validatePatch(env.DB, {
       op: "update",
       table: "proposals",
       id: "prop_x",
@@ -110,7 +104,7 @@ describe("validatePatch", () => {
   });
 
   it("rejects a column outside the table whitelist", async () => {
-    const errors = await validatePatch(tenv.DB, {
+    const errors = await validatePatch(env.DB, {
       op: "update",
       table: "terms",
       id: "term_dbs_quota",
@@ -120,7 +114,7 @@ describe("validatePatch", () => {
   });
 
   it("rejects insert missing required columns", async () => {
-    const errors = await validatePatch(tenv.DB, {
+    const errors = await validatePatch(env.DB, {
       op: "insert",
       table: "rates",
       id: "rate_new",
@@ -131,10 +125,10 @@ describe("validatePatch", () => {
 
   it("rejects update with an empty set and delete carrying a set", async () => {
     expect(
-      await validatePatch(tenv.DB, { op: "update", table: "terms", id: "t", set: {} }),
+      await validatePatch(env.DB, { op: "update", table: "terms", id: "t", set: {} }),
     ).toEqual(["update requires a non-empty set"]);
     expect(
-      await validatePatch(tenv.DB, {
+      await validatePatch(env.DB, {
         op: "delete",
         table: "terms",
         id: "t",
@@ -144,7 +138,7 @@ describe("validatePatch", () => {
   });
 
   it("requires key for update/delete on composite-pk tables", async () => {
-    const missing = await validatePatch(tenv.DB, {
+    const missing = await validatePatch(env.DB, {
       op: "delete",
       table: "rate_tags",
       id: "rate_hsbc_dining+dining",
@@ -154,7 +148,7 @@ describe("validatePatch", () => {
     ]);
 
     expect(
-      await validatePatch(tenv.DB, {
+      await validatePatch(env.DB, {
         op: "delete",
         table: "rate_tags",
         id: "rate_hsbc_dining+dining",
@@ -164,7 +158,7 @@ describe("validatePatch", () => {
   });
 
   it("requires composite pk columns inside set on insert", async () => {
-    const errors = await validatePatch(tenv.DB, {
+    const errors = await validatePatch(env.DB, {
       op: "insert",
       table: "term_merchants",
       id: "term_x+KFC",
@@ -200,7 +194,7 @@ describe("validatePatch invariants", () => {
   const scalarMapArb = fc.dictionary(fc.string(), scalarArb);
 
   const tableInfo = async (table: string) => {
-    const { results } = await tenv.DB
+    const { results } = await env.DB
       .prepare(`PRAGMA table_info(${table})`)
       .all<{ name: string; pk: number }>();
     return results;
@@ -239,7 +233,7 @@ describe("validatePatch invariants", () => {
       .filter((t) => !(FACT_TABLE_NAMES as readonly string[]).includes(t));
     await fc.assert(
       fc.asyncProperty(outside, async (table) => {
-        const errors = await validatePatch(tenv.DB, {
+        const errors = await validatePatch(env.DB, {
           op: "update",
           table,
           id: "x",
@@ -254,7 +248,7 @@ describe("validatePatch invariants", () => {
   });
 
   it("accepts a search_glosses patch — gloss rows are curated data", async () => {
-    const errors = await validatePatch(tenv.DB, {
+    const errors = await validatePatch(env.DB, {
       op: "insert",
       table: "search_glosses",
       id: "登記",
@@ -280,7 +274,7 @@ describe("validatePatch invariants", () => {
     );
     await fc.assert(
       fc.asyncProperty(arb, async ({ table, op, bogus, set }) => {
-        const errors = await validatePatch(tenv.DB, {
+        const errors = await validatePatch(env.DB, {
           op,
           table,
           id: "prop_x",
@@ -307,7 +301,7 @@ describe("validatePatch invariants", () => {
     await fc.assert(
       fc.asyncProperty(arb, async ({ table, pk, set }) => {
         const cols = pks.get(table) ?? [];
-        const errors = await validatePatch(tenv.DB, {
+        const errors = await validatePatch(env.DB, {
           op: "update",
           table,
           id: "row_x",
@@ -341,7 +335,7 @@ describe("validatePatch invariants", () => {
         async (table, id, other) => {
           fc.pre(other !== id);
           const pk = (pks.get(table) ?? [])[0];
-          const errors = await validatePatch(tenv.DB, {
+          const errors = await validatePatch(env.DB, {
             op: "update",
             table,
             id,
@@ -367,7 +361,7 @@ describe("validatePatch invariants", () => {
         const key = Object.fromEntries(
           cols.filter((c) => c !== drop).map((c) => [c, "v"]),
         );
-        const errors = await validatePatch(tenv.DB, {
+        const errors = await validatePatch(env.DB, {
           op: "delete",
           table,
           id: "x+y",
@@ -397,7 +391,7 @@ describe("validatePatch invariants", () => {
         async (table, id, other) => {
           fc.pre(other !== id);
           const pk = (pks.get(table) ?? [])[0];
-          const errors = await validatePatch(tenv.DB, {
+          const errors = await validatePatch(env.DB, {
             op: "insert",
             table,
             id,
@@ -427,10 +421,10 @@ describe("proposeChange", () => {
   };
 
   it("inserts a pending proposal and returns its id", async () => {
-    const res = await proposeChange(tenv.DB, good);
+    const res = await proposeChange(env.DB, good);
     expect(res.ok).toBe(true);
     if (!res.ok) return;
-    const view = await getProposal(tenv.DB, res.proposal_id);
+    const view = await getProposal(env.DB, res.proposal_id);
     expect(view.ok).toBe(true);
     if (!view.ok) return;
     expect(view.proposal).toMatchObject({
@@ -440,16 +434,16 @@ describe("proposeChange", () => {
   });
 
   it("stamps the credential identity on the proposal", async () => {
-    const res = await proposeChange(tenv.DB, good);
+    const res = await proposeChange(env.DB, good);
     expect(res.ok).toBe(true);
     if (!res.ok) return;
-    const view = await getProposal(tenv.DB, res.proposal_id);
+    const view = await getProposal(env.DB, res.proposal_id);
     if (!view.ok) return;
     expect(view.proposal).toMatchObject({ proposed_by: "maintainer" });
   });
 
   it("rejects when evidence_url is missing", async () => {
-    const res = await proposeChange(tenv.DB, { ...good, evidence_url: "" });
+    const res = await proposeChange(env.DB, { ...good, evidence_url: "" });
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.error).toBe("invalid_proposal");
   });
@@ -461,7 +455,7 @@ describe("proposeChange", () => {
       "ftp://example.com/x",
       "not-a-url",
     ]) {
-      const res = await proposeChange(tenv.DB, { ...good, evidence_url });
+      const res = await proposeChange(env.DB, { ...good, evidence_url });
       expect(res.ok).toBe(false);
       if (!res.ok) expect(res.error).toBe("invalid_proposal");
     }
@@ -473,12 +467,12 @@ describe("proposeChange", () => {
       { excerpt: "e".repeat(4001) },
       { evidence_url: "https://example.com/" + "a".repeat(2048) },
     ]) {
-      const res = await proposeChange(tenv.DB, { ...good, ...input });
+      const res = await proposeChange(env.DB, { ...good, ...input });
       expect(res.ok).toBe(false);
       if (!res.ok) expect(res.error).toBe("invalid_proposal");
     }
 
-    const many = await proposeChange(tenv.DB, {
+    const many = await proposeChange(env.DB, {
       ...good,
       patches: Array.from({ length: 51 }, () => good.patches[0]),
     });
@@ -487,7 +481,7 @@ describe("proposeChange", () => {
   });
 
   it("rejects new proposals once the pending queue is full", async () => {
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 100)
        INSERT INTO proposals (id, proposed_by, summary, evidence_url, patches, status, created_at)
        SELECT 'prop_fill_' || x, 'grokbot', 's', 'https://e/x', '[]', 'pending', ?1 FROM c`,
@@ -495,13 +489,13 @@ describe("proposeChange", () => {
       .bind(new Date().toISOString())
       .run();
 
-    const res = await proposeChange(tenv.DB, good);
+    const res = await proposeChange(env.DB, good);
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.error).toBe("invalid_proposal");
   });
 
   it("rejects when any patch fails validation", async () => {
-    const res = await proposeChange(tenv.DB, {
+    const res = await proposeChange(env.DB, {
       ...good,
       patches: [
         ...good.patches,
@@ -531,14 +525,14 @@ describe("proposeChange idempotency", () => {
   };
 
   const pendingCount = async () => {
-    const row = await tenv.DB
+    const row = await env.DB
       .prepare(`SELECT COUNT(*) AS n FROM proposals WHERE status = 'pending'`)
       .first<{ n: number }>();
     return row?.n ?? 0;
   };
 
   const statusOf = async (id: string) =>
-    await tenv.DB
+    await env.DB
       .prepare(`SELECT status, dedup_key FROM proposals WHERE id = ?`)
       .bind(id)
       .first<{ status: string; dedup_key: string | null }>();
@@ -577,7 +571,7 @@ describe("proposeChange idempotency", () => {
           return Reflect.get(target, prop, recv);
         },
       });
-    return new Proxy(tenv.DB, {
+    return new Proxy(env.DB, {
       get(target, prop, recv) {
         if (prop === "prepare") {
           return (sql: string) => {
@@ -594,8 +588,8 @@ describe("proposeChange idempotency", () => {
 
   it("collapses an identical resubmission while pending", async () => {
     const before = await pendingCount();
-    const first = await proposeChange(tenv.DB, base);
-    const again = await proposeChange(tenv.DB, { ...base });
+    const first = await proposeChange(env.DB, base);
+    const again = await proposeChange(env.DB, { ...base });
     expect(again.ok).toBe(true);
     if (!first.ok || !again.ok) return;
     expect(again.proposal_id).toBe(first.proposal_id);
@@ -605,7 +599,7 @@ describe("proposeChange idempotency", () => {
   });
 
   it("returns deduplicated: false and status pending on a fresh proposal", async () => {
-    const res = await proposeChange(tenv.DB, base);
+    const res = await proposeChange(env.DB, base);
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.deduplicated).toBe(false);
@@ -613,7 +607,7 @@ describe("proposeChange idempotency", () => {
   });
 
   it("treats reordered set and patch fields as identical content", async () => {
-    const first = await proposeChange(tenv.DB, {
+    const first = await proposeChange(env.DB, {
       ...base,
       patches: [
         {
@@ -624,7 +618,7 @@ describe("proposeChange idempotency", () => {
         },
       ],
     });
-    const again = await proposeChange(tenv.DB, {
+    const again = await proposeChange(env.DB, {
       ...base,
       patches: [
         {
@@ -648,11 +642,11 @@ describe("proposeChange idempotency", () => {
       id: "term_dbs_min_spend",
       set: { cap_hkd: 100 },
     };
-    const first = await proposeChange(tenv.DB, {
+    const first = await proposeChange(env.DB, {
       ...base,
       patches: [...base.patches, second],
     });
-    const again = await proposeChange(tenv.DB, {
+    const again = await proposeChange(env.DB, {
       ...base,
       patches: [second, ...base.patches],
     });
@@ -670,7 +664,7 @@ describe("proposeChange idempotency", () => {
       "Citi FX fee term update",
       "SCB dining rate correction",
     ]) {
-      const res = await proposeChange(tenv.DB, { ...base, summary });
+      const res = await proposeChange(env.DB, { ...base, summary });
       expect(res.ok).toBe(true);
       if (!res.ok) return;
       expect(res.deduplicated).toBe(false);
@@ -681,12 +675,12 @@ describe("proposeChange idempotency", () => {
   });
 
   it("collapses a retry even when the pending queue is full", async () => {
-    const first = await proposeChange(tenv.DB, base);
+    const first = await proposeChange(env.DB, base);
     expect(first.ok).toBe(true);
     if (!first.ok) return;
 
     const pending = await pendingCount();
-    await tenv.DB
+    await env.DB
       .prepare(
         `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ?1)
          INSERT INTO proposals (id, proposed_by, summary, evidence_url, ` +
@@ -697,7 +691,7 @@ describe("proposeChange idempotency", () => {
       .bind(100 - pending, new Date().toISOString())
       .run();
 
-    const again = await proposeChange(tenv.DB, { ...base });
+    const again = await proposeChange(env.DB, { ...base });
     expect(again.ok).toBe(true);
     if (!again.ok) return;
     expect(again.proposal_id).toBe(first.proposal_id);
@@ -705,17 +699,17 @@ describe("proposeChange idempotency", () => {
   });
 
   it("treats an identical resubmission after the owner decides as a new proposal", async () => {
-    const first = await proposeChange(tenv.DB, base);
+    const first = await proposeChange(env.DB, base);
     expect(first.ok).toBe(true);
     if (!first.ok) return;
-    const decided = await decideProposal(tenv.DB, first.proposal_id, {
+    const decided = await decideProposal(env.DB, first.proposal_id, {
       decision: "reject",
       decided_by: "owner@cardex.dev",
       note: "source could not be verified",
     });
     expect(decided.ok).toBe(true);
 
-    const again = await proposeChange(tenv.DB, { ...base });
+    const again = await proposeChange(env.DB, { ...base });
     expect(again.ok).toBe(true);
     if (!again.ok) return;
     expect(again.proposal_id).not.toBe(first.proposal_id);
@@ -726,8 +720,8 @@ describe("proposeChange idempotency", () => {
   it("collapses concurrent identical submissions to one row", async () => {
     const before = await pendingCount();
     const [a, b] = await Promise.all([
-      proposeChange(tenv.DB, base),
-      proposeChange(tenv.DB, { ...base }),
+      proposeChange(env.DB, base),
+      proposeChange(env.DB, { ...base }),
     ]);
     expect(a.ok && b.ok).toBe(true);
     if (!a.ok || !b.ok) return;
@@ -736,10 +730,10 @@ describe("proposeChange idempotency", () => {
   });
 
   it("lands an amended-away resubmission as a new row", async () => {
-    const first = await proposeChange(tenv.DB, base);
+    const first = await proposeChange(env.DB, base);
     expect(first.ok).toBe(true);
     if (!first.ok) return;
-    const amended = await amendProposal(tenv.DB, first.proposal_id, {
+    const amended = await amendProposal(env.DB, first.proposal_id, {
       ...base,
       summary: "DBS quota raised to 16,000",
       patches: [
@@ -753,7 +747,7 @@ describe("proposeChange idempotency", () => {
     });
     expect(amended.ok).toBe(true);
 
-    const again = await proposeChange(tenv.DB, { ...base });
+    const again = await proposeChange(env.DB, { ...base });
     expect(again.ok).toBe(true);
     if (!again.ok) return;
     expect(again.proposal_id).not.toBe(first.proposal_id);
@@ -761,15 +755,15 @@ describe("proposeChange idempotency", () => {
   });
 
   it("fails invalid_proposal when amend makes a proposal identical to another pending one", async () => {
-    const a = await proposeChange(tenv.DB, base);
-    const b = await proposeChange(tenv.DB, {
+    const a = await proposeChange(env.DB, base);
+    const b = await proposeChange(env.DB, {
       ...base,
       summary: "HSBC fee waiver change",
     });
     expect(a.ok && b.ok).toBe(true);
     if (!a.ok || !b.ok) return;
 
-    const res = await amendProposal(tenv.DB, b.proposal_id, { ...base });
+    const res = await amendProposal(env.DB, b.proposal_id, { ...base });
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.error).toBe("invalid_proposal");
   });
@@ -784,8 +778,8 @@ describe("proposeChange idempotency", () => {
       ],
     };
     for (const res of [
-      await proposeChange(tenv.DB, bad),
-      await proposeChange(tenv.DB, { ...bad }),
+      await proposeChange(env.DB, bad),
+      await proposeChange(env.DB, { ...bad }),
     ]) {
       expect(res.ok).toBe(false);
       if (!res.ok) expect(res.error).toBe("invalid_patch");
@@ -794,11 +788,11 @@ describe("proposeChange idempotency", () => {
   });
 
   it("dedups a resubmission during the approve claim and releases a failed apply to pending", async () => {
-    const first = await proposeChange(tenv.DB, tagInsert);
+    const first = await proposeChange(env.DB, tagInsert);
     expect(first.ok).toBe(true);
     if (!first.ok) return;
 
-    await tenv.DB
+    await env.DB
       .prepare(
         `INSERT INTO tags (id, label, kind) ` +
           `VALUES ('tag_probe', 'Probe', 'category')`,
@@ -807,7 +801,7 @@ describe("proposeChange idempotency", () => {
 
     let twinId: string | null = null;
     const hooked = claimHookedDb(async () => {
-      const twin = await proposeChange(tenv.DB, tagInsert);
+      const twin = await proposeChange(env.DB, tagInsert);
       expect(twin.ok).toBe(true);
       if (twin.ok) {
         twinId = twin.proposal_id;
@@ -825,7 +819,7 @@ describe("proposeChange idempotency", () => {
     expect(res.ok).toBe(false);
 
     expect((await statusOf(first.proposal_id))?.status).toBe("pending");
-    const again = await decideProposal(tenv.DB, first.proposal_id, {
+    const again = await decideProposal(env.DB, first.proposal_id, {
       decision: "reject",
       decided_by: "owner@cardex.dev",
       note: "cleanup",
@@ -835,13 +829,13 @@ describe("proposeChange idempotency", () => {
 
   it("dedups a resubmission during the approve claim that then applies cleanly", async () => {
     const before = await pendingCount();
-    const first = await proposeChange(tenv.DB, tagInsert);
+    const first = await proposeChange(env.DB, tagInsert);
     expect(first.ok).toBe(true);
     if (!first.ok) return;
 
     let twinId: string | null = null;
     const hooked = claimHookedDb(async () => {
-      const twin = await proposeChange(tenv.DB, tagInsert);
+      const twin = await proposeChange(env.DB, tagInsert);
       if (twin.ok) twinId = twin.proposal_id;
     });
 
@@ -857,20 +851,20 @@ describe("proposeChange idempotency", () => {
   });
 
   it("fails invalid_proposal when amend makes a proposal identical to a claimed one", async () => {
-    const a = await proposeChange(tenv.DB, base);
-    const b = await proposeChange(tenv.DB, {
+    const a = await proposeChange(env.DB, base);
+    const b = await proposeChange(env.DB, {
       ...base,
       summary: "HSBC fee waiver change",
     });
     expect(a.ok && b.ok).toBe(true);
     if (!a.ok || !b.ok) return;
 
-    await tenv.DB
+    await env.DB
       .prepare(`UPDATE proposals SET status = 'approved' WHERE id = ?`)
       .bind(a.proposal_id)
       .run();
 
-    const res = await amendProposal(tenv.DB, b.proposal_id, { ...base });
+    const res = await amendProposal(env.DB, b.proposal_id, { ...base });
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.error).toBe("invalid_proposal");
   });
@@ -878,16 +872,16 @@ describe("proposeChange idempotency", () => {
 
 describe("listReports / listProposals / getProposal", () => {
   it("listReports returns the seeded quarantine row", async () => {
-    const res = await listReports(tenv.DB, {});
+    const res = await listReports(env.DB, {});
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.reports.map((r) => r.id)).toEqual(["rpt_seed_001"]);
   });
 
   it("listReports pages by offset and reports the unfiltered total", async () => {
-    await tenv.DB.batch(
+    await env.DB.batch(
       Array.from({ length: 60 }, (_, i) =>
-        tenv.DB.prepare(
+        env.DB.prepare(
           `INSERT INTO reports (id, target_kind, target_id, field, ` +
             `claimed_value, reported_at) VALUES (?, 'card', 'card_dbs', ` +
             `'name', 'x', ?)`,
@@ -898,13 +892,13 @@ describe("listReports / listProposals / getProposal", () => {
       ),
     );
 
-    const first = await listReports(tenv.DB, { limit: 50 });
+    const first = await listReports(env.DB, { limit: 50 });
     expect(first.ok).toBe(true);
     if (!first.ok) return;
     expect(first.total).toBe(61);
     expect(first.reports).toHaveLength(50);
 
-    const rest = await listReports(tenv.DB, { limit: 50, offset: 50 });
+    const rest = await listReports(env.DB, { limit: 50, offset: 50 });
     expect(rest.ok).toBe(true);
     if (!rest.ok) return;
     expect(rest.total).toBe(61);
@@ -912,9 +906,9 @@ describe("listReports / listProposals / getProposal", () => {
   });
 
   it("listReports keyset-pages past rows that arrive mid-export", async () => {
-    await tenv.DB.batch(
+    await env.DB.batch(
       Array.from({ length: 60 }, (_, i) =>
-        tenv.DB.prepare(
+        env.DB.prepare(
           `INSERT INTO reports (id, target_kind, target_id, field, ` +
             `claimed_value, reported_at) VALUES (?, 'card', 'card_dbs', ` +
             `'name', 'x', ?)`,
@@ -925,19 +919,19 @@ describe("listReports / listProposals / getProposal", () => {
       ),
     );
 
-    const first = await listReports(tenv.DB, { limit: 50 });
+    const first = await listReports(env.DB, { limit: 50 });
     if (!first.ok) return;
 
     // A report lands between pages — the offset page would repeat the tail
     // row; the cursor page must not.
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       `INSERT INTO reports (id, target_kind, target_id, field, ` +
         `claimed_value, reported_at) VALUES ('rpt_new', 'card', ` +
         `'card_dbs', 'name', 'x', '2027-01-01T00:00:00Z')`,
     ).run();
 
     const last = first.reports[first.reports.length - 1];
-    const rest = await listReports(tenv.DB, {
+    const rest = await listReports(env.DB, {
       limit: 50,
       cursor: { before: last.reported_at as string, beforeId: last.id as string },
     });
@@ -956,7 +950,7 @@ describe("listReports / listProposals / getProposal", () => {
   });
 
   it("listProposals filters by status", async () => {
-    const res = await listProposals(tenv.DB, { status: "pending" });
+    const res = await listProposals(env.DB, { status: "pending" });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.proposals.map((p) => p.id)).toEqual(["prop_seed_001"]);
@@ -964,7 +958,7 @@ describe("listReports / listProposals / getProposal", () => {
   });
 
   it("listProposals scopes to proposed_by — seed 'grokbot' rows are not the maintainer's", async () => {
-    const proposed = await proposeChange(tenv.DB, {
+    const proposed = await proposeChange(env.DB, {
       summary: "a real maintainer proposal",
       evidence_url: "https://example.invalid/evidence",
       patches: [
@@ -978,7 +972,7 @@ describe("listReports / listProposals / getProposal", () => {
     });
     expect(proposed.ok).toBe(true);
 
-    const res = await listProposals(tenv.DB, {
+    const res = await listProposals(env.DB, {
       status: "pending",
       proposed_by: "maintainer",
     });
@@ -990,13 +984,13 @@ describe("listReports / listProposals / getProposal", () => {
   });
 
   it("getProposal hides rows outside the requested proposer identity", async () => {
-    const res = await getProposal(tenv.DB, "prop_seed_001", "maintainer");
+    const res = await getProposal(env.DB, "prop_seed_001", "maintainer");
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.error).toBe("not_found");
   });
 
   it("getProposal parses patches and joins the current row as old", async () => {
-    const res = await getProposal(tenv.DB, "prop_seed_001");
+    const res = await getProposal(env.DB, "prop_seed_001");
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.proposal.patches[0].op).toBe("update");
@@ -1005,13 +999,13 @@ describe("listReports / listProposals / getProposal", () => {
   });
 
   it("getProposal returns not_found for an unknown id", async () => {
-    const res = await getProposal(tenv.DB, "prop_nope");
+    const res = await getProposal(env.DB, "prop_nope");
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.error).toBe("not_found");
   });
 
   it("shows the existing row as old on an insert that would collide", async () => {
-    const proposed = await proposeChange(tenv.DB, {
+    const proposed = await proposeChange(env.DB, {
       summary: "re-insert the dining tag",
       evidence_url: "https://example.invalid/evidence",
       patches: [
@@ -1026,7 +1020,7 @@ describe("listReports / listProposals / getProposal", () => {
     expect(proposed.ok).toBe(true);
     if (!proposed.ok) return;
 
-    const res = await getProposal(tenv.DB, proposed.proposal_id);
+    const res = await getProposal(env.DB, proposed.proposal_id);
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.proposal.patches[0].old).toMatchObject({
@@ -1050,9 +1044,9 @@ describe("listReports keyset invariants", () => {
       ),
       40,
     );
-    await tenv.DB.batch(
+    await env.DB.batch(
       stamps.map((ts, i) =>
-        tenv.DB
+        env.DB
           .prepare(
             `INSERT INTO reports (id, target_kind, target_id, field, ` +
               `claimed_value, reported_at) VALUES (?, 'card', 'card_dbs', ` +
@@ -1062,7 +1056,7 @@ describe("listReports keyset invariants", () => {
       ),
     );
 
-    const { results: all } = await tenv.DB
+    const { results: all } = await env.DB
       .prepare("SELECT id, reported_at FROM reports")
       .all<{ id: string; reported_at: string }>();
     const ordered = [...all].sort(
@@ -1091,7 +1085,7 @@ describe("listReports keyset invariants", () => {
         cursorArb,
         fc.integer({ min: 1, max: 60 }),
         async (cursor, limit) => {
-          const res = await listReports(tenv.DB, {
+          const res = await listReports(env.DB, {
             cursor: { before: cursor.before, beforeId: cursor.beforeId },
             limit,
           });
@@ -1120,9 +1114,9 @@ describe("listReports keyset invariants", () => {
 describe("listProposals invariants", () => {
   it("returns only the requested status, newest first, capped by limit", async () => {
     const statuses = ["pending", "applied", "rejected"] as const;
-    await tenv.DB.batch(
+    await env.DB.batch(
       Array.from({ length: 12 }, (_, i) =>
-        tenv.DB
+        env.DB
           .prepare(
             `INSERT INTO proposals (id, proposed_by, summary, evidence_url, ` +
               `patches, status, created_at) VALUES (?, 'm', 's', ` +
@@ -1135,7 +1129,7 @@ describe("listProposals invariants", () => {
           ),
       ),
     );
-    const { results: all } = await tenv.DB
+    const { results: all } = await env.DB
       .prepare("SELECT id, status, created_at FROM proposals")
       .all<{ id: string; status: string; created_at: string }>();
 
@@ -1147,7 +1141,7 @@ describe("listProposals invariants", () => {
         ),
         fc.integer({ min: -5, max: 150 }),
         async (status, limit) => {
-          const res = await listProposals(tenv.DB, { status, limit });
+          const res = await listProposals(env.DB, { status, limit });
           if (!res.ok) return;
           const pageLimit = Math.min(Math.max(limit, 1), 100);
           const expected = all
@@ -1169,7 +1163,7 @@ describe("listProposals invariants", () => {
 // the spec is rebuilt from the same PRAGMA the source reads.
 describe("patchStatements identifier quoting", () => {
   const specFor = async (table: string) => {
-    const { results } = await tenv.DB
+    const { results } = await env.DB
       .prepare(`PRAGMA table_info(${table})`)
       .all<{
         name: string;
@@ -1272,7 +1266,7 @@ describe("patchStatements identifier quoting", () => {
     );
     // Fails closed against the real database instead of applying.
     await expect(
-      tenv.DB.prepare(stmt.sql)
+      env.DB.prepare(stmt.sql)
         .bind(...stmt.params)
         .run(),
     ).rejects.toThrow();
@@ -1281,20 +1275,20 @@ describe("patchStatements identifier quoting", () => {
 
 describe("decideProposal", () => {
   it("approve applies the patch and records the decider", async () => {
-    const res = await decideProposal(tenv.DB, "prop_seed_001", {
+    const res = await decideProposal(env.DB, "prop_seed_001", {
       decision: "approve",
       decided_by: "owner@cardex.dev",
     });
     expect(res.ok).toBe(true);
 
     // The applied write is observable through the public get_term tool.
-    const term = await getTerm(tenv.DB, "term_dbs_quota");
+    const term = await getTerm(env.DB, "term_dbs_quota");
     expect(term.ok).toBe(true);
     if (!term.ok) return;
     expect(term.term.quota_n).toBe(15000);
     expect(term.term.last_verified_at).toBe("2026-11-01");
 
-    const prop = await getProposal(tenv.DB, "prop_seed_001");
+    const prop = await getProposal(env.DB, "prop_seed_001");
     expect(prop.ok).toBe(true);
     if (!prop.ok) return;
     expect(prop.proposal).toMatchObject({
@@ -1305,7 +1299,7 @@ describe("decideProposal", () => {
   });
 
   it("approve applies a card_fees insert, visible through get_card", async () => {
-    const proposed = await proposeChange(tenv.DB, {
+    const proposed = await proposeChange(env.DB, {
       summary: "add HSBC Red annual fee",
       evidence_url: "https://example.invalid/evidence",
       patches: [
@@ -1326,13 +1320,13 @@ describe("decideProposal", () => {
     expect(proposed.ok).toBe(true);
     if (!proposed.ok) return;
 
-    const res = await decideProposal(tenv.DB, proposed.proposal_id, {
+    const res = await decideProposal(env.DB, proposed.proposal_id, {
       decision: "approve",
       decided_by: "owner@cardex.dev",
     });
     expect(res.ok).toBe(true);
 
-    const card = await getCard(tenv.DB, "card_hsbc_red");
+    const card = await getCard(env.DB, "card_hsbc_red");
     expect(card.ok).toBe(true);
     if (!card.ok) return;
     const fee = card.fees.find((f) => f.id === "fee_prop_annual");
@@ -1341,20 +1335,20 @@ describe("decideProposal", () => {
   });
 
   it("reject requires a decision note", async () => {
-    const res = await decideProposal(tenv.DB, "prop_seed_001", {
+    const res = await decideProposal(env.DB, "prop_seed_001", {
       decision: "reject",
       decided_by: "owner@cardex.dev",
     });
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.error).toBe("note_required");
 
-    const ok = await decideProposal(tenv.DB, "prop_seed_001", {
+    const ok = await decideProposal(env.DB, "prop_seed_001", {
       decision: "reject",
       decided_by: "owner@cardex.dev",
       note: "affiliate source, cannot verify",
     });
     expect(ok.ok).toBe(true);
-    const prop = await getProposal(tenv.DB, "prop_seed_001");
+    const prop = await getProposal(env.DB, "prop_seed_001");
     expect(prop.ok).toBe(true);
     if (!prop.ok) return;
     expect(prop.proposal).toMatchObject({
@@ -1364,12 +1358,12 @@ describe("decideProposal", () => {
   });
 
   it("refuses to decide a proposal that is not pending", async () => {
-    await decideProposal(tenv.DB, "prop_seed_001", {
+    await decideProposal(env.DB, "prop_seed_001", {
       decision: "reject",
       decided_by: "owner@cardex.dev",
       note: "no",
     });
-    const again = await decideProposal(tenv.DB, "prop_seed_001", {
+    const again = await decideProposal(env.DB, "prop_seed_001", {
       decision: "approve",
       decided_by: "owner@cardex.dev",
     });
@@ -1378,7 +1372,7 @@ describe("decideProposal", () => {
   });
 
   it("fails cleanly when an insert target already exists", async () => {
-    const proposed = await proposeChange(tenv.DB, {
+    const proposed = await proposeChange(env.DB, {
       summary: "re-insert the dining tag",
       evidence_url: "https://example.invalid/evidence",
       patches: [
@@ -1393,7 +1387,7 @@ describe("decideProposal", () => {
     expect(proposed.ok).toBe(true);
     if (!proposed.ok) return;
 
-    const res = await decideProposal(tenv.DB, proposed.proposal_id, {
+    const res = await decideProposal(env.DB, proposed.proposal_id, {
       decision: "approve",
       decided_by: "owner@cardex.dev",
     });
@@ -1403,13 +1397,13 @@ describe("decideProposal", () => {
     // Contract: the failure names the colliding row, not a raw SQLITE dump.
     expect(res.detail).toContain("dining");
 
-    const prop = await getProposal(tenv.DB, proposed.proposal_id);
+    const prop = await getProposal(env.DB, proposed.proposal_id);
     expect(prop.ok).toBe(true);
     if (prop.ok) expect(prop.proposal).toMatchObject({ status: "pending" });
   });
 
   it("fails cleanly on a duplicate insert inside one proposal", async () => {
-    const proposed = await proposeChange(tenv.DB, {
+    const proposed = await proposeChange(env.DB, {
       summary: "insert the same tag twice",
       evidence_url: "https://example.invalid/evidence",
       patches: [
@@ -1430,7 +1424,7 @@ describe("decideProposal", () => {
     expect(proposed.ok).toBe(true);
     if (!proposed.ok) return;
 
-    const res = await decideProposal(tenv.DB, proposed.proposal_id, {
+    const res = await decideProposal(env.DB, proposed.proposal_id, {
       decision: "approve",
       decided_by: "owner@cardex.dev",
     });
@@ -1441,7 +1435,7 @@ describe("decideProposal", () => {
   });
 
   it("applies delete-then-insert of the same row in one proposal", async () => {
-    const proposed = await proposeChange(tenv.DB, {
+    const proposed = await proposeChange(env.DB, {
       summary: "re-link citi overseas fx fee term",
       evidence_url: "https://example.invalid/evidence",
       patches: [
@@ -1462,7 +1456,7 @@ describe("decideProposal", () => {
     expect(proposed.ok).toBe(true);
     if (!proposed.ok) return;
 
-    const res = await decideProposal(tenv.DB, proposed.proposal_id, {
+    const res = await decideProposal(env.DB, proposed.proposal_id, {
       decision: "approve",
       decided_by: "owner@cardex.dev",
     });
@@ -1470,7 +1464,7 @@ describe("decideProposal", () => {
   });
 
   it("rolls back the whole batch when one patch fails at apply", async () => {
-    const proposed = await proposeChange(tenv.DB, {
+    const proposed = await proposeChange(env.DB, {
       summary: "two-op proposal where the second violates FK",
       evidence_url: "https://example.invalid/evidence",
       patches: [
@@ -1499,7 +1493,7 @@ describe("decideProposal", () => {
     expect(proposed.ok).toBe(true);
     if (!proposed.ok) return;
 
-    const res = await decideProposal(tenv.DB, proposed.proposal_id, {
+    const res = await decideProposal(env.DB, proposed.proposal_id, {
       decision: "approve",
       decided_by: "owner@cardex.dev",
     });
@@ -1509,12 +1503,12 @@ describe("decideProposal", () => {
 
     // Nothing from the failed batch is observable through get_term.
     for (const id of ["term_new_valid", "term_bad_fk"]) {
-      const term = await getTerm(tenv.DB, id);
+      const term = await getTerm(env.DB, id);
       expect(term.ok).toBe(false);
       if (!term.ok) expect(term.error).toBe("not_found");
     }
 
-    const prop = await getProposal(tenv.DB, proposed.proposal_id);
+    const prop = await getProposal(env.DB, proposed.proposal_id);
     expect(prop.ok).toBe(true);
     if (prop.ok)
       expect(prop.proposal).toMatchObject({
@@ -1527,7 +1521,7 @@ describe("decideProposal", () => {
   // callers observe 'pending' and the race the lifecycle model warns
   // about is exercised deterministically (issue #130).
   it("decides a proposal exactly once when two approves overlap", async () => {
-    const proposed = await proposeChange(tenv.DB, {
+    const proposed = await proposeChange(env.DB, {
       summary: "raise the dbs quota",
       evidence_url: "https://example.invalid/evidence",
       patches: [
@@ -1543,11 +1537,11 @@ describe("decideProposal", () => {
     if (!proposed.ok) return;
 
     const [first, second] = await Promise.all([
-      decideProposal(tenv.DB, proposed.proposal_id, {
+      decideProposal(env.DB, proposed.proposal_id, {
         decision: "approve",
         decided_by: "owner@cardex.dev",
       }),
-      decideProposal(tenv.DB, proposed.proposal_id, {
+      decideProposal(env.DB, proposed.proposal_id, {
         decision: "approve",
         decided_by: "second@cardex.dev",
       }),
@@ -1558,13 +1552,13 @@ describe("decideProposal", () => {
     expect(loser?.ok).toBe(false);
     if (loser && !loser.ok) expect(loser.error).toBe("already_decided");
 
-    const prop = await getProposal(tenv.DB, proposed.proposal_id);
+    const prop = await getProposal(env.DB, proposed.proposal_id);
     expect(prop.ok).toBe(true);
     if (prop.ok) expect(prop.proposal).toMatchObject({ status: "applied" });
   });
 
   it("keeps the winning decision when approve and reject overlap", async () => {
-    const proposed = await proposeChange(tenv.DB, {
+    const proposed = await proposeChange(env.DB, {
       summary: "raise the dbs quota",
       evidence_url: "https://example.invalid/evidence",
       patches: [
@@ -1580,11 +1574,11 @@ describe("decideProposal", () => {
     if (!proposed.ok) return;
 
     const [approve, reject] = await Promise.all([
-      decideProposal(tenv.DB, proposed.proposal_id, {
+      decideProposal(env.DB, proposed.proposal_id, {
         decision: "approve",
         decided_by: "owner@cardex.dev",
       }),
-      decideProposal(tenv.DB, proposed.proposal_id, {
+      decideProposal(env.DB, proposed.proposal_id, {
         decision: "reject",
         decided_by: "second@cardex.dev",
         note: "source is stale",
@@ -1593,10 +1587,10 @@ describe("decideProposal", () => {
 
     expect([approve, reject].filter((r) => r.ok)).toHaveLength(1);
 
-    const prop = await getProposal(tenv.DB, proposed.proposal_id);
+    const prop = await getProposal(env.DB, proposed.proposal_id);
     expect(prop.ok).toBe(true);
     if (!prop.ok) return;
-    const term = await getTerm(tenv.DB, "term_dbs_quota");
+    const term = await getTerm(env.DB, "term_dbs_quota");
     expect(term.ok).toBe(true);
     if (!term.ok) return;
     if (approve.ok) {
@@ -1611,7 +1605,7 @@ describe("decideProposal", () => {
   });
 
   it("refuses to decide a proposal whose approve claim is held", async () => {
-    const proposed = await proposeChange(tenv.DB, {
+    const proposed = await proposeChange(env.DB, {
       summary: "raise the dbs quota",
       evidence_url: "https://example.invalid/evidence",
       patches: [
@@ -1626,7 +1620,7 @@ describe("decideProposal", () => {
     expect(proposed.ok).toBe(true);
     if (!proposed.ok) return;
 
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "UPDATE proposals SET status = 'approved' WHERE id = ?",
     )
       .bind(proposed.proposal_id)
@@ -1640,7 +1634,7 @@ describe("decideProposal", () => {
         note: "no",
       },
     ]) {
-      const res = await decideProposal(tenv.DB, proposed.proposal_id, input);
+      const res = await decideProposal(env.DB, proposed.proposal_id, input);
       expect(res.ok).toBe(false);
       if (!res.ok) expect(res.error).toBe("already_decided");
     }
@@ -1654,7 +1648,7 @@ describe("decideProposal", () => {
 // (primary-key dedupe), and a failed apply leaves none behind.
 describe("decideProposal index dirty marks", () => {
   const dirtyIds = async (kind: "term" | "card" = "term") => {
-    const { results } = await tenv.DB
+    const { results } = await env.DB
       .prepare(
         "SELECT doc_id FROM search_index_dirty WHERE doc_kind = ? ORDER BY doc_id",
       )
@@ -1664,7 +1658,7 @@ describe("decideProposal index dirty marks", () => {
   };
 
   const dirtyRow = async (id: string) => {
-    const { results } = await tenv.DB
+    const { results } = await env.DB
       .prepare(
         "SELECT doc_id, queued_at FROM search_index_dirty " +
           "WHERE doc_kind = 'term' AND doc_id = ?",
@@ -1675,7 +1669,7 @@ describe("decideProposal index dirty marks", () => {
   };
 
   it("queues the touched term ids into search_index_dirty in the same atomic batch", async () => {
-    const res = await decideProposal(tenv.DB, "prop_seed_001", {
+    const res = await decideProposal(env.DB, "prop_seed_001", {
       decision: "approve",
       decided_by: "owner@cardex.dev",
     });
@@ -1684,7 +1678,7 @@ describe("decideProposal index dirty marks", () => {
   });
 
   it("queues every term of a card whose row was patched, plus the card doc itself", async () => {
-    const proposed = await proposeChange(tenv.DB, {
+    const proposed = await proposeChange(env.DB, {
       summary: "rename HSBC Red",
       evidence_url: "https://example.invalid/evidence",
       patches: [
@@ -1699,7 +1693,7 @@ describe("decideProposal index dirty marks", () => {
     expect(proposed.ok).toBe(true);
     if (!proposed.ok) return;
 
-    const res = await decideProposal(tenv.DB, proposed.proposal_id, {
+    const res = await decideProposal(env.DB, proposed.proposal_id, {
       decision: "approve",
       decided_by: "owner@cardex.dev",
     });
@@ -1717,14 +1711,14 @@ describe("decideProposal index dirty marks", () => {
   it("marks a term whose patch deletes it — the reconcile reads that as deleteByIds", async () => {
     // Every seeded term has a rate_terms or term_merchants row, so the
     // delete target is a fresh orphan — an FK refusal would fail the apply.
-    await tenv.DB
+    await env.DB
       .prepare(
         "INSERT INTO terms (id, card_id, kind, text, source_url, last_verified_at) " +
           "VALUES ('term_orphan_delete', 'card_hsbc_red', 'cap', 'doomed term', " +
           "'https://example.invalid', '2026-11-01')",
       )
       .run();
-    const proposed = await proposeChange(tenv.DB, {
+    const proposed = await proposeChange(env.DB, {
       summary: "delete the orphaned term",
       evidence_url: "https://example.invalid/evidence",
       patches: [
@@ -1734,13 +1728,13 @@ describe("decideProposal index dirty marks", () => {
     expect(proposed.ok).toBe(true);
     if (!proposed.ok) return;
 
-    const res = await decideProposal(tenv.DB, proposed.proposal_id, {
+    const res = await decideProposal(env.DB, proposed.proposal_id, {
       decision: "approve",
       decided_by: "owner@cardex.dev",
     });
     expect(res.ok).toBe(true);
     expect(await dirtyIds()).toEqual(["term_orphan_delete"]);
-    const { results } = await tenv.DB
+    const { results } = await env.DB
       .prepare(
         "SELECT COUNT(*) AS n FROM terms WHERE id = 'term_orphan_delete'",
       )
@@ -1749,7 +1743,7 @@ describe("decideProposal index dirty marks", () => {
   });
 
   it("refuses a proposal that tries to patch search_index_dirty itself", async () => {
-    const proposed = await proposeChange(tenv.DB, {
+    const proposed = await proposeChange(env.DB, {
       summary: "ops state is not a facts table",
       evidence_url: "https://example.invalid/evidence",
       patches: [
@@ -1770,7 +1764,7 @@ describe("decideProposal index dirty marks", () => {
   });
 
   it("leaves search_index_dirty empty when no patch touches an embedded doc", async () => {
-    const proposed = await proposeChange(tenv.DB, {
+    const proposed = await proposeChange(env.DB, {
       summary: "add a retrieval gloss",
       evidence_url: "https://example.invalid/evidence",
       patches: [
@@ -1785,7 +1779,7 @@ describe("decideProposal index dirty marks", () => {
     expect(proposed.ok).toBe(true);
     if (!proposed.ok) return;
 
-    const res = await decideProposal(tenv.DB, proposed.proposal_id, {
+    const res = await decideProposal(env.DB, proposed.proposal_id, {
       decision: "approve",
       decided_by: "owner@cardex.dev",
     });
@@ -1795,7 +1789,7 @@ describe("decideProposal index dirty marks", () => {
   });
 
   it("marks the card doc when a rate row is patched — its text embeds the rate", async () => {
-    const proposed = await proposeChange(tenv.DB, {
+    const proposed = await proposeChange(env.DB, {
       summary: "bump the HSBC dining rate",
       evidence_url: "https://example.invalid/evidence",
       patches: [
@@ -1810,7 +1804,7 @@ describe("decideProposal index dirty marks", () => {
     expect(proposed.ok).toBe(true);
     if (!proposed.ok) return;
 
-    const res = await decideProposal(tenv.DB, proposed.proposal_id, {
+    const res = await decideProposal(env.DB, proposed.proposal_id, {
       decision: "approve",
       decided_by: "owner@cardex.dev",
     });
@@ -1820,7 +1814,7 @@ describe("decideProposal index dirty marks", () => {
   });
 
   it("marks the card doc when a fee row is patched", async () => {
-    const proposed = await proposeChange(tenv.DB, {
+    const proposed = await proposeChange(env.DB, {
       summary: "update the HSBC annual fee",
       evidence_url: "https://example.invalid/evidence",
       patches: [
@@ -1835,7 +1829,7 @@ describe("decideProposal index dirty marks", () => {
     expect(proposed.ok).toBe(true);
     if (!proposed.ok) return;
 
-    const res = await decideProposal(tenv.DB, proposed.proposal_id, {
+    const res = await decideProposal(env.DB, proposed.proposal_id, {
       decision: "approve",
       decided_by: "owner@cardex.dev",
     });
@@ -1844,7 +1838,7 @@ describe("decideProposal index dirty marks", () => {
   });
 
   it("marks the card doc when a card alias is added", async () => {
-    const proposed = await proposeChange(tenv.DB, {
+    const proposed = await proposeChange(env.DB, {
       summary: "add a Red card nickname",
       evidence_url: "https://example.invalid/evidence",
       patches: [
@@ -1865,7 +1859,7 @@ describe("decideProposal index dirty marks", () => {
     expect(proposed.ok).toBe(true);
     if (!proposed.ok) return;
 
-    const res = await decideProposal(tenv.DB, proposed.proposal_id, {
+    const res = await decideProposal(env.DB, proposed.proposal_id, {
       decision: "approve",
       decided_by: "owner@cardex.dev",
     });
@@ -1874,7 +1868,7 @@ describe("decideProposal index dirty marks", () => {
   });
 
   it("marks the card doc when a rate-tag link is deleted — the label is embedded", async () => {
-    const proposed = await proposeChange(tenv.DB, {
+    const proposed = await proposeChange(env.DB, {
       summary: "drop the dining tag from the HSBC dining rate",
       evidence_url: "https://example.invalid/evidence",
       patches: [
@@ -1889,7 +1883,7 @@ describe("decideProposal index dirty marks", () => {
     expect(proposed.ok).toBe(true);
     if (!proposed.ok) return;
 
-    const res = await decideProposal(tenv.DB, proposed.proposal_id, {
+    const res = await decideProposal(env.DB, proposed.proposal_id, {
       decision: "approve",
       decided_by: "owner@cardex.dev",
     });
@@ -1898,7 +1892,7 @@ describe("decideProposal index dirty marks", () => {
   });
 
   it("marks every card with a rate on a relabelled tag — the label is embedded", async () => {
-    const proposed = await proposeChange(tenv.DB, {
+    const proposed = await proposeChange(env.DB, {
       summary: "relabel the dining tag",
       evidence_url: "https://example.invalid/evidence",
       patches: [
@@ -1913,7 +1907,7 @@ describe("decideProposal index dirty marks", () => {
     expect(proposed.ok).toBe(true);
     if (!proposed.ok) return;
 
-    const res = await decideProposal(tenv.DB, proposed.proposal_id, {
+    const res = await decideProposal(env.DB, proposed.proposal_id, {
       decision: "approve",
       decided_by: "owner@cardex.dev",
     });
@@ -1926,7 +1920,7 @@ describe("decideProposal index dirty marks", () => {
   });
 
   it("dedupes repeated marks for the same term id in one proposal", async () => {
-    const proposed = await proposeChange(tenv.DB, {
+    const proposed = await proposeChange(env.DB, {
       summary: "two edits to the same term",
       evidence_url: "https://example.invalid/evidence",
       patches: [
@@ -1947,7 +1941,7 @@ describe("decideProposal index dirty marks", () => {
     expect(proposed.ok).toBe(true);
     if (!proposed.ok) return;
 
-    const res = await decideProposal(tenv.DB, proposed.proposal_id, {
+    const res = await decideProposal(env.DB, proposed.proposal_id, {
       decision: "approve",
       decided_by: "owner@cardex.dev",
     });
@@ -1956,7 +1950,7 @@ describe("decideProposal index dirty marks", () => {
   });
 
   it("restamps a re-marked term with a fresh token so an in-flight drain cannot wipe it", async () => {
-    const first = await decideProposal(tenv.DB, "prop_seed_001", {
+    const first = await decideProposal(env.DB, "prop_seed_001", {
       decision: "approve",
       decided_by: "owner@cardex.dev",
     });
@@ -1964,7 +1958,7 @@ describe("decideProposal index dirty marks", () => {
     const before = await dirtyRow("term_dbs_quota");
     expect(before?.queued_at).toMatch(/#/);
 
-    const proposed = await proposeChange(tenv.DB, {
+    const proposed = await proposeChange(env.DB, {
       summary: "second edit to the same term",
       evidence_url: "https://example.invalid/evidence",
       patches: [
@@ -1978,7 +1972,7 @@ describe("decideProposal index dirty marks", () => {
     });
     expect(proposed.ok).toBe(true);
     if (!proposed.ok) return;
-    const second = await decideProposal(tenv.DB, proposed.proposal_id, {
+    const second = await decideProposal(env.DB, proposed.proposal_id, {
       decision: "approve",
       decided_by: "owner@cardex.dev",
     });
@@ -1992,7 +1986,7 @@ describe("decideProposal index dirty marks", () => {
   });
 
   it("rolls back the dirty marks when a patch fails at apply", async () => {
-    const proposed = await proposeChange(tenv.DB, {
+    const proposed = await proposeChange(env.DB, {
       summary: "valid term edit plus an FK-violating insert",
       evidence_url: "https://example.invalid/evidence",
       patches: [
@@ -2017,7 +2011,7 @@ describe("decideProposal index dirty marks", () => {
     expect(proposed.ok).toBe(true);
     if (!proposed.ok) return;
 
-    const res = await decideProposal(tenv.DB, proposed.proposal_id, {
+    const res = await decideProposal(env.DB, proposed.proposal_id, {
       decision: "approve",
       decided_by: "owner@cardex.dev",
     });
@@ -2031,7 +2025,7 @@ describe("decideProposal index dirty marks", () => {
   it("sweeps the clause_family row when an applied patch deletes a term", async () => {
     // clause_family carries no FK on purpose (ADR 0026): the mapping is
     // derived state, swept by the rebuild that runs after each apply.
-    const proposed = await proposeChange(tenv.DB, {
+    const proposed = await proposeChange(env.DB, {
       summary: "add a temporary term",
       evidence_url: "https://example.invalid/evidence",
       patches: [
@@ -2049,19 +2043,19 @@ describe("decideProposal index dirty marks", () => {
     });
     expect(proposed.ok).toBe(true);
     if (!proposed.ok) return;
-    const applied = await decideProposal(tenv.DB, proposed.proposal_id, {
+    const applied = await decideProposal(env.DB, proposed.proposal_id, {
       decision: "approve",
       decided_by: "owner@cardex.dev",
     });
     expect(applied.ok).toBe(true);
-    const mapped = await tenv.DB
+    const mapped = await env.DB
       .prepare(
         "SELECT family_id FROM clause_family WHERE term_id = 'term_prop_tmp'",
       )
       .all<{ family_id: string }>();
     expect(mapped.results).toHaveLength(1);
 
-    const drop = await proposeChange(tenv.DB, {
+    const drop = await proposeChange(env.DB, {
       summary: "drop the temporary term",
       evidence_url: "https://example.invalid/evidence",
       patches: [
@@ -2070,12 +2064,12 @@ describe("decideProposal index dirty marks", () => {
     });
     expect(drop.ok).toBe(true);
     if (!drop.ok) return;
-    const res = await decideProposal(tenv.DB, drop.proposal_id, {
+    const res = await decideProposal(env.DB, drop.proposal_id, {
       decision: "approve",
       decided_by: "owner@cardex.dev",
     });
     expect(res.ok).toBe(true);
-    const orphan = await tenv.DB
+    const orphan = await env.DB
       .prepare(
         "SELECT family_id FROM clause_family WHERE term_id = 'term_prop_tmp'",
       )
@@ -2099,7 +2093,7 @@ describe("amendProposal", () => {
   };
 
   const propose = async () => {
-    const res = await proposeChange(tenv.DB, base);
+    const res = await proposeChange(env.DB, base);
     expect(res.ok).toBe(true);
     if (!res.ok) throw new Error("setup failed");
     return res.proposal_id;
@@ -2107,10 +2101,10 @@ describe("amendProposal", () => {
 
   it("replaces a pending proposal's content, keeping identity and created_at", async () => {
     const id = await propose();
-    const before = await getProposal(tenv.DB, id);
+    const before = await getProposal(env.DB, id);
     if (!before.ok) throw new Error("setup failed");
 
-    const res = await amendProposal(tenv.DB, id, {
+    const res = await amendProposal(env.DB, id, {
       summary: "DBS quota raised to 18,000",
       evidence_url: "https://example.invalid/new-evidence",
       excerpt: "18,000 per the updated page",
@@ -2125,7 +2119,7 @@ describe("amendProposal", () => {
     });
     expect(res.ok).toBe(true);
 
-    const after = await getProposal(tenv.DB, id);
+    const after = await getProposal(env.DB, id);
     expect(after.ok).toBe(true);
     if (!after.ok) return;
     expect(after.proposal).toMatchObject({
@@ -2143,7 +2137,7 @@ describe("amendProposal", () => {
 
   it("rejects an amend whose patches fail validation and keeps the row", async () => {
     const id = await propose();
-    const res = await amendProposal(tenv.DB, id, {
+    const res = await amendProposal(env.DB, id, {
       ...base,
       patches: [
         { op: "update" as const, table: "nope", id: "x", set: { a: 1 } },
@@ -2152,7 +2146,7 @@ describe("amendProposal", () => {
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.error).toBe("invalid_patch");
 
-    const view = await getProposal(tenv.DB, id);
+    const view = await getProposal(env.DB, id);
     if (!view.ok) return;
     expect(view.proposal.patches[0]).toMatchObject({
       set: { quota_n: 15000 },
@@ -2166,26 +2160,26 @@ describe("amendProposal", () => {
       { ...base, evidence_url: "javascript:alert(1)" },
       { ...base, patches: [] },
     ]) {
-      const res = await amendProposal(tenv.DB, id, input);
+      const res = await amendProposal(env.DB, id, input);
       expect(res.ok).toBe(false);
       if (!res.ok) expect(res.error).toBe("invalid_proposal");
     }
   });
 
   it("returns not_found for an unknown id", async () => {
-    const res = await amendProposal(tenv.DB, "prop_ghost", base);
+    const res = await amendProposal(env.DB, "prop_ghost", base);
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.error).toBe("not_found");
   });
 
   it("fails already_decided once the proposal is decided", async () => {
     const id = await propose();
-    await decideProposal(tenv.DB, id, {
+    await decideProposal(env.DB, id, {
       decision: "reject",
       decided_by: "owner@cardex.dev",
       note: "no",
     });
-    const res = await amendProposal(tenv.DB, id, {
+    const res = await amendProposal(env.DB, id, {
       ...base,
       summary: "too late",
     });
@@ -2195,18 +2189,18 @@ describe("amendProposal", () => {
 
   it("fails already_decided while an approve claim is held", async () => {
     const id = await propose();
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "UPDATE proposals SET status = 'approved' WHERE id = ?",
     )
       .bind(id)
       .run();
-    const res = await amendProposal(tenv.DB, id, base);
+    const res = await amendProposal(env.DB, id, base);
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.error).toBe("already_decided");
   });
 
   it("returns not_found for a proposal outside the maintainer identity", async () => {
-    const res = await amendProposal(tenv.DB, "prop_seed_001", base, "maintainer");
+    const res = await amendProposal(env.DB, "prop_seed_001", base, "maintainer");
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.error).toBe("not_found");
   });
@@ -2214,7 +2208,7 @@ describe("amendProposal", () => {
 
 describe("withdrawProposal", () => {
   const propose = async () => {
-    const res = await proposeChange(tenv.DB, {
+    const res = await proposeChange(env.DB, {
       summary: "DBS quota raised to 15,000",
       evidence_url: "https://example.invalid/evidence",
       patches: [
@@ -2233,10 +2227,10 @@ describe("withdrawProposal", () => {
 
   it("marks a pending proposal rejected under the maintainer identity", async () => {
     const id = await propose();
-    const res = await withdrawProposal(tenv.DB, id, {});
+    const res = await withdrawProposal(env.DB, id, {});
     expect(res.ok).toBe(true);
 
-    const view = await getProposal(tenv.DB, id);
+    const view = await getProposal(env.DB, id);
     expect(view.ok).toBe(true);
     if (!view.ok) return;
     expect(view.proposal).toMatchObject({
@@ -2249,11 +2243,11 @@ describe("withdrawProposal", () => {
 
   it("records the maintainer's note when given", async () => {
     const id = await propose();
-    const res = await withdrawProposal(tenv.DB, id, {
+    const res = await withdrawProposal(env.DB, id, {
       note: "wrong issuer — resubmitting",
     });
     expect(res.ok).toBe(true);
-    const view = await getProposal(tenv.DB, id);
+    const view = await getProposal(env.DB, id);
     if (!view.ok) return;
     expect(view.proposal).toMatchObject({
       decision_note: "wrong issuer — resubmitting",
@@ -2261,38 +2255,38 @@ describe("withdrawProposal", () => {
   });
 
   it("returns not_found for an unknown id", async () => {
-    const res = await withdrawProposal(tenv.DB, "prop_ghost", {});
+    const res = await withdrawProposal(env.DB, "prop_ghost", {});
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.error).toBe("not_found");
   });
 
   it("fails already_decided on a decided proposal", async () => {
     const id = await propose();
-    await decideProposal(tenv.DB, id, {
+    await decideProposal(env.DB, id, {
       decision: "reject",
       decided_by: "owner@cardex.dev",
       note: "no",
     });
-    const res = await withdrawProposal(tenv.DB, id, {});
+    const res = await withdrawProposal(env.DB, id, {});
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.error).toBe("already_decided");
   });
 
   it("fails already_decided while an approve claim is held", async () => {
     const id = await propose();
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "UPDATE proposals SET status = 'approved' WHERE id = ?",
     )
       .bind(id)
       .run();
-    const res = await withdrawProposal(tenv.DB, id, {});
+    const res = await withdrawProposal(env.DB, id, {});
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.error).toBe("already_decided");
   });
 
   it("returns not_found for a proposal outside the maintainer identity", async () => {
     const res = await withdrawProposal(
-      tenv.DB,
+      env.DB,
       "prop_seed_001",
       {},
       "maintainer",
@@ -2303,7 +2297,7 @@ describe("withdrawProposal", () => {
 
   it("rejects a note over the free-text bound", async () => {
     const id = await propose();
-    const res = await withdrawProposal(tenv.DB, id, {
+    const res = await withdrawProposal(env.DB, id, {
       note: "n".repeat(501),
     });
     expect(res.ok).toBe(false);
@@ -2312,20 +2306,20 @@ describe("withdrawProposal", () => {
 
   it("frees the pending-queue slot so a new proposal can land", async () => {
     const id = await propose();
-    const pending = await tenv.DB
+    const pending = await env.DB
       .prepare(`SELECT COUNT(*) AS n FROM proposals WHERE status = 'pending'`)
       .first<{ n: number }>();
     const fillers = 100 - (pending?.n ?? 0);
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ?1)
        INSERT INTO proposals (id, proposed_by, summary, evidence_url, patches, status, created_at)
        SELECT 'prop_fill_' || x, 'grokbot', 's', 'https://e/x', '[]', 'pending', ?2 FROM c`,
     )
       .bind(fillers, new Date().toISOString())
       .run();
-    const res = await withdrawProposal(tenv.DB, id, {});
+    const res = await withdrawProposal(env.DB, id, {});
     expect(res.ok).toBe(true);
-    const next = await proposeChange(tenv.DB, {
+    const next = await proposeChange(env.DB, {
       summary: "queue has room again",
       evidence_url: "https://example.invalid/evidence",
       patches: [

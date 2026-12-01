@@ -1,6 +1,5 @@
 import { applyD1Migrations, env } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { D1Migration } from "@cloudflare/vitest-plugin";
 import { getCard, searchCards } from "./query";
 import type { CardSearchDeps } from "./query";
 
@@ -8,18 +7,12 @@ import type { CardSearchDeps } from "./query";
 // table row, one test. Injected deps stand in for the embed + vector query
 // so the specs pin the D1-revalidation contract, not a model. Hits named
 // "card_ghost" simulate stale pointers the index can hold.
-const tenv = env as unknown as {
-  DB: D1Database;
-  TEST_MIGRATIONS: D1Migration[];
-  SEED_SQL: string;
-};
-
 beforeEach(async () => {
-  await applyD1Migrations(tenv.DB, tenv.TEST_MIGRATIONS);
-  const statements = tenv.SEED_SQL.split(";")
+  await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+  const statements = env.SEED_SQL.split(";")
     .map((s) => s.trim())
     .filter(Boolean);
-  await tenv.DB.batch(statements.map((sql) => tenv.DB.prepare(sql)));
+  await env.DB.batch(statements.map((sql) => env.DB.prepare(sql)));
 });
 
 const cardDeps = (
@@ -36,7 +29,7 @@ const cardDeps = (
 describe("search_cards", () => {
   it("hydrates vector-nominated cards from D1 in rank order", async () => {
     const res = await searchCards(
-      tenv.DB,
+      env.DB,
       cardDeps([
         { id: "card_citi_cash", score: 0.9 },
         { id: "card_hsbc_red", score: 0.8 },
@@ -63,7 +56,7 @@ describe("search_cards", () => {
 
   it("carries the get_card payload on every card record", async () => {
     const res = await searchCards(
-      tenv.DB,
+      env.DB,
       cardDeps([
         { id: "card_hsbc_red", score: 0.9 },
         { id: "card_citi_cash", score: 0.8 },
@@ -73,7 +66,7 @@ describe("search_cards", () => {
     expect(res.ok).toBe(true);
     if (!res.ok || !("records" in res)) return;
     for (const record of res.records) {
-      const full = await getCard(tenv.DB, record.card.id);
+      const full = await getCard(env.DB, record.card.id);
       expect(full.ok).toBe(true);
       if (!full.ok) return;
       const { card, rates, fees, term_ids } = record;
@@ -88,7 +81,7 @@ describe("search_cards", () => {
 
   it("carries fact_counts on every card record", async () => {
     const res = await searchCards(
-      tenv.DB,
+      env.DB,
       cardDeps([{ id: "card_hsbc_red", score: 0.9 }]),
       { query: "hsbc", as_of: "2026-11-01" },
     );
@@ -104,7 +97,7 @@ describe("search_cards", () => {
 
   it("returns compact pointers with detail candidates", async () => {
     const res = await searchCards(
-      tenv.DB,
+      env.DB,
       cardDeps(
         [{ id: "card_hsbc_red", score: 0.88 }],
         [{ id: "term_hsbc_dining_cap", score: 0.7 }],
@@ -124,7 +117,7 @@ describe("search_cards", () => {
 
   it("echoes the query's term hits per card as matched_term_ids", async () => {
     const res = await searchCards(
-      tenv.DB,
+      env.DB,
       cardDeps(
         [
           { id: "card_hsbc_red", score: 0.9 },
@@ -164,16 +157,16 @@ describe("search_cards", () => {
       );
       hits.push({ id: cid, score: 0.9 - i * 0.001 });
     }
-    await tenv.DB.batch([
-      tenv.DB.prepare(
+    await env.DB.batch([
+      env.DB.prepare(
         `INSERT INTO cards (id, name, issuer, network) VALUES ${cardRows.join(",")}`,
       ),
-      tenv.DB.prepare(
+      env.DB.prepare(
         "INSERT INTO rates (id, card_id, kind, value, unit, source_url, " +
           `last_verified_at, effective_from, effective_to) VALUES ${rateRows.join(",")}`,
       ),
     ]);
-    const res = await searchCards(tenv.DB, cardDeps(hits), {
+    const res = await searchCards(env.DB, cardDeps(hits), {
       query: "bulk cards",
       detail: "candidates",
       limit: 100,
@@ -193,11 +186,11 @@ describe("search_cards", () => {
       termHits.push({ id, score: 0.9 - i * 0.001 });
       rows.push(`('${id}', 'card_hsbc_red', 'cap', 'bulk term ${i}')`);
     }
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       `INSERT INTO terms (id, card_id, kind, text) VALUES ${rows.join(",")}`,
     ).run();
     const res = await searchCards(
-      tenv.DB,
+      env.DB,
       cardDeps([{ id: "card_hsbc_red", score: 0.9 }], termHits),
       { query: "bulk terms", detail: "candidates", as_of: "2026-11-01" },
     );
@@ -223,7 +216,7 @@ describe("search_cards", () => {
         );
       },
     };
-    const res = await searchCards(tenv.DB, deps, {
+    const res = await searchCards(env.DB, deps, {
       query: "octopus",
       as_of: "2026-11-01",
     });
@@ -234,7 +227,7 @@ describe("search_cards", () => {
 
   it("scopes issuer at hydration through alias resolution", async () => {
     const res = await searchCards(
-      tenv.DB,
+      env.DB,
       cardDeps([
         { id: "card_hsbc_red", score: 0.9 },
         { id: "card_citi_cash", score: 0.85 },
@@ -250,7 +243,7 @@ describe("search_cards", () => {
 
   it("scopes tag_id — a hit whose card carries no rate on the tag drops", async () => {
     const res = await searchCards(
-      tenv.DB,
+      env.DB,
       cardDeps([
         { id: "card_scb_simply", score: 0.9 },
         { id: "card_hsbc_red", score: 0.85 },
@@ -269,19 +262,19 @@ describe("search_cards", () => {
     // card_scb_simply's only dining rate ended before the window; its live
     // overseas rate must not rescue it — scope and window AND on the same
     // rate row, same as lookup_rates.
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "INSERT INTO rates (id, card_id, kind, value, unit, source_url, " +
         "last_verified_at, effective_from, effective_to) VALUES " +
         "('rate_scb_dead_dining', 'card_scb_simply', 'rebate_percent', 9, " +
         "'percent', 'https://example.invalid/cardex-seed/dead', " +
         "'2026-10-01', '2026-01-01', '2026-03-31')",
     ).run();
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "INSERT INTO rate_tags (rate_id, tag_id) VALUES " +
         "('rate_scb_dead_dining', 'dining')",
     ).run();
     const res = await searchCards(
-      tenv.DB,
+      env.DB,
       cardDeps([{ id: "card_scb_simply", score: 0.9 }]),
       { query: "食飯卡", tag_id: "dining", as_of: "2026-11-01" },
     );
@@ -291,11 +284,11 @@ describe("search_cards", () => {
   });
 
   it("drops a card whose rates are all out-of-window under as_of", async () => {
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "INSERT INTO cards (id, name, issuer, network) VALUES " +
         "('card_dead', 'Dead Card', 'Nowhere Bank', 'visa')",
     ).run();
-    await tenv.DB.prepare(
+    await env.DB.prepare(
       "INSERT INTO rates (id, card_id, kind, value, unit, source_url, " +
         "last_verified_at, effective_from, effective_to) VALUES " +
         "('rate_dead', 'card_dead', 'rebate_percent', 5, 'percent', " +
@@ -303,7 +296,7 @@ describe("search_cards", () => {
         "'2026-01-01', '2026-03-31')",
     ).run();
     const res = await searchCards(
-      tenv.DB,
+      env.DB,
       cardDeps([
         { id: "card_dead", score: 0.95 },
         { id: "card_hsbc_red", score: 0.8 },
@@ -318,7 +311,7 @@ describe("search_cards", () => {
 
   it("drops ghost pointers and echoes dropped_ids", async () => {
     const res = await searchCards(
-      tenv.DB,
+      env.DB,
       cardDeps([
         { id: "card_ghost", score: 0.95 },
         { id: "card_hsbc_red", score: 0.8 },
@@ -333,7 +326,7 @@ describe("search_cards", () => {
 
   it("returns ok with an empty page when nothing survives revalidation", async () => {
     const res = await searchCards(
-      tenv.DB,
+      env.DB,
       cardDeps([{ id: "card_ghost", score: 0.95 }]),
       { query: "lounge access", as_of: "2026-11-01" },
     );
@@ -348,7 +341,7 @@ describe("search_cards", () => {
 
   it("drops term-doc pointers at hydration even when the index nominates them", async () => {
     const res = await searchCards(
-      tenv.DB,
+      env.DB,
       cardDeps([
         { id: "term_hsbc_dining_cap", score: 0.95 },
         { id: "card_hsbc_red", score: 0.8 },
@@ -365,7 +358,7 @@ describe("search_cards", () => {
 
   it("rejects an empty query with invalid_query", async () => {
     for (const query of ["", "   "]) {
-      const res = await searchCards(tenv.DB, cardDeps([]), { query });
+      const res = await searchCards(env.DB, cardDeps([]), { query });
       expect(res.ok).toBe(false);
       if (!res.ok) expect(res.error).toBe("invalid_query");
     }
@@ -373,7 +366,7 @@ describe("search_cards", () => {
 
   it("rejects an out-of-range min_similarity with invalid_query", async () => {
     for (const min_similarity of [-0.1, 1.5]) {
-      const res = await searchCards(tenv.DB, cardDeps([]), {
+      const res = await searchCards(env.DB, cardDeps([]), {
         query: "card",
         min_similarity,
       });
@@ -383,7 +376,7 @@ describe("search_cards", () => {
   });
 
   it("fails search_unavailable when retrieval is unconfigured or errors", async () => {
-    const unconfigured = await searchCards(tenv.DB, null, {
+    const unconfigured = await searchCards(env.DB, null, {
       query: "card",
     });
     expect(unconfigured.ok).toBe(false);
@@ -392,7 +385,7 @@ describe("search_cards", () => {
     }
 
     const brokenEmbed = await searchCards(
-      tenv.DB,
+      env.DB,
       cardDeps([], [], {
         embed: () => Promise.reject(new Error("ai down")),
       }),
@@ -404,7 +397,7 @@ describe("search_cards", () => {
     }
 
     const brokenIndex = await searchCards(
-      tenv.DB,
+      env.DB,
       cardDeps([], [], {
         queryIndex: () => Promise.reject(new Error("index down")),
       }),
@@ -420,7 +413,7 @@ describe("search_cards", () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const res = await searchCards(
-        tenv.DB,
+        env.DB,
         {
           embed: () => Promise.resolve([[0.5, 0.5]]),
           queryIndex: (_v, _k, docKind) =>
@@ -443,10 +436,10 @@ describe("search_cards", () => {
 
   it("degrades to the raw query when the expansion lookup errors", async () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-    await tenv.DB.exec("DROP TABLE search_glosses");
+    await env.DB.exec("DROP TABLE search_glosses");
     try {
       const res = await searchCards(
-        tenv.DB,
+        env.DB,
         cardDeps([{ id: "card_hsbc_red", score: 0.9 }]),
         { query: "滙豐Red", as_of: "2026-11-01" },
       );
@@ -456,7 +449,7 @@ describe("search_cards", () => {
       expect(res.degraded_arms).toContain("expand");
     } finally {
       spy.mockRestore();
-      await tenv.DB.exec(
+      await env.DB.exec(
         "CREATE TABLE search_glosses (surface TEXT PRIMARY KEY, gloss TEXT)",
       );
     }
@@ -464,7 +457,7 @@ describe("search_cards", () => {
 
   it("returns an empty page with unknown_tag_id for an unknown tag scope", async () => {
     const res = await searchCards(
-      tenv.DB,
+      env.DB,
       cardDeps([{ id: "card_hsbc_red", score: 0.9 }]),
       { query: "dining", tag_id: "tag_nope", as_of: "2026-11-01" },
     );
@@ -478,7 +471,7 @@ describe("search_cards", () => {
 
   it("returns an empty page for an issuer that resolves to nothing", async () => {
     const res = await searchCards(
-      tenv.DB,
+      env.DB,
       cardDeps([{ id: "card_hsbc_red", score: 0.9 }]),
       { query: "rebate", issuer: "notabank", as_of: "2026-11-01" },
     );
@@ -491,7 +484,7 @@ describe("search_cards", () => {
 
   it("drops candidates below min_similarity before hydration", async () => {
     const res = await searchCards(
-      tenv.DB,
+      env.DB,
       cardDeps([
         { id: "card_hsbc_red", score: 0.9 },
         { id: "card_citi_cash", score: 0.4 },
@@ -508,7 +501,7 @@ describe("search_cards", () => {
 
   it("honors limit over surviving rows and reports the pre-limit total", async () => {
     const res = await searchCards(
-      tenv.DB,
+      env.DB,
       cardDeps([
         { id: "card_hsbc_red", score: 0.9 },
         { id: "card_citi_cash", score: 0.8 },

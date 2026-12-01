@@ -1,0 +1,65 @@
+{
+  "glyphs": " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~·—“”…←→↗−─、。「」一上下中主之事交亦人今仔他以仲件任伏估似但住何作你佢使來例供係信俾個值做優先入內兩八公其具冇冊再出分列到刻則前加助動匯卡即去友取句只可合同名吓告呢咁咗咩咪唔商問啲喐單喺嗰嘅嘢嚟回址埋增多大天好如字存安定容實審寫將對就屬工己已常幫平幾度廣廳張待後得從必惠想意憶應成我或截戶手打批抄拜指按授排接推描提援搬搵據支收改教整數文料新方日明易時晚普更最會月有朋期未本東果查核案條楚標樣權次款段每比法消清港源準為照煩爆爬率現理用由登發白盟目直真睇知碌確示禮穩立站等答範簽紀細終結經網線繁者聊聯肆能自至茶落號行裝製複要見解言計記設註試話認語請講識譚讀變豐費貼資賬賺贈贊跳較載返述逐通連過達選邊部都銀錄錯鍾開間關附限陣隸靠面頁項預題額食飯餐香體點（），：；？",
+  "fonts": [
+    {
+      "family": "IBM Plex Sans",
+      "weight": 400,
+      "file": "ibm-plex-sans-400.woff2",
+      "bytes": 11600
+    },
+    {
+      "family": "IBM Plex Sans",
+      "weight": 600,
+      "file": "ibm-plex-sans-600.woff2",
+      "bytes": 13016
+    },
+    {
+      "family": "IBM Plex Mono",
+      "weight": 400,
+      "file": "ibm-plex-mono-400.woff2",
+      "bytes": 6160
+    },
+    {
+      "family": "IBM Plex Mono",
+      "weight": 500,
+      "file": "ibm-plex-mono-500.woff2",
+      "bytes": 6164
+    },
+    {
+      "family": "IBM Plex Mono",
+      "weight": 600,
+      "file": "ibm-plex-mono-600.woff2",
+      "bytes": 6092
+    },
+    {
+      "family": "Newsreader",
+      "weight": 400,
+      "file": "newsreader-400.woff2",
+      "bytes": 14156
+    },
+    {
+      "family": "Newsreader",
+      "weight": 600,
+      "file": "newsreader-600.woff2",
+      "bytes": 15472
+    },
+    {
+      "family": "Noto Sans HK",
+      "weight": 400,
+      "file": "noto-sans-hk-400.woff2",
+      "bytes": 63476
+    },
+    {
+      "family": "Noto Sans HK",
+      "weight": 600,
+      "file": "noto-sans-hk-600.woff2",
+      "bytes": 64128
+    },
+    {
+      "family": "Noto Serif HK",
+      "weight": 600,
+      "file": "noto-serif-hk-600.woff2",
+      "bytes": 84336
+    }
+  ]
+}

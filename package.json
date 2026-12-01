@@ -12,6 +12,7 @@
     "data:check": "pnpm migrate && pnpm seed && node --disable-warning=ExperimentalWarning scripts/data-check.mjs",
     "demo": "pnpm build:site && pnpm migrate && pnpm seed && pnpm --dir packages/mcp-worker demo",
     "smoke": "pnpm --dir packages/mcp-worker smoke",
+    "perf": "pnpm --dir packages/mcp-worker perf",
     "eval:prod": "pnpm --dir packages/mcp-worker eval:prod",
     "dup": "jscpd packages/mcp-worker/src && node scripts/dup-baseline.mjs",
     "prd-rows": "node scripts/prd-rows-gate.mjs",
@@ -19,6 +20,8 @@
     "lint": "eslint",
     "money-scan": "node scripts/money-scan.mjs",
     "verify:proposals": "node .agents/skills/verify-proposal-lifecycle/check.mjs",
+    "verify:access": "node .agents/skills/verify-access-boundary/check.mjs",
+    "verify:index-sync": "node .agents/skills/verify-index-sync/check.mjs",
     "test:money-rule": "node --test scripts/eslint-local-rules.test.mjs",
     "typecheck": "pnpm --dir packages/mcp-worker typecheck && pnpm --dir packages/site check",
     "test": "pnpm --dir packages/mcp-worker test"

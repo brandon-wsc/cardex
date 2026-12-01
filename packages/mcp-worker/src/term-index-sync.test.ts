@@ -21,18 +21,12 @@ import type { TermIndexDeps } from "./term-index-sync";
 // insert/update reconciler, and a failed run keeps its marks for the
 // next cron tick. Deps are injected fakes — no billable AI or Vectorize
 // calls in tests.
-const tenv = env as unknown as {
-  DB: D1Database;
-  TEST_MIGRATIONS: D1Migration[];
-  SEED_SQL: string;
-};
-
 beforeEach(async () => {
-  await applyD1Migrations(tenv.DB, tenv.TEST_MIGRATIONS);
-  const statements = tenv.SEED_SQL.split(";")
+  await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+  const statements = env.SEED_SQL.split(";")
     .map((s) => s.trim())
     .filter(Boolean);
-  await tenv.DB.batch(statements.map((sql) => tenv.DB.prepare(sql)));
+  await env.DB.batch(statements.map((sql) => env.DB.prepare(sql)));
 });
 
 interface StoredVector {
@@ -87,7 +81,7 @@ const markDirty = async (
   for (const entry of ids) {
     const { kind, id } =
       typeof entry === "string" ? { kind: "term" as const, id: entry } : entry;
-    await tenv.DB
+    await env.DB
       .prepare(
         "INSERT OR REPLACE INTO search_index_dirty (doc_kind, doc_id, queued_at) " +
           "VALUES (?, ?, ?)",
@@ -98,7 +92,7 @@ const markDirty = async (
 };
 
 const dirtyIds = async () => {
-  const { results } = await tenv.DB
+  const { results } = await env.DB
     .prepare("SELECT doc_id FROM search_index_dirty ORDER BY doc_id")
     .all<{ doc_id: string }>();
   return results.map((r) => r.doc_id);
@@ -132,7 +126,7 @@ describe("termDocument / embedHash", () => {
 // termDocument: a drifted format re-embeds every card every run.
 describe("cardDocument", () => {
   it("builds the derived summary doc for a card", async () => {
-    const cardDocs = await loadCardDocs(tenv.DB);
+    const cardDocs = await loadCardDocs(env.DB);
     const hsbc = cardDocs.find((c) => c.id === "card_hsbc_red");
     expect(hsbc).toBeDefined();
     expect(cardDocument(hsbc!)).toBe(
@@ -146,13 +140,13 @@ describe("cardDocument", () => {
   });
 
   it("says 'no annual fee' for a waived or zero fee", async () => {
-    const cardDocs = await loadCardDocs(tenv.DB);
+    const cardDocs = await loadCardDocs(env.DB);
     const scb = cardDocs.find((c) => c.id === "card_scb_simply");
     expect(cardDocument(scb!)).toContain("no annual fee");
   });
 
   it("keeps an unresearched fee amount honest", async () => {
-    const cardDocs = await loadCardDocs(tenv.DB);
+    const cardDocs = await loadCardDocs(env.DB);
     const dbs = cardDocs.find((c) => c.id === "card_dbs");
     expect(cardDocument(dbs!)).toContain("annual fee amount not researched");
   });
@@ -162,7 +156,7 @@ describe("reconcileSearchIndex", () => {
   it("upserts a fresh vector for a dirty term still live in D1", async () => {
     await markDirty("term_hsbc_dining_cap");
     const { deps, calls } = fakeIndexDeps();
-    await reconcileSearchIndex(tenv.DB, deps);
+    await reconcileSearchIndex(env.DB, deps);
     const hit = calls.upserted.find((v) => v.id === "term_hsbc_dining_cap");
     expect(hit).toBeDefined();
     expect(hit?.metadata).toMatchObject({
@@ -178,7 +172,7 @@ describe("reconcileSearchIndex", () => {
   it("deletes the vector for a dirty term gone from D1", async () => {
     await markDirty("term_ghost");
     const { deps, calls } = fakeIndexDeps();
-    await reconcileSearchIndex(tenv.DB, deps);
+    await reconcileSearchIndex(env.DB, deps);
     expect(calls.deleted).toContain("term_ghost");
     expect(await dirtyIds()).toEqual([]);
   });
@@ -187,7 +181,7 @@ describe("reconcileSearchIndex", () => {
     const { deps, calls } = fakeIndexDeps([
       { id: "term_hsbc_dining_cap", metadata: { embed_hash: "stale-hash" } },
     ]);
-    await reconcileSearchIndex(tenv.DB, deps);
+    await reconcileSearchIndex(env.DB, deps);
     expect(calls.embedded.flat()).toContain(
       "HSBC Red Credit Card cap " +
         "Illustrative dining rebate cap of HK$300 per statement month.",
@@ -200,8 +194,8 @@ describe("reconcileSearchIndex", () => {
 
   it("upserts a term the index has never seen", async () => {
     const { deps, calls } = fakeIndexDeps();
-    await reconcileSearchIndex(tenv.DB, deps);
-    const { results } = await tenv.DB
+    await reconcileSearchIndex(env.DB, deps);
+    const { results } = await env.DB
       .prepare("SELECT COUNT(*) AS n FROM terms")
       .all<{ n: number }>();
     const termUpserts = calls.upserted.filter(
@@ -213,7 +207,7 @@ describe("reconcileSearchIndex", () => {
 
   it("embeds nothing when every live doc's stored hash and doc_kind still match", async () => {
     const stored: StoredVector[] = [];
-    const { results: terms } = await tenv.DB
+    const { results: terms } = await env.DB
       .prepare(
         "SELECT t.id, c.name AS card_name, t.kind, t.text " +
           "FROM terms t JOIN cards c ON c.id = t.card_id",
@@ -228,7 +222,7 @@ describe("reconcileSearchIndex", () => {
         },
       });
     }
-    const cardDocs = await loadCardDocs(tenv.DB);
+    const cardDocs = await loadCardDocs(env.DB);
     for (const card of cardDocs) {
       stored.push({
         id: card.id,
@@ -239,7 +233,7 @@ describe("reconcileSearchIndex", () => {
       });
     }
     const { deps, calls } = fakeIndexDeps(stored);
-    const res = await reconcileSearchIndex(tenv.DB, deps);
+    const res = await reconcileSearchIndex(env.DB, deps);
     expect(calls.embedded).toEqual([]);
     expect(calls.upserted).toEqual([]);
     expect(res.unchanged).toBe(terms.length + cardDocs.length);
@@ -249,7 +243,7 @@ describe("reconcileSearchIndex", () => {
     await markDirty("term_hsbc_dining_cap");
     const { deps } = fakeIndexDeps();
     deps.embed = () => Promise.reject(new Error("ai down"));
-    await expect(reconcileSearchIndex(tenv.DB, deps)).rejects.toThrow("ai down");
+    await expect(reconcileSearchIndex(env.DB, deps)).rejects.toThrow("ai down");
     expect(await dirtyIds()).toEqual(["term_hsbc_dining_cap"]);
   });
 
@@ -258,7 +252,7 @@ describe("reconcileSearchIndex", () => {
     const { deps } = fakeIndexDeps();
     deps.embed = (texts) =>
       Promise.resolve(texts.slice(1).map(() => [0.1, 0.2]));
-    await expect(reconcileSearchIndex(tenv.DB, deps)).rejects.toThrow(
+    await expect(reconcileSearchIndex(env.DB, deps)).rejects.toThrow(
       /returned \d+ vectors for \d+ texts/,
     );
     expect(await dirtyIds()).toEqual(["term_hsbc_dining_cap"]);
@@ -268,7 +262,7 @@ describe("reconcileSearchIndex", () => {
     const { deps } = fakeIndexDeps();
     deps.embed = (texts) =>
       Promise.resolve(texts.map((_, i) => (i === 0 ? [0.1] : [0.1, 0.2])));
-    await expect(reconcileSearchIndex(tenv.DB, deps)).rejects.toThrow(
+    await expect(reconcileSearchIndex(env.DB, deps)).rejects.toThrow(
       "inconsistent embedding dimensions",
     );
   });
@@ -276,7 +270,7 @@ describe("reconcileSearchIndex", () => {
   it("reports what it changed", async () => {
     await markDirty("term_ghost", "term_hsbc_dining_cap");
     const { deps } = fakeIndexDeps();
-    const res = await reconcileSearchIndex(tenv.DB, deps);
+    const res = await reconcileSearchIndex(env.DB, deps);
     expect(res.drained).toBe(2);
     expect(res.deleted).toEqual(["term_ghost"]);
     expect(res.upserted.length).toBeGreaterThan(0);
@@ -285,16 +279,16 @@ describe("reconcileSearchIndex", () => {
 
   it("chunks getByIds to at most 20 ids per call", async () => {
     const extraStmts = Array.from({ length: 25 }, (_, i) =>
-      tenv.DB
+      env.DB
         .prepare(
           "INSERT INTO terms (id, card_id, kind, text, source_url, last_verified_at) " +
             "VALUES (?, 'card_hsbc_red', 'cap', ?, 'https://example.invalid', '2026-11-01')",
         )
         .bind(`term_extra_${i}`, `Extra term ${i}`),
     );
-    await tenv.DB.batch(extraStmts);
+    await env.DB.batch(extraStmts);
     const { deps, calls } = fakeIndexDeps();
-    await reconcileSearchIndex(tenv.DB, deps);
+    await reconcileSearchIndex(env.DB, deps);
     expect(calls.getByIdsBatches.length).toBeGreaterThan(1);
     expect(
       Math.max(...calls.getByIdsBatches.map((b) => b.length)),
@@ -305,7 +299,7 @@ describe("reconcileSearchIndex", () => {
     const ghostIds = Array.from({ length: 120 }, (_, i) => `term_ghost_${i}`);
     await markDirty(...ghostIds);
     const { deps, calls } = fakeIndexDeps();
-    const res = await reconcileSearchIndex(tenv.DB, deps);
+    const res = await reconcileSearchIndex(env.DB, deps);
     expect(res.drained).toBe(120);
     expect(calls.deleted).toHaveLength(120);
     expect(await dirtyIds()).toEqual([]);
@@ -321,7 +315,7 @@ describe("reconcileSearchIndex", () => {
         bumped = true;
         // Simulate an in-flight proposal deleting the term after reconcile
         // snapshotted search_index_dirty and terms.
-        await tenv.DB
+        await env.DB
           .prepare(
             "INSERT OR REPLACE INTO search_index_dirty (doc_kind, doc_id, queued_at) " +
               "VALUES ('term', ?, ?)",
@@ -331,7 +325,7 @@ describe("reconcileSearchIndex", () => {
       }
       return baseEmbed(texts);
     };
-    await reconcileSearchIndex(tenv.DB, deps);
+    await reconcileSearchIndex(env.DB, deps);
     expect(await dirtyIds()).toEqual(["term_hsbc_dining_cap"]);
   });
 
@@ -340,11 +334,11 @@ describe("reconcileSearchIndex", () => {
   // procedure needed.
   it("upserts card docs with doc_kind=card on cold start", async () => {
     const { deps, calls } = fakeIndexDeps();
-    await reconcileSearchIndex(tenv.DB, deps);
+    await reconcileSearchIndex(env.DB, deps);
     const cardUpserts = calls.upserted.filter(
       (v) => v.metadata.doc_kind === "card",
     );
-    const cardDocs = await loadCardDocs(tenv.DB);
+    const cardDocs = await loadCardDocs(env.DB);
     expect(cardUpserts.length).toBe(cardDocs.length);
     const hsbc = cardUpserts.find((v) => v.id === "card_hsbc_red");
     expect(hsbc?.metadata.card_id).toBe("card_hsbc_red");
@@ -362,7 +356,7 @@ describe("reconcileSearchIndex", () => {
   it("deletes the vector for a dirty card gone from D1", async () => {
     await markDirty({ kind: "card", id: "card_ghost" });
     const { deps, calls } = fakeIndexDeps();
-    await reconcileSearchIndex(tenv.DB, deps);
+    await reconcileSearchIndex(env.DB, deps);
     expect(calls.deleted).toContain("card_ghost");
     expect(await dirtyIds()).toEqual([]);
   });
@@ -377,7 +371,7 @@ describe("reconcileSearchIndex", () => {
     const { deps, calls } = fakeIndexDeps([
       { id: "term_hsbc_dining_cap", metadata: { embed_hash: storedHash } },
     ]);
-    await reconcileSearchIndex(tenv.DB, deps);
+    await reconcileSearchIndex(env.DB, deps);
     const hit = calls.upserted.find((v) => v.id === "term_hsbc_dining_cap");
     expect(hit?.metadata.doc_kind).toBe("term");
   });
@@ -389,7 +383,7 @@ describe("reconcileSearchIndex", () => {
         metadata: { doc_kind: "card", embed_hash: "stale-hash" },
       },
     ]);
-    await reconcileSearchIndex(tenv.DB, deps);
+    await reconcileSearchIndex(env.DB, deps);
     const hit = calls.upserted.find((v) => v.id === "card_hsbc_red");
     expect(hit?.metadata.doc_kind).toBe("card");
     expect(hit?.metadata.embed_hash).not.toBe("stale-hash");
@@ -415,20 +409,20 @@ describe("scheduled handler", () => {
     aiRun: (model: string, input: { text: string[] }) => Promise<unknown>,
   ) =>
     ({
-      DB: tenv.DB,
+      DB: env.DB,
       AI: { run: aiRun },
       TERMS_INDEX: {
         getByIds: deps.getByIds,
         upsert: deps.upsert,
         deleteByIds: deps.deleteByIds,
       },
-    }) as unknown as Env;
+    } as Env);
 
   it("skips the run silently when the index bindings are absent", async () => {
     const ctx = createExecutionContext();
     worker.scheduled(
       controller(),
-      { DB: tenv.DB } as unknown as Env,
+      { DB: env.DB } as Env,
       ctx,
     );
     await waitOnExecutionContext(ctx);

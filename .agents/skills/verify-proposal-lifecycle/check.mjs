@@ -16,8 +16,6 @@ const maintainPath = fileURLToPath(
 const specPath = `${skillDir}ProposalLifecycle.tla`;
 const fixedSpecPath = `${skillDir}ProposalLifecycleFixed.tla`;
 
-// source facts:
-
 const source = readFileSync(maintainPath, "utf8");
 const start = source.indexOf("export async function decideProposal");
 if (start < 0) {
@@ -60,10 +58,6 @@ const FINDING_OF = {
   DecisionsFinal: "decision-override",
 };
 
-// What the current code shape predicts:
-// - an unconditional approve can land a second batch -> overlap-read
-// - an unconditional decide write can overwrite a decision already made
-//   (reject over 'applied', or approve over 'rejected') -> decision-override
 const expected = new Set();
 if (!conditionalApprove) expected.add("overlap-read");
 if (!conditionalApprove || !conditionalReject)
