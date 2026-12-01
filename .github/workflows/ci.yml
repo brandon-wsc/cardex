@@ -60,6 +60,10 @@ jobs:
       - name: Commit subjects are Conventional Commits, ASCII-only
         run: |
           bad=0
+          log_args="--no-merges"
+          if [ '${{ github.base_ref }}' = 'main' ]; then
+            log_args="--first-parent --no-merges"
+          fi
           while IFS= read -r subj; do
             if ! printf '%s' "$subj" | grep -qE '^(feat|fix|refactor|docs|chore|test|ci|perf)\([a-z0-9._/-]+\)!?: [a-z0-9].{0,70}$'; then
               echo "::error::non-conventional subject (want type(scope): summary, <=72 chars): $subj"
@@ -73,7 +77,7 @@ jobs:
               echo "::error::non-ASCII subject (CJK/emoji — put it in the body instead): $subj"
               bad=1
             fi
-          done < <(git log --no-merges --format='%s' '${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}')
+          done < <(git log $log_args --format='%s' '${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}')
           if [ "$bad" -eq 0 ]; then echo "commit subjects ok"; fi
           exit "$bad"
 
