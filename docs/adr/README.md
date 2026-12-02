@@ -36,6 +36,7 @@ Product and architecture decisions. STATUS may point here; **ADRs are the record
 | [0030](./0030-d1-read-sessions.md) | Public reads run on a D1 session; replication held off | Accepted — toggle held |
 | [0031](./0031-font-subsetting.md) | Build-time font subsetting for the public site | Accepted — amends 0004 decision 7 |
 | [0032](./0032-search-discovery-stable.md) | Semantic discovery is stable | Accepted — promotes the 0014/0024 search family |
+| [0033](./0033-business-dates.md) | Business dates are Hong Kong dates; event timestamps stay UTC | Accepted |
 
 ## Format
 

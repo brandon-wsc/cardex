@@ -17,6 +17,7 @@ import {
   termSearchDeps,
 } from "./server.js";
 import { reconcileSearchIndex } from "./term-index-sync.js";
+import { currentBusinessDate } from "./time.js";
 import {
   beginUsage,
   parseMcpBody,
@@ -442,11 +443,7 @@ export default {
     ctx: ExecutionContext,
   ): void {
     ctx.waitUntil(
-      rebuildDerivedState(
-        env.DB,
-        new Date().toISOString().slice(0, 10),
-        "scheduled",
-      ),
+      rebuildDerivedState(env.DB, currentBusinessDate(), "scheduled"),
     );
     const deps = termIndexDeps(env);
     if (!deps) {

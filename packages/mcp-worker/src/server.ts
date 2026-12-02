@@ -49,6 +49,12 @@ export function payload(value: object) {
 }
 
 const limit = z.number().int().optional();
+const asOf = z
+  .string()
+  .optional()
+  .describe(
+    "YYYY-MM-DD Hong Kong business date; omitted means the current date in Asia/Hong_Kong",
+  );
 
 export const TERM_SEARCH_MODEL = "@cf/baai/bge-m3";
 
@@ -176,7 +182,7 @@ export function registerReadTools(
         tag_id: z.string().optional(),
         card_ids: z.array(z.string()).optional(),
         issuer: z.string().optional(),
-        as_of: z.string().optional(),
+        as_of: asOf,
         limit,
       }),
       annotations: { readOnlyHint: true },
@@ -231,7 +237,7 @@ export function registerReadTools(
       inputSchema: strictInput({
         query: z.string(),
         card_id: z.string().optional(),
-        as_of: z.string().optional(),
+        as_of: asOf,
         detail: z.enum(["terms", "candidates"]).optional(),
         min_similarity: z.number().min(0).max(1).optional(),
         limit,
@@ -249,7 +255,7 @@ export function registerReadTools(
         query: z.string(),
         issuer: z.string().optional(),
         tag_id: z.string().optional(),
-        as_of: z.string().optional(),
+        as_of: asOf,
         detail: z.enum(["cards", "candidates"]).optional(),
         min_similarity: z.number().min(0).max(1).optional(),
         limit,
@@ -272,7 +278,7 @@ export function registerReadTools(
         alias: z.string().optional(),
         merchant: z.string().optional(),
         merchant_outside_hk: z.boolean().optional(),
-        as_of: z.string().optional(),
+        as_of: asOf,
         assumptions: strictInput({
             month_to_date_rebate_hkd: z.number().nonnegative().optional(),
             month_to_date_spend_hkd: z.number().nonnegative().optional(),
