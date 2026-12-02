@@ -5,7 +5,8 @@
 // Each check is one SELECT that returns only violation rows (id + detail),
 // so a clean snapshot returns zero rows. The rules are derived from the
 // PRD and migrations 0001-0005; the DDL-expressible ones are also enforced
-// as schema CHECKs (0005 card_fees pairing, 0015 facts checks — ADR 0029)
+// as schema CHECKs (0005 card_fees pairing, 0015 facts checks — ADR 0029,
+// 0016 business-date shape — ADR 0034)
 // and carry `ddlEnforced` — for those, the selftest
 // requires the schema itself to reject the planted write. A successful
 // insert means the guard regressed, not that the check works:
@@ -54,6 +55,7 @@ function businessDateRule(table, column, id) {
             AND (date(${column}) IS NULL OR date(${column}) <> ${column})`,
     mutate: `UPDATE ${table} SET ${column} = '2026-02-30' WHERE id = '${id}'`,
     planted: id,
+    ddlEnforced: true,
   };
 }
 
@@ -294,6 +296,7 @@ const CHECKS = [
             AND (date(value) IS NULL OR date(value) <> value)`,
     mutate: `UPDATE meta SET value = '2026-02-30' WHERE key = 'seed_as_of'`,
     planted: "seed_as_of",
+    ddlEnforced: true,
   },
 ];
 

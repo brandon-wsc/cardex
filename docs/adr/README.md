@@ -32,11 +32,12 @@ Product and architecture decisions. STATUS may point here; **ADRs are the record
 | [0026](./0026-materialized-clause-family.md) | Materialized clause-family partition | Accepted — promoted by 0032; supersedes 0019 §1 request-time posture |
 | [0027](./0027-fts-rebuild-skip.md) | terms_fts rebuild skips unchanged inputs | Accepted — amends 0018 §6 |
 | [0028](./0028-proposal-intake-dedup.md) | Proposal intake dedup by content fingerprint | Accepted |
-| [0029](./0029-facts-check-constraints.md) | Facts-integrity rules enforced as D1 CHECK constraints | Accepted |
+| [0029](./0029-facts-check-constraints.md) | Facts-integrity rules enforced as D1 CHECK constraints | Accepted — date residual superseded by 0034 |
 | [0030](./0030-d1-read-sessions.md) | Public reads run on a D1 session; replication held off | Accepted — toggle held |
 | [0031](./0031-font-subsetting.md) | Build-time font subsetting for the public site | Accepted — amends 0004 decision 7 |
 | [0032](./0032-search-discovery-stable.md) | Semantic discovery is stable | Accepted — promotes the 0014/0024 search family |
 | [0033](./0033-business-dates.md) | Business dates are Hong Kong dates; event timestamps stay UTC | Accepted |
+| [0034](./0034-business-date-checks.md) | Business-date shape is a schema CHECK | Accepted — supersedes the 0029 date residual |
 
 ## Format
 
