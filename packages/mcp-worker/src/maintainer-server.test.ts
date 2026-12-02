@@ -62,6 +62,24 @@ describe("maintainer MCP capabilities", () => {
     }
   });
 
+  it("describes business-date patch columns on proposal writes", async () => {
+    const { client, server } = await connect();
+    try {
+      const { tools } = await client.listTools();
+      for (const name of ["propose_change", "amend_proposal"]) {
+        const tool = tools.find((candidate) => candidate.name === name);
+        expect(tool?.description).toContain(
+          "YYYY-MM-DD Hong Kong business date",
+        );
+        expect(tool?.description).toContain("effective_from");
+        expect(tool?.description).toContain("last_verified_at");
+      }
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
   it("runs the propose → amend → withdraw loop over the wire", async () => {
     const { client, server } = await connect();
     try {

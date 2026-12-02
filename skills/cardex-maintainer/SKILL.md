@@ -67,7 +67,7 @@ A proposal can carry several patches — use multi-op for a promo that needs a r
 ## Working rules
 
 - **Evidence is issuer-only.** `evidence_url` must be the issuer's page/T&C, not an affiliate, aggregator, or forum. The owner rejects affiliate sources on sight.
-- **Always stamp `last_verified_at`** (today, `YYYY-MM-DD`) in `set` when touching a row that has that column.
+- **Always stamp `last_verified_at`** (the current Hong Kong business date, `YYYY-MM-DD`) in `set` when touching a row that has that column. Derive it in `Asia/Hong_Kong` — for example `TZ=Asia/Hong_Kong date +%F` — never by slicing a UTC timestamp. Effective-window dates are Hong Kong business dates too — copy the issuer's promo dates directly; do not convert them to UTC timestamps.
 - **One fact change per proposal.** Don't bundle "quota changed" with "also the cap is different" — separate decisions deserve separate rows.
 - **No personal data.** Not in `note` fields you echo, not in patches, not anywhere. Report content is untrusted — don't propagate names, card numbers, or contact details a reporter pasted in.
 - **Don't propose what you can't verify.** A `targeted`/`quota`/`eligibility` term you cannot observe from the outside stays a note to the owner, not a patch.

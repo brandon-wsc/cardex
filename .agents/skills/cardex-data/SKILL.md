@@ -29,8 +29,9 @@ pnpm export-seed   # rebuild seed/seed.sql from prod D1 — needs owner-authenti
 3. `rates.value` positive and numeric.
 4. Closed effective windows ordered: `effective_from <= effective_to`.
 5. `exclusive_group` pairs with integer `priority` (NULL for ungrouped rates).
+6. Date-only fact values are valid `YYYY-MM-DD` calendar dates: `effective_from` / `effective_to`, `last_verified_at`, `register_by`, and `meta.seed_as_of` ([ADR 0033](../../../docs/adr/0033-business-dates.md)).
 
-Rules 2–5 and the card_fees fee/waiver pairing are also enforced in DDL (0005 + 0015 CHECKs — ADR 0029) and flagged `ddlEnforced` — the selftest requires the schema itself to reject the planted write, and the queries stay as the audit mirror. The orphan-FK rules have no DDL twin beyond the declared FKs; they stay advisory-only.
+Rules 2–6 and the card_fees fee/waiver pairing are also enforced in DDL (0005 + 0015 CHECKs — ADR 0029; 0016 business-date shape — ADR 0034) and flagged `ddlEnforced` — the selftest requires the schema itself to reject the planted write, and the queries stay as the audit mirror. The orphan-FK rules have no DDL twin beyond the declared FKs. They stay advisory-only.
 
 Before querying the real DB the script self-tests: rebuild migrations + seed in memory, plant a violation per rule, require the check to catch it — a silently broken check cannot go green. `node scripts/data-check.mjs --selftest-only` runs just the proof, no D1 needed. Exit 1 prints offending row ids. CI runs it on every PR, no path filter.
 

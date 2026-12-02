@@ -7,6 +7,7 @@ import { isHttpUrl } from "./query.js";
 import { rebuildClauseFamilies } from "./clause-family.js";
 import { rebuildTermsFts } from "./term-fts.js";
 import { embedHash as sha256Hex } from "./term-index-sync.js";
+import { businessDateFromInstant, isBusinessDate } from "./time.js";
 
 export type Scalar = string | number | null;
 
@@ -216,6 +217,22 @@ function isScalarMap(v: unknown): v is Record<string, Scalar> {
     !Array.isArray(v) &&
     Object.values(v).every(isScalar)
   );
+}
+
+const BUSINESS_DATE_COLUMNS = new Set([
+  "effective_from",
+  "effective_to",
+  "last_verified_at",
+  "register_by",
+]);
+
+function businessDateErrors(patch: Patch): string[] {
+  return Object.entries(patch.set ?? {}).flatMap(([column, value]) => {
+    if (!BUSINESS_DATE_COLUMNS.has(column) || value === null) return [];
+    return typeof value === "string" && isBusinessDate(value)
+      ? []
+      : [`${column} must be a YYYY-MM-DD Hong Kong business date`];
+  });
 }
 
 const PATCH_OPS = new Set(["insert", "update", "delete"]);
@@ -446,6 +463,7 @@ export async function validatePatch(
   if (patch.op === "insert") validateInsert(patch, spec, errors);
   if (patch.op === "update") validateUpdate(patch, spec, errors);
   if (patch.op === "delete") validateDelete(patch, spec, errors);
+  errors.push(...businessDateErrors(patch));
   errors.push(...(await cardFeePatchErrors(db, patch, spec)));
   return errors;
 }
@@ -974,7 +992,9 @@ export async function decideProposal(
     return fail("already_decided", `proposal:${id} is ${row.status}`);
   }
 
-  const now = new Date().toISOString();
+  const nowInstant = new Date();
+  const now = nowInstant.toISOString();
+  const businessDate = businessDateFromInstant(nowInstant);
 
   if (input.decision === "reject") {
     if (!input.note) {
@@ -1120,7 +1140,7 @@ export async function decideProposal(
     await releaseClaim();
     return fail("apply_failed", e instanceof Error ? e.message : String(e));
   }
-  await rebuildDerivedState(db, now.slice(0, 10), `proposal ${id}`);
+  await rebuildDerivedState(db, businessDate, `proposal ${id}`);
   return { ok: true as const, status: "applied" };
 }
 

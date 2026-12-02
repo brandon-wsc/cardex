@@ -113,6 +113,36 @@ describe("validatePatch", () => {
     expect(errors).toEqual(["'bogus' is not a column of terms"]);
   });
 
+  it("rejects timestamps and impossible dates in business-date fact columns", async () => {
+    for (const column of [
+      "last_verified_at",
+      "effective_from",
+      "effective_to",
+      "register_by",
+    ]) {
+      for (const value of ["2026-12-31T16:00:00Z", "2026-02-30"]) {
+        const errors = await validatePatch(env.DB, {
+          op: "update",
+          table: "terms",
+          id: "term_dbs_register",
+          set: { [column]: value },
+        });
+        expect(errors).toContain(
+          `${column} must be a YYYY-MM-DD Hong Kong business date`,
+        );
+      }
+    }
+
+    expect(
+      await validatePatch(env.DB, {
+        op: "update",
+        table: "terms",
+        id: "term_dbs_register",
+        set: { register_by: "2026-12-31" },
+      }),
+    ).toEqual([]);
+  });
+
   it("rejects insert missing required columns", async () => {
     const errors = await validatePatch(env.DB, {
       op: "insert",
