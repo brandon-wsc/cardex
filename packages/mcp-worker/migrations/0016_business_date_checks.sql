@@ -1,15 +1,9 @@
--- Rebuilds rates, terms, card_fees, and meta so date-only fact values
--- are calendar dates (ADR 0033, ADR 0034). SQLite cannot ALTER a CHECK.
--- The predicate matches scripts/data-check.mjs: date(column) = column,
--- which rejects both impossible dates and timestamps. Those rules are
--- ddlEnforced there.
---
--- Child rows are offloaded first, same as 0015, because D1 runs with
--- foreign_keys ON and DROP TABLE would otherwise fail.
---
--- The copy into the new tables runs the CHECKs against existing rows.
--- A violating prod row fails the migration. Run pnpm export-seed and
--- pnpm data:check before deploying.
+-- SQLite cannot ALTER a CHECK.
+-- date('2026-02-30') returns '2026-03-02', and
+-- date('2026-12-01T16:00:00Z') returns '2026-12-01', so date(column) =
+-- column is required. IS NOT NULL alone accepts both.
+-- D1 runs with foreign_keys ON. DROP TABLE on a referenced parent fails,
+-- so the child rows are offloaded first.
 
 CREATE TABLE _rebuild_rate_tags AS SELECT rate_id, tag_id FROM rate_tags;
 CREATE TABLE _rebuild_rate_terms AS SELECT rate_id, term_id FROM rate_terms;
