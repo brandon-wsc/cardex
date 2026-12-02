@@ -25,9 +25,7 @@
 //      is an integer.
 //   6. Date-only fact values are valid YYYY-MM-DD calendar dates:
 //      effective windows, last_verified_at, register_by, and seed_as_of
-//      (ADR 0033). These are semantic checks for now: CHECK constraints
-//      would mean rebuilding the facts tables, while the patch boundary
-//      already rejects bad writes and this gate audits the snapshot.
+//      (ADR 0033).
 //
 // Before querying the real DB the script self-tests: for every check it
 // rebuilds migrations + seed in an in-memory sqlite, plants the matching
