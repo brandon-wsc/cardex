@@ -2756,6 +2756,13 @@ describe("score plumbing — PRD §4–§6", () => {
     expect(impossible.ok).toBe(false);
     if (!impossible.ok) expect(impossible.error).toBe("invalid_date");
 
+    const timestamp = await lookupRates(env.DB, {
+      tag_id: "dining",
+      as_of: "2026-12-01T16:00:00Z",
+    });
+    expect(timestamp.ok).toBe(false);
+    if (!timestamp.ok) expect(timestamp.error).toBe("invalid_date");
+
     const score = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],

@@ -19,10 +19,15 @@
 //   3. rates.value > 0 — a rate is a published figure, never zero or
 //      negative.
 //   4. Closed effective windows are ordered: when both effective_from and
-//      effective_to are set on a rate or term, from <= to.
+//      effective_to are set on a rate, term, or card fee, from <= to.
 //   5. exclusive_group pairs with priority (PRD: priority orders rows
 //      inside a group only and is NULL for ungrouped rates), and priority
 //      is an integer.
+//   6. Date-only fact values are valid YYYY-MM-DD calendar dates:
+//      effective windows, last_verified_at, register_by, and seed_as_of
+//      (ADR 0033). These are semantic checks for now: CHECK constraints
+//      would mean rebuilding the facts tables, while the patch boundary
+//      already rejects bad writes and this gate audits the snapshot.
 //
 // Before querying the real DB the script self-tests: for every check it
 // rebuilds migrations + seed in an in-memory sqlite, plants the matching
@@ -41,6 +46,18 @@ import { fileURLToPath } from "node:url";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const MIGRATIONS_DIR = join(ROOT, "packages/mcp-worker/migrations");
 const SEED_FILE = join(ROOT, "seed/seed.sql");
+
+function businessDateRule(table, column, id) {
+  return {
+    rule: `${table}.${column} is a valid YYYY-MM-DD business date`,
+    sql: `SELECT id, '${column} ' || quote(${column}) ||
+          ' is not a valid YYYY-MM-DD calendar date' AS detail
+          FROM ${table} WHERE ${column} IS NOT NULL
+            AND (date(${column}) IS NULL OR date(${column}) <> ${column})`,
+    mutate: `UPDATE ${table} SET ${column} = '2026-02-30' WHERE id = '${id}'`,
+    planted: id,
+  };
+}
 
 const CHECKS = [
   {
@@ -139,6 +156,9 @@ const CHECKS = [
              VALUES ('zz_orphan_fee', 'zz_no_card', 'annual', 'unknown', 'x')`,
     planted: "zz_orphan_fee",
   },
+  ...["effective_from", "effective_to", "last_verified_at"].map((column) =>
+    businessDateRule("card_fees", column, "fee_hsbc_red_annual"),
+  ),
   {
     rule: "card_fees effective window is ordered",
     sql: `SELECT id, 'effective_from ' || effective_from ||
@@ -208,6 +228,9 @@ const CHECKS = [
     planted: "rate_hsbc_dining",
     ddlEnforced: true,
   },
+  ...["effective_from", "effective_to", "last_verified_at"].map((column) =>
+    businessDateRule("rates", column, "rate_citi_overseas"),
+  ),
   {
     rule: "rates effective window is ordered",
     sql: `SELECT id, 'effective_from ' || effective_from ||
@@ -219,6 +242,12 @@ const CHECKS = [
     planted: "rate_citi_overseas",
     ddlEnforced: true,
   },
+  ...[
+    "effective_from",
+    "effective_to",
+    "last_verified_at",
+    "register_by",
+  ].map((column) => businessDateRule("terms", column, "term_citi_fx_fee")),
   {
     rule: "terms effective window is ordered",
     sql: `SELECT id, 'effective_from ' || effective_from ||
@@ -258,6 +287,15 @@ const CHECKS = [
     mutate: `UPDATE rates SET priority = 1.5 WHERE id = 'rate_hsbc_dining'`,
     planted: "rate_hsbc_dining",
     ddlEnforced: true,
+  },
+  {
+    rule: "meta.seed_as_of is a valid YYYY-MM-DD business date",
+    sql: `SELECT key AS id, 'seed_as_of ' || quote(value) ||
+          ' is not a valid YYYY-MM-DD calendar date' AS detail
+          FROM meta WHERE key = 'seed_as_of'
+            AND (date(value) IS NULL OR date(value) <> value)`,
+    mutate: `UPDATE meta SET value = '2026-02-30' WHERE key = 'seed_as_of'`,
+    planted: "seed_as_of",
   },
 ];
 

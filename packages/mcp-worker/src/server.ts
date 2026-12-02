@@ -21,6 +21,9 @@ import { trackTool, type ToolUsage } from "./usage.js";
 const SEED_NOTE =
   "Cited issuer figures; unverified rows are flagged illustrative, not issuer terms. Does not name a best card. Confirm with the issuer.";
 
+const BUSINESS_DATE_NOTE =
+  "Returned date-only values (effective_from, effective_to, register_by, last_verified_at, seed_as_of) are Hong Kong business dates in YYYY-MM-DD form; audit timestamps are UTC instants.";
+
 // A strict object whose unrecognized-key error also lists the valid keys —
 // zod's default names only the rejected key and leaves the caller guessing
 // at the right spelling ("tag" for tag_id, "cards" for card_ids).
@@ -177,7 +180,7 @@ export function registerReadTools(
   server.registerTool(
     "lookup_rates",
     {
-      description: `Rates for a tag, card, or issuer. Requires at least one of tag_id, card_ids, issuer — a filter-less call returns missing_filter instead of the catalog. issuer takes the canonical issuer name or a known alias (never substring), and the response echoes the applied filters. Compact page. ${SEED_NOTE}`,
+      description: `Rates for a tag, card, or issuer. Requires at least one of tag_id, card_ids, issuer — a filter-less call returns missing_filter instead of the catalog. issuer takes the canonical issuer name or a known alias (never substring), and the response echoes the applied filters. Compact page. ${BUSINESS_DATE_NOTE} ${SEED_NOTE}`,
       inputSchema: strictInput({
         tag_id: z.string().optional(),
         card_ids: z.array(z.string()).optional(),
@@ -193,7 +196,7 @@ export function registerReadTools(
   server.registerTool(
     "get_card",
     {
-      description: `One card by id, plus its rate summaries, term ids, and fee records. ${SEED_NOTE}`,
+      description: `One card by id, plus its rate summaries, term ids, and fee records. ${BUSINESS_DATE_NOTE} ${SEED_NOTE}`,
       inputSchema: strictInput({ id: z.string() }),
       annotations: { readOnlyHint: true },
     },
@@ -203,7 +206,7 @@ export function registerReadTools(
   server.registerTool(
     "get_term",
     {
-      description: `One term by id: a condition on a card or rate (cap, exclusion, or another kind), with its text, source URL, and effective dates. ${SEED_NOTE}`,
+      description: `One term by id: a condition on a card or rate (cap, exclusion, or another kind), with its text, source URL, and effective dates. ${BUSINESS_DATE_NOTE} ${SEED_NOTE}`,
       inputSchema: strictInput({ id: z.string() }),
       annotations: { readOnlyHint: true },
     },
@@ -233,7 +236,7 @@ export function registerReadTools(
   server.registerTool(
     "search_terms",
     {
-      description: `Discovery of relevant terms by free-text query (e.g. 粵語 descriptions of a condition). Candidates come from vector search fused with a lexical arm — the query first gains English tokens from curated glosses and aliases — then revalidated against D1. Surviving terms are grouped into clause families — one representative per family is returned; sibling_term_ids lists every other active same-family term corpus-wide for a get_term fan-out. detail "terms" (default) returns the terms, "candidates" returns compact {term_id, card_id, kind, similarity, sibling_term_ids} pointers for a get_term follow-up. limit counts representatives and total counts the surviving families — total larger than the returned count means more families exist than the page shows; for enumeration-style questions (which cards carry a clause) a larger limit — up to total (limit itself clamps at 100) — covers more of them. similarity is the dense score — a raw retrieval signal, not a confidence measure; hits arriving via the lexical arm alone carry similarity: null. No calibrated cutoff exists, and low-scored hits may be plausible-sounding noise. min_similarity (0-1) is an optional caller-side floor on that score, not a relevance guarantee. A hit means "possibly relevant", never that the term applies to a spend; an empty answer means nothing survived revalidation. ${SEED_NOTE}`,
+      description: `Discovery of relevant terms by free-text query (e.g. 粵語 descriptions of a condition). Candidates come from vector search fused with a lexical arm — the query first gains English tokens from curated glosses and aliases — then revalidated against D1. Surviving terms are grouped into clause families — one representative per family is returned; sibling_term_ids lists every other active same-family term corpus-wide for a get_term fan-out. detail "terms" (default) returns the terms, "candidates" returns compact {term_id, card_id, kind, similarity, sibling_term_ids} pointers for a get_term follow-up. limit counts representatives and total counts the surviving families — total larger than the returned count means more families exist than the page shows; for enumeration-style questions (which cards carry a clause) a larger limit — up to total (limit itself clamps at 100) — covers more of them. similarity is the dense score — a raw retrieval signal, not a confidence measure; hits arriving via the lexical arm alone carry similarity: null. No calibrated cutoff exists, and low-scored hits may be plausible-sounding noise. min_similarity (0-1) is an optional caller-side floor on that score, not a relevance guarantee. A hit means "possibly relevant", never that the term applies to a spend; an empty answer means nothing survived revalidation. ${BUSINESS_DATE_NOTE} ${SEED_NOTE}`,
       inputSchema: strictInput({
         query: z.string(),
         card_id: z.string().optional(),
@@ -250,7 +253,7 @@ export function registerReadTools(
   server.registerTool(
     "search_cards",
     {
-      description: `Discovery of cards by free-text query (e.g. 粵語 descriptions of what the card is for, with no card name needed). Candidates come from dense vector search over per-card summary docs; every hit is then revalidated against D1 — issuer (alias-resolved like lookup_rates), tag_id, and the as_of window (the card must carry at least one in-window rate) apply at hydration, so the index can only narrow, never supply a fact. detail "cards" (default) returns each card in the get_card shape plus matched_evidence and fact_counts; "candidates" returns compact {card_id, similarity, matched_evidence} pointers for a get_card follow-up. matched_evidence.matched_term_ids lists the same query's term hits on that card — evidence of why it surfaced, never a vote in ranking. similarity is a raw retrieval signal, not a confidence measure; min_similarity (0-1) is an optional caller-side floor. A hit means "possibly relevant", never that the card is best; an empty answer means nothing survived revalidation, never that no such card exists. ${SEED_NOTE}`,
+      description: `Discovery of cards by free-text query (e.g. 粵語 descriptions of what the card is for, with no card name needed). Candidates come from dense vector search over per-card summary docs; every hit is then revalidated against D1 — issuer (alias-resolved like lookup_rates), tag_id, and the as_of window (the card must carry at least one in-window rate) apply at hydration, so the index can only narrow, never supply a fact. detail "cards" (default) returns each card in the get_card shape plus matched_evidence and fact_counts; "candidates" returns compact {card_id, similarity, matched_evidence} pointers for a get_card follow-up. matched_evidence.matched_term_ids lists the same query's term hits on that card — evidence of why it surfaced, never a vote in ranking. similarity is a raw retrieval signal, not a confidence measure; min_similarity (0-1) is an optional caller-side floor. A hit means "possibly relevant", never that the card is best; an empty answer means nothing survived revalidation, never that no such card exists. ${BUSINESS_DATE_NOTE} ${SEED_NOTE}`,
       inputSchema: strictInput({
         query: z.string(),
         issuer: z.string().optional(),
@@ -268,7 +271,7 @@ export function registerReadTools(
   server.registerTool(
     "score_candidates",
     {
-      description: `Calculate rebate for a spend under explicit assumptions. Lists exclusions it could not check. Tag ids that do not resolve are echoed as unknown_tag_ids. A merchant that maps to no tag fails unmapped_merchant with the valid tag list — it is never guessed. Spend is amount_hkd, or amount + currency + assumptions.hkd_per_foreign_unit for non-HKD billing; merchant_outside_hk marks an HKD bill at a merchant outside Hong Kong (the cross-border fee class). Does not pick a winner. ${SEED_NOTE}`,
+      description: `Calculate rebate for a spend under explicit assumptions. Lists exclusions it could not check. Tag ids that do not resolve are echoed as unknown_tag_ids. A merchant that maps to no tag fails unmapped_merchant with the valid tag list — it is never guessed. Spend is amount_hkd, or amount + currency + assumptions.hkd_per_foreign_unit for non-HKD billing; merchant_outside_hk marks an HKD bill at a merchant outside Hong Kong (the cross-border fee class). Does not pick a winner. ${BUSINESS_DATE_NOTE} ${SEED_NOTE}`,
       inputSchema: strictInput({
         amount_hkd: z.number().optional(),
         amount: z.number().optional(),
