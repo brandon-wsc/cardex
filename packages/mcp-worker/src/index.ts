@@ -299,6 +299,18 @@ function handleMcp(
   );
 }
 
+async function maintainerAuthorized(
+  request: Request,
+  env: Env,
+): Promise<boolean> {
+  const bearerOk = secretEqual(
+    request.headers.get("Authorization"),
+    `Bearer ${env.MAINTAINER_TOKEN}`,
+  );
+  if (!bearerOk) return false;
+  return env.ACCESS_MAINTAINER_AUD ? accessServiceToken(request, env) : true;
+}
+
 async function handleMaintainer(
   request: Request,
   env: Env,
@@ -312,14 +324,7 @@ async function handleMaintainer(
   if (overLimit(authKey, RATE.maintainerAuth.limit)) {
     return new Response("Too many requests", { status: 429 });
   }
-  const bearerOk = secretEqual(
-    request.headers.get("Authorization"),
-    `Bearer ${env.MAINTAINER_TOKEN}`,
-  );
-  const accessOk = env.ACCESS_MAINTAINER_AUD
-    ? await accessServiceToken(request, env)
-    : true;
-  if (!bearerOk || !accessOk) {
+  if (!(await maintainerAuthorized(request, env))) {
     rateLimited(
       authKey,
       RATE.maintainerAuth.limit,

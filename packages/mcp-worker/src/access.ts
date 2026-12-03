@@ -138,8 +138,8 @@ function claimsEmail(
   if (!unexpired(payload)) return null;
   if (!audMatches(payload, opts.aud)) return null;
   if (payload.iss !== `https://${opts.team}`) return null;
-  if (opts.requireEmail === false) return payload.common_name ?? "";
-  return payload.email ?? null;
+  const fallback = opts.requireEmail === false ? "" : null;
+  return payload.email ?? fallback;
 }
 
 // model-checked: .agents/skills/verify-access-boundary
@@ -189,6 +189,19 @@ export async function verifyServiceTokenJwt(
   return claimsEmail(parsed.payload, { ...opts, requireEmail: false }) !== null;
 }
 
+async function verifyServiceTokenWithFreshRetry(
+  assertion: string,
+  team: string,
+  aud: string,
+): Promise<boolean> {
+  for (const fresh of [false, true]) {
+    const jwks = await fetchJwks(team, fresh);
+    if (!jwks) return false;
+    if (await verifyServiceTokenJwt(assertion, jwks, { aud, team })) return true;
+  }
+  return false;
+}
+
 export async function accessServiceToken(
   request: Request,
   env: AccessConfig,
@@ -196,11 +209,9 @@ export async function accessServiceToken(
   if (!env.ACCESS_TEAM || !env.ACCESS_MAINTAINER_AUD) return false;
   const assertion = request.headers.get("Cf-Access-Jwt-Assertion");
   if (!assertion) return false;
-  const opts = { aud: env.ACCESS_MAINTAINER_AUD, team: env.ACCESS_TEAM };
-  for (const fresh of [false, true]) {
-    const jwks = await fetchJwks(env.ACCESS_TEAM, fresh);
-    if (!jwks) return false;
-    if (await verifyServiceTokenJwt(assertion, jwks, opts)) return true;
-  }
-  return false;
+  return verifyServiceTokenWithFreshRetry(
+    assertion,
+    env.ACCESS_TEAM,
+    env.ACCESS_MAINTAINER_AUD,
+  );
 }
