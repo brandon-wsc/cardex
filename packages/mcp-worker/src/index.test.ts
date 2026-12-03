@@ -75,6 +75,23 @@ describe("maintainer auth", () => {
     });
     expect(res.status).toBe(404);
   });
+
+  it("requires Access Service Token assertion when ACCESS_MAINTAINER_AUD is set", async () => {
+    const res = await call(
+      "/maintainer",
+      {
+        headers: {
+          "CF-Connecting-IP": "10.0.0.3",
+          Authorization: "Bearer test-token",
+        },
+      },
+      {
+        ACCESS_TEAM: "cardex.cloudflareaccess.com",
+        ACCESS_MAINTAINER_AUD: "maint-aud-456",
+      },
+    );
+    expect(res.status).toBe(401);
+  });
 });
 
 describe("admin identity", () => {

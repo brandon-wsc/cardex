@@ -1,6 +1,6 @@
 import { createMcpHandler } from "agents/mcp/server";
 
-import { accessIdentity } from "./access.js";
+import { accessIdentity, accessServiceToken } from "./access.js";
 import { overLimit, rateLimited } from "./ratelimit.js";
 import {
   decideProposal,
@@ -48,6 +48,7 @@ declare global {
     ADMIN_PIN: string;
     ACCESS_TEAM: string;
     ACCESS_AUD: string;
+    ACCESS_MAINTAINER_AUD: string;
   }
 }
 
@@ -311,12 +312,14 @@ async function handleMaintainer(
   if (overLimit(authKey, RATE.maintainerAuth.limit)) {
     return new Response("Too many requests", { status: 429 });
   }
-  if (
-    !secretEqual(
-      request.headers.get("Authorization"),
-      `Bearer ${env.MAINTAINER_TOKEN}`,
-    )
-  ) {
+  const bearerOk = secretEqual(
+    request.headers.get("Authorization"),
+    `Bearer ${env.MAINTAINER_TOKEN}`,
+  );
+  const accessOk = env.ACCESS_MAINTAINER_AUD
+    ? await accessServiceToken(request, env)
+    : true;
+  if (!bearerOk || !accessOk) {
     rateLimited(
       authKey,
       RATE.maintainerAuth.limit,

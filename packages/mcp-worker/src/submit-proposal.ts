@@ -11,13 +11,16 @@ if (!files.length) throw new Error("usage: submit-proposal.ts <file.json> [...]"
 const url = new URL(
   process.env.MAINTAINER_URL ?? "https://cardex.brandonhk.com/maintainer",
 );
+const headers: Record<string, string> = {
+  Authorization: `Bearer ${token}`,
+  "x-cardex-probe": "1",
+};
+if (process.env.CF_ACCESS_CLIENT_ID && process.env.CF_ACCESS_CLIENT_SECRET) {
+  headers["CF-Access-Client-Id"] = process.env.CF_ACCESS_CLIENT_ID;
+  headers["CF-Access-Client-Secret"] = process.env.CF_ACCESS_CLIENT_SECRET;
+}
 const transport = new StreamableHTTPClientTransport(url, {
-  requestInit: {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "x-cardex-probe": "1",
-    },
-  },
+  requestInit: { headers },
 });
 const client = new Client({ name: "proposal-submitter", version: "0.0.0" });
 await client.connect(transport);

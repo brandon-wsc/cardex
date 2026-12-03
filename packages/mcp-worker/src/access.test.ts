@@ -1,5 +1,11 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { accessIdentity, resetJwksCache, verifyAccessJwt } from "./access";
+import {
+  accessIdentity,
+  accessServiceToken,
+  resetJwksCache,
+  verifyAccessJwt,
+  verifyServiceTokenJwt,
+} from "./access";
 
 // Specs for the admin Access JWT check (ADR 0002): the signed assertion is
 // verified against pinned team keys — aud, iss, exp and signature all gate.
@@ -225,5 +231,63 @@ describe("accessIdentity JWKS fetch and cache", () => {
       const jwt = await makeJwt(goodPayload());
       await expect(accessIdentity(req(jwt), ENV)).resolves.toBeNull();
     }
+  });
+});
+
+describe("verifyServiceTokenJwt & accessServiceToken", () => {
+  const MAINT_AUD = "maint-aud-456";
+  const MAINT_ENV = { ACCESS_TEAM: TEAM, ACCESS_MAINTAINER_AUD: MAINT_AUD };
+  const servicePayload = () => ({
+    aud: MAINT_AUD,
+    iss: `https://${TEAM}`,
+    exp: Math.floor(Date.now() / 1000) + 600,
+    common_name: "svc-client-id.access",
+  });
+
+  const serviceReq = (jwt?: string) =>
+    new Request("https://cardex.example/maintainer", {
+      headers: jwt ? { "Cf-Access-Jwt-Assertion": jwt } : {},
+    });
+
+  beforeEach(() => {
+    resetJwksCache();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("accepts a valid service token assertion with no email claim", async () => {
+    const jwt = await makeJwt(servicePayload());
+    expect(
+      await verifyServiceTokenJwt(jwt, jwks, { aud: MAINT_AUD, team: TEAM }),
+    ).toBe(true);
+  });
+
+  it("rejects an assertion minted for the admin aud", async () => {
+    const jwt = await makeJwt({ ...servicePayload(), aud: AUD });
+    expect(
+      await verifyServiceTokenJwt(jwt, jwks, { aud: MAINT_AUD, team: TEAM }),
+    ).toBe(false);
+  });
+
+  it("verifies via JWKS and fails closed when config or assertion is missing", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response(JSON.stringify(jwks), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        ),
+    );
+    const jwt = await makeJwt(servicePayload());
+    expect(await accessServiceToken(serviceReq(jwt), MAINT_ENV)).toBe(true);
+    expect(await accessServiceToken(serviceReq(), MAINT_ENV)).toBe(false);
+    expect(
+      await accessServiceToken(serviceReq(jwt), { ACCESS_MAINTAINER_AUD: MAINT_AUD }),
+    ).toBe(false);
   });
 });

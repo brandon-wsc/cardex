@@ -14,6 +14,7 @@ export interface AccessJwks {
 interface AccessConfig {
   ACCESS_TEAM?: string;
   ACCESS_AUD?: string;
+  ACCESS_MAINTAINER_AUD?: string;
 }
 
 let jwksCache: { jwks: AccessJwks; at: number } | null = null;
@@ -71,6 +72,7 @@ interface AccessPayload {
   iss?: string;
   exp?: number;
   email?: string;
+  common_name?: string;
 }
 
 interface ParsedAssertion {
@@ -131,11 +133,12 @@ const audMatches = (payload: AccessPayload, aud: string): boolean =>
 
 function claimsEmail(
   payload: AccessPayload,
-  opts: { aud: string; team: string },
+  opts: { aud: string; team: string; requireEmail?: boolean },
 ): string | null {
   if (!unexpired(payload)) return null;
   if (!audMatches(payload, opts.aud)) return null;
   if (payload.iss !== `https://${opts.team}`) return null;
+  if (opts.requireEmail === false) return payload.common_name ?? "";
   return payload.email ?? null;
 }
 
@@ -174,4 +177,32 @@ export async function accessIdentity(
   const assertion = request.headers.get("Cf-Access-Jwt-Assertion");
   if (!assertion) return null;
   return verifyWithFreshRetry(assertion, env.ACCESS_TEAM, env.ACCESS_AUD);
+}
+
+// Verifies a Cloudflare Access Service Token assertion for /maintainer.
+// Unlike user assertions, service token JWTs carry no email claim.
+export async function verifyServiceTokenJwt(
+  assertion: string,
+  jwks: AccessJwks,
+  opts: { aud: string; team: string },
+): Promise<boolean> {
+  const parsed = parseAssertion(assertion);
+  if (!parsed || !(await signatureValid(parsed, jwks))) return false;
+  return claimsEmail(parsed.payload, { ...opts, requireEmail: false }) !== null;
+}
+
+export async function accessServiceToken(
+  request: Request,
+  env: AccessConfig,
+): Promise<boolean> {
+  if (!env.ACCESS_TEAM || !env.ACCESS_MAINTAINER_AUD) return false;
+  const assertion = request.headers.get("Cf-Access-Jwt-Assertion");
+  if (!assertion) return false;
+  const opts = { aud: env.ACCESS_MAINTAINER_AUD, team: env.ACCESS_TEAM };
+  for (const fresh of [false, true]) {
+    const jwks = await fetchJwks(env.ACCESS_TEAM, fresh);
+    if (!jwks) return false;
+    if (await verifyServiceTokenJwt(assertion, jwks, opts)) return true;
+  }
+  return false;
 }
