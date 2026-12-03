@@ -60,6 +60,53 @@ describe("public tool surface", () => {
     }
   });
 
+  it("describes as_of as a Hong Kong business date", async () => {
+    const { client, server } = await connect();
+    try {
+      const { tools } = await client.listTools();
+      for (const name of [
+        "lookup_rates",
+        "search_terms",
+        "search_cards",
+        "score_candidates",
+      ]) {
+        const schema = tools.find((tool) => tool.name === name)?.inputSchema as
+          | { properties?: { as_of?: { description?: string } } }
+          | undefined;
+        expect(schema?.properties?.as_of?.description).toContain(
+          "Hong Kong business date",
+        );
+      }
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  it("describes date-only fact fields as Hong Kong business dates", async () => {
+    const { client, server } = await connect();
+    try {
+      const { tools } = await client.listTools();
+      for (const name of [
+        "lookup_rates",
+        "get_card",
+        "get_term",
+        "search_terms",
+        "search_cards",
+        "score_candidates",
+      ]) {
+        const tool = tools.find((candidate) => candidate.name === name);
+        expect(tool?.description).toContain(
+          "Hong Kong business dates in YYYY-MM-DD form",
+        );
+        expect(tool?.description).toContain("audit timestamps are UTC instants");
+      }
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
   it("describes search_terms and search_cards as stable discovery", async () => {
     for (const build of [
       () => buildServer(env.DB),

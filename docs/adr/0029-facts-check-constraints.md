@@ -1,6 +1,6 @@
 # ADR 0029 — Facts-integrity rules enforced as D1 CHECK constraints
 
-- **Status:** Accepted
+- **Status:** Accepted — malformed-date residual superseded by [0034](0034-business-date-checks.md)
 - **Date:** 2026-11-30
 
 ## Context

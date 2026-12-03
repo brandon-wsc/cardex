@@ -60,8 +60,12 @@ _Avoid_: Discount, exemption
 How a transaction is billed — `local_hkd` (HKD at a Hong Kong merchant), `hkd_outside_hk` (HKD at a merchant outside Hong Kong), or `non_hkd` (a foreign currency). Issuers price the three differently: a foreign-currency rebate needs a foreign-currency bill, and an HKD bill at an outside-Hong-Kong merchant attracts its own cross-border fee.
 _Avoid_: DCC, currency conversion (those describe mechanics, not the spend's class)
 
+**Business date**:
+A whole calendar date in Hong Kong (`Asia/Hong_Kong`), written `YYYY-MM-DD`. It has no time of day or offset.
+_Avoid_: Local timestamp, UTC date
+
 **Effective window**:
-The period a rate, term, or fee is valid for — `effective_from` to `effective_to`. Either side NULL means open-ended; an inverted window is a data bug, not a state the record can hold.
+The period a rate, term, or fee is valid for — `effective_from` to `effective_to`, inclusive whole business dates. Either side NULL means open-ended; an inverted window is a data bug, not a state the record can hold.
 _Avoid_: Promo period, validity (those sound like properties of an offer; the window is just the record's bounds)
 
 **Clause family**:

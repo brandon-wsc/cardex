@@ -2,6 +2,7 @@ import { ISSUER_ALIASES, NETWORK_ALIASES } from "./aliases";
 import { Dec } from "./decimal";
 import type { Db } from "./db";
 import { ftsRankOrEmpty, fuseRankings } from "./term-fts";
+import { currentBusinessDate, isBusinessDate } from "./time";
 
 // ADR 0005: illustrative is per-record — a rate or term is verified when
 // source_url is a real URL (not the example.invalid placeholder host) and
@@ -54,8 +55,6 @@ function provenanceFor(records: { illustrative: boolean }[]): Provenance {
 
 const DEFAULT_LIMIT = 5;
 const MAX_LIMIT = 100;
-
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 // Public intake writes (report_issue here, propose_change in maintain.ts)
 // carry free text into tables the admin portal renders. Evidence URLs must
@@ -269,9 +268,13 @@ function checkAsOf(
   asOf: string | undefined,
   seed: string | null = null,
 ): string | Failure {
-  if (asOf === undefined) return new Date().toISOString().slice(0, 10);
-  if (!ISO_DATE.test(asOf)) {
-    return fail("invalid_date", "as_of must be a YYYY-MM-DD date", seed);
+  if (asOf === undefined) return currentBusinessDate();
+  if (!isBusinessDate(asOf)) {
+    return fail(
+      "invalid_date",
+      "as_of must be a YYYY-MM-DD Hong Kong business date",
+      seed,
+    );
   }
   return asOf;
 }

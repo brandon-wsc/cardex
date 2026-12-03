@@ -6,6 +6,7 @@ import { ISSUER_ALIASES, NETWORK_ALIASES } from "./aliases";
 import { listReports } from "./maintain";
 import { rebuildClauseFamilies } from "./clause-family";
 import { rebuildTermsFts } from "./term-fts";
+import { currentBusinessDate, isBusinessDate } from "./time";
 import {
   applyLimit,
   getCard,
@@ -1387,6 +1388,17 @@ describe("contract deltas — PRD v0.3", () => {
     expect(res.ok && res.seed_as_of).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
+  it("defaults as_of to the current Hong Kong business date", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-01T16:00:00.000Z"));
+      const res = await lookupRates(env.DB, { tag_id: "dining" });
+      expect(res.ok && res.filters.as_of).toBe("2026-12-02");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("narrows the scored set by card hits from an alias", async () => {
     const res = await scoreCandidates(env.DB, {
       amount_hkd: 800,
@@ -2737,6 +2749,20 @@ describe("score plumbing — PRD §4–§6", () => {
     expect(lookup.ok).toBe(false);
     if (!lookup.ok) expect(lookup.error).toBe("invalid_date");
 
+    const impossible = await lookupRates(env.DB, {
+      tag_id: "dining",
+      as_of: "2026-02-30",
+    });
+    expect(impossible.ok).toBe(false);
+    if (!impossible.ok) expect(impossible.error).toBe("invalid_date");
+
+    const timestamp = await lookupRates(env.DB, {
+      tag_id: "dining",
+      as_of: "2026-12-01T16:00:00Z",
+    });
+    expect(timestamp.ok).toBe(false);
+    if (!timestamp.ok) expect(timestamp.error).toBe("invalid_date");
+
     const score = await scoreCandidates(env.DB, {
       amount_hkd: 800,
       tag_ids: ["dining"],
@@ -3192,10 +3218,7 @@ describe("read-model invariants", () => {
       ) {
         return { error: "invalid_limit" as const };
       }
-      if (
-        input.as_of !== undefined &&
-        !/^\d{4}-\d{2}-\d{2}$/.test(input.as_of)
-      ) {
+      if (input.as_of !== undefined && !isBusinessDate(input.as_of)) {
         return { error: "invalid_date" as const };
       }
       const issuerQuery =
@@ -3212,7 +3235,7 @@ describe("read-model invariants", () => {
       if ("error" in n) return n;
       const issuerParams = n.issuerQuery ? issuerParamSet(n.issuerQuery) : null;
       const tagKnown = !input.tag_id || tagIds.has(input.tag_id);
-      const asOf = input.as_of ?? new Date().toISOString().slice(0, 10);
+      const asOf = input.as_of ?? currentBusinessDate();
       const matched = tagKnown
         ? rates.filter((r) =>
             rowMatches(r, input.tag_id, n.cardIds, issuerParams, asOf),
