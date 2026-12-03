@@ -179,8 +179,6 @@ export async function accessIdentity(
   return verifyWithFreshRetry(assertion, env.ACCESS_TEAM, env.ACCESS_AUD);
 }
 
-// Verifies a Cloudflare Access Service Token assertion for /maintainer.
-// Unlike user assertions, service token JWTs carry no email claim.
 export async function verifyServiceTokenJwt(
   assertion: string,
   jwks: AccessJwks,
