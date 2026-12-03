@@ -241,7 +241,6 @@ describe("verifyServiceTokenJwt & accessServiceToken", () => {
     aud: MAINT_AUD,
     iss: `https://${TEAM}`,
     exp: Math.floor(Date.now() / 1000) + 600,
-    common_name: "svc-client-id.access",
   });
 
   const serviceReq = (jwt?: string) =>

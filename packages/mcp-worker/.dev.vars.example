@@ -22,6 +22,10 @@ DEV_ADMIN_EMAIL=owner@example.com
 # (including DEV_ADMIN_EMAIL) is disabled.
 # ACCESS_TEAM=your-team.cloudflareaccess.com
 # ACCESS_AUD=64hexaudtag
+#
+# Production only. Leave unset for local dev. When set, POST /maintainer
+# also requires a maintainer-audience Cf-Access-Jwt-Assertion (ADR 0035).
+# Set it with `wrangler secret put ACCESS_MAINTAINER_AUD`.
 
 # The header/DEV_ADMIN_EMAIL fallback already fires on localhost requests
 # (wrangler dev). Escape hatch for non-localhost dev setups (e.g. LAN or a

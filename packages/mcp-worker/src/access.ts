@@ -72,7 +72,6 @@ interface AccessPayload {
   iss?: string;
   exp?: number;
   email?: string;
-  common_name?: string;
 }
 
 interface ParsedAssertion {

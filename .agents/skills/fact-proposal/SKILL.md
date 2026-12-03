@@ -5,7 +5,7 @@ description: Cardex fact changes — build a structured-patch proposal for owner
 
 # Fact changes — propose, never write
 
-Facts live in prod D1 and change only through propose→approve→apply ([ADR 0002](../../../docs/adr/0002-maintenance-surface.md)). The write path is the `propose_change` tool on `POST /maintainer` (bearer `MAINTAINER_TOKEN`); the owner approves in `/admin` and the portal applies in one D1 batch. An agent can propose but never approves or applies, and holds no Cloudflare credential. Never edit `seed/seed.sql` to change facts (generated snapshot — see cardex-data), never send raw SQL (rejected — the proposal channel would itself become a write path).
+Facts live in prod D1 and change only through propose→approve→apply ([ADR 0002](../../../docs/adr/0002-maintenance-surface.md)). The write path is the `propose_change` tool on `POST /maintainer` (bearer `MAINTAINER_TOKEN`). Production calls also send `CF-Access-Client-Id` and `CF-Access-Client-Secret` ([ADR 0035](../../../docs/adr/0035-maintainer-service-token.md)). The owner approves in `/admin` and the portal applies in one D1 batch. An agent can propose but never approves or applies, and holds no Workers or D1 API token. Never edit `seed/seed.sql` to change facts (generated snapshot — see cardex-data), never send raw SQL (rejected — the proposal channel would itself become a write path).
 
 ## propose_change input
 
@@ -21,7 +21,9 @@ Facts live in prod D1 and change only through propose→approve→apply ([ADR 00
 
 Failure returns `{ok:false, error:"invalid_proposal"|"invalid_patch", detail}`; a full pending queue (cap 100) means wait for review, not retry. Success returns `{ok:true, proposal_id, deduplicated, status}` — resubmitting identical content while the twin is in flight — pending or claimed mid-approve — returns that twin's `proposal_id` with `deduplicated: true` instead of a second row (a resubmission after the decision is a new proposal).
 
-Submit with `packages/mcp-worker/src/submit-proposal.ts`: `MAINTAINER_TOKEN=<token> pnpm --dir packages/mcp-worker exec tsx src/submit-proposal.ts <file.json> [...]` — each file is the JSON above.
+Submit with `packages/mcp-worker/src/submit-proposal.ts`. Each file is the JSON above. For production, set `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` as well as `MAINTAINER_TOKEN`. Omit the two Access variables for local dev. The script sends the Access headers only when both are set.
+
+`CF_ACCESS_CLIENT_ID=<id> CF_ACCESS_CLIENT_SECRET=<secret> MAINTAINER_TOKEN=<token> pnpm --dir packages/mcp-worker exec tsx src/submit-proposal.ts <file.json> [...]`
 
 ## Lifecycle tools
 
