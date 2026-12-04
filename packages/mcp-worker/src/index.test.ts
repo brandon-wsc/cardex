@@ -6,6 +6,7 @@ import {
 import { beforeEach, describe, expect, it } from "vitest";
 import type { D1Migration } from "@cloudflare/vitest-plugin";
 import worker from "./index";
+import { decodeBase32, totpCode } from "./totp";
 
 beforeEach(async () => {
   await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
@@ -342,5 +343,54 @@ describe("public surface budget", () => {
       last = res.status;
     }
     expect(last).toBe(429);
+  });
+});
+
+describe("admin TOTP session", () => {
+  const testVector = "A".repeat(32);
+
+  it("gates /admin/api/* behind TOTP unlock and issues an HMAC session cookie", async () => {
+    const overrides = { ADMIN_TOTP_SECRET: testVector };
+    const lockedMe = await call("/admin/api/me", undefined, overrides, "localhost");
+    expect(lockedMe.status).toBe(200);
+    expect(await lockedMe.json()).toEqual({
+      email: "owner@example.com",
+      pin_required: false,
+      totp_required: true,
+      totp_verified: false,
+    });
+
+    const blocked = await call("/admin/api/reports", undefined, overrides, "localhost");
+    expect(blocked.status).toBe(401);
+
+    const badUnlock = await call(
+      "/admin/api/unlock",
+      post({ code: "000000" }),
+      overrides,
+      "localhost",
+    );
+    expect(badUnlock.status).toBe(401);
+
+    const step = Math.floor(Date.now() / 30_000);
+    const code = await totpCode(decodeBase32(testVector)!, step);
+    const unlock = await call(
+      "/admin/api/unlock",
+      post({ code }),
+      overrides,
+      "localhost",
+    );
+    expect(unlock.status).toBe(200);
+    const setCookie = unlock.headers.get("Set-Cookie");
+    expect(setCookie).toContain("cardex_admin=");
+    expect(setCookie).toContain("HttpOnly");
+
+    const cookieHeader = setCookie!.split(";")[0];
+    const allowed = await call(
+      "/admin/api/reports",
+      { headers: { Cookie: cookieHeader } },
+      overrides,
+      "localhost",
+    );
+    expect(allowed.status).toBe(200);
   });
 });

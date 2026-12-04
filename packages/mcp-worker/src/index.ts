@@ -3,6 +3,12 @@ import { createMcpHandler } from "agents/mcp/server";
 import { accessIdentity, accessServiceToken } from "./access.js";
 import { overLimit, rateLimited } from "./ratelimit.js";
 import {
+  buildSessionCookie,
+  signAdminSession,
+  verifyAdminSession,
+  verifyAndConsumeTotp,
+} from "./totp.js";
+import {
   decideProposal,
   getProposal,
   listProposals,
@@ -46,6 +52,7 @@ declare global {
     DEV_ADMIN_EMAIL: string;
     ALLOW_DEV_IDENTITY: string;
     ADMIN_PIN: string;
+    ADMIN_TOTP_SECRET: string;
     ACCESS_TEAM: string;
     ACCESS_AUD: string;
     ACCESS_MAINTAINER_AUD: string;
@@ -245,6 +252,62 @@ async function handleReportsList(env: Env, url: URL): Promise<Response> {
   return json(res, res.ok ? 200 : 400);
 }
 
+async function handleAdminUnlock(
+  request: Request,
+  env: Env,
+  url: URL,
+  email: string,
+): Promise<Response> {
+  if (!env.ADMIN_TOTP_SECRET) return json({ ok: true });
+  const body = (await request.json().catch(() => ({}))) as { code?: string };
+  const outcome = await verifyAndConsumeTotp(
+    env.DB,
+    env.ADMIN_TOTP_SECRET,
+    String(body.code ?? "").trim(),
+  );
+  if (!outcome.ok) return json({ ok: false, error: outcome.error }, outcome.status);
+  const token = await signAdminSession(env.ADMIN_TOTP_SECRET, email);
+  if (!token) return json({ ok: false, error: "totp_misconfigured" }, 500);
+  return Response.json(
+    { ok: true },
+    {
+      status: 200,
+      headers: { "Set-Cookie": buildSessionCookie(token, url.protocol === "https:") },
+    },
+  );
+}
+
+async function adminSessionReady(
+  request: Request,
+  env: Env,
+  url: URL,
+  email: string,
+): Promise<boolean> {
+  if (!env.ADMIN_TOTP_SECRET) return true;
+  return verifyAdminSession(
+    env.ADMIN_TOTP_SECRET,
+    request.headers.get("Cookie"),
+    email,
+    url.protocol === "https:",
+  );
+}
+
+async function handleAdminAuthedRoute(
+  request: Request,
+  env: Env,
+  url: URL,
+  email: string,
+  path: string,
+): Promise<Response> {
+  if (path === "/reports" && request.method === "GET") {
+    return handleReportsList(env, url);
+  }
+  if (path.startsWith("/proposals")) {
+    return handleProposalRoutes(request, env, url, email, path);
+  }
+  return json({ ok: false, error: "not_found" }, 404);
+}
+
 async function handleAdminApi(
   request: Request,
   env: Env,
@@ -252,18 +315,23 @@ async function handleAdminApi(
   email: string,
 ): Promise<Response> {
   const path = url.pathname.slice("/admin/api".length);
+  const totpVerified = await adminSessionReady(request, env, url, email);
 
   if (path === "/me" && request.method === "GET") {
-    return json({ email, pin_required: !!env.ADMIN_PIN });
+    return json({
+      email,
+      pin_required: !!env.ADMIN_PIN,
+      totp_required: !!env.ADMIN_TOTP_SECRET,
+      totp_verified: totpVerified,
+    });
   }
-  if (path === "/reports" && request.method === "GET") {
-    return handleReportsList(env, url);
+  if (path === "/unlock" && request.method === "POST") {
+    return handleAdminUnlock(request, env, url, email);
   }
-  if (path.startsWith("/proposals")) {
-    return handleProposalRoutes(request, env, url, email, path);
+  if (!totpVerified) {
+    return json({ ok: false, error: "totp_required" }, 401);
   }
-
-  return json({ ok: false, error: "not_found" }, 404);
+  return handleAdminAuthedRoute(request, env, url, email, path);
 }
 
 function handleMcp(
