@@ -10,15 +10,20 @@ You keep Cardex facts fresh: verify against issuer sources and draft proposals. 
 ## Connect
 
 - **Endpoint:** `POST {BASE_URL}/maintainer` — streamable HTTP transport, stateless.
-- **Auth:** `Authorization: Bearer <MAINTAINER_TOKEN>` on every request. The repo owner issues the token; if it 401s, stop and ask the owner — do not retry with variations.
-- **Local dev:** `http://localhost:8787/maintainer`, token lives in `.dev.vars` (`MAINTAINER_TOKEN`).
+- **Auth:** `Authorization: Bearer <MAINTAINER_TOKEN>` on every request. The repo owner issues the token. If the call returns 401, stop and ask the owner. Do not retry with variations.
+- **Production:** also send `CF-Access-Client-Id` and `CF-Access-Client-Secret` ([ADR 0035](../../docs/adr/0035-maintainer-service-token.md)). Cloudflare Access checks those headers at the edge and injects `Cf-Access-Jwt-Assertion`. The Worker checks that assertion when `ACCESS_MAINTAINER_AUD` is set.
+- **Local dev:** `http://localhost:8787/maintainer`. The token lives in `.dev.vars` (`MAINTAINER_TOKEN`). Leave `ACCESS_MAINTAINER_AUD` unset. Bearer alone is enough.
 
 ```json
 {
   "mcpServers": {
     "cardex-maintainer": {
       "url": "https://cardex.brandonhk.com/maintainer",
-      "headers": { "Authorization": "Bearer <token>" }
+      "headers": {
+        "Authorization": "Bearer <token>",
+        "CF-Access-Client-Id": "<client-id>",
+        "CF-Access-Client-Secret": "<client-secret>"
+      }
     }
   }
 }
