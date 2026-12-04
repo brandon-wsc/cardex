@@ -12,9 +12,10 @@ cd "$(dirname "$0")/.."
 FACTS_TABLES=(meta cards card_fees tags rates rate_tags terms rate_terms term_merchants aliases alias_tags alias_cards search_glosses)
 # Tables cleared on seed reload, children before parents in FK order —
 # wider than FACTS_TABLES because ops/derived state (search_index_dirty,
-# clause_family, terms_fts, derived_state; ADR 0015/0018/0024/0026/0027)
+# clause_family, terms_fts, derived_state, admin_totp_state; ADR 0015/0018/0024/0026/0027/0036)
 # is never dumped but must not carry stale rows into local dev.
-RESET_TABLES=(rate_terms rate_tags alias_tags alias_cards aliases term_merchants clause_family terms rates tags card_fees cards reports proposals meta search_index_dirty search_glosses terms_fts derived_state)
+# fixtures.sql reinserts the empty admin_totp_state row after this delete.
+RESET_TABLES=(rate_terms rate_tags alias_tags alias_cards aliases term_merchants clause_family terms rates tags card_fees cards reports proposals meta search_index_dirty search_glosses terms_fts derived_state admin_totp_state)
 
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT

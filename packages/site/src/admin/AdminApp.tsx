@@ -4,6 +4,8 @@ import type { ComponentChildren } from "preact";
 interface MeRes {
   email?: string;
   pin_required?: boolean;
+  totp_required?: boolean;
+  totp_verified?: boolean;
 }
 interface ProposalRow {
   id: string;
@@ -223,6 +225,10 @@ function patchCard(patch: Patch) {
 export default function AdminApp() {
   const [me, setMe] = useState("");
   const [pinRequired, setPinRequired] = useState(false);
+  const [totpLocked, setTotpLocked] = useState(false);
+  const [totpBusy, setTotpBusy] = useState(false);
+  const [totpError, setTotpError] = useState<string | null>(null);
+  const totpRef = useRef<HTMLInputElement>(null);
   const [tab, setTab] = useState<Tab>("queue");
   const [queue, setQueue] = useState<ProposalRow[]>([]);
   const [decided, setDecided] = useState<ProposalRow[]>([]);
@@ -246,6 +252,11 @@ export default function AdminApp() {
     const meRes = await api<MeRes>("/me");
     setMe(meRes.email || "?");
     setPinRequired(!!meRes.pin_required);
+    if (meRes.totp_required && !meRes.totp_verified) {
+      setTotpLocked(true);
+      return;
+    }
+    setTotpLocked(false);
     const [pending, decidedLists, reportsRes] = await Promise.all([
       api<ProposalsRes>("/proposals?status=pending&limit=100"),
       Promise.all(
@@ -584,8 +595,64 @@ export default function AdminApp() {
     );
   }
 
+  async function unlockTotp(e: Event) {
+    e.preventDefault();
+    const code = totpRef.current?.value.trim() ?? "";
+    if (!code) return;
+    setTotpBusy(true);
+    setTotpError(null);
+    const res = await api<{ ok?: boolean; error?: string }>("/unlock", {
+      code,
+    });
+    setTotpBusy(false);
+    if (!res.ok) {
+      setTotpError(
+        res.error === "totp_locked"
+          ? "Too many attempts — locked for 15 minutes."
+          : res.error === "totp_misconfigured"
+            ? "Authenticator secret is missing or shorter than 128 bits."
+            : "Invalid or already-used 6-digit code.",
+      );
+      return;
+    }
+    setTotpLocked(false);
+    await refresh();
+  }
+
   if (loadError) {
     return <div class="empty">Failed to load: {loadError}</div>;
+  }
+
+  if (totpLocked) {
+    return (
+      <div class="card" style="max-width:380px;margin:48px auto;padding:24px">
+        <h2 class="page-title" style="margin-top:0">Verify authenticator</h2>
+        <p class="page-sub">
+          Signed in as {me}. Enter a 6-digit TOTP code to unlock this session.
+        </p>
+        <form onSubmit={(e) => void unlockTotp(e)}>
+          <input
+            ref={totpRef}
+            type="text"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            pattern="[0-9]{6}"
+            maxLength={6}
+            placeholder="000000"
+            autoFocus
+            style="width:100%;padding:10px 12px;font-size:18px;letter-spacing:0.25em;text-align:center;margin-bottom:12px"
+          />
+          {totpError ? (
+            <p style="color:var(--red, #e5534b);margin:0 0 12px;font-size:13px">
+              {totpError}
+            </p>
+          ) : null}
+          <button class="btn primary" type="submit" disabled={totpBusy} style="width:100%">
+            {totpBusy ? "Verifying…" : "Unlock"}
+          </button>
+        </form>
+      </div>
+    );
   }
 
   let body: ComponentChildren;
