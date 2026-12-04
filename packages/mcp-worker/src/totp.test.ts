@@ -6,6 +6,7 @@ import {
   findMatchingStep,
   signAdminSession,
   totpCode,
+  totpSecretReady,
   verifyAdminSession,
   verifyAndConsumeTotp,
 } from "./totp";
@@ -43,16 +44,37 @@ describe("totp & admin session", () => {
       error: "bad_totp",
     });
 
-    for (let i = 0; i < 4; i++) {
-      const r = await verifyAndConsumeTotp(env.DB, RFC6238_VECTOR, "000000", now + 2000);
-      expect(r.ok).toBe(false);
+    for (let i = 0; i < 3; i++) {
+      expect(await verifyAndConsumeTotp(env.DB, RFC6238_VECTOR, "000000", now + 2000)).toEqual({
+        ok: false,
+        status: 401,
+        error: "bad_totp",
+      });
     }
-    const locked = await verifyAndConsumeTotp(env.DB, RFC6238_VECTOR, code, now + 31_000);
-    expect(locked).toEqual({
+    expect(await verifyAndConsumeTotp(env.DB, RFC6238_VECTOR, "000000", now + 2000)).toEqual({
       ok: false,
       status: 429,
       error: "totp_locked",
     });
+
+    const duringLock = await verifyAndConsumeTotp(env.DB, RFC6238_VECTOR, code, now + 31_000);
+    expect(duringLock).toEqual({
+      ok: false,
+      status: 429,
+      error: "totp_locked",
+    });
+    const row = await env.DB.prepare(
+      "SELECT last_step, locked_until FROM admin_totp_state WHERE id = 1",
+    ).first<{ last_step: number; locked_until: number }>();
+    expect(row?.last_step).toBe(step);
+    expect(row?.locked_until).toBeGreaterThan(now + 31_000);
+  });
+
+  it("rejects a TOTP secret shorter than 128 bits", async () => {
+    expect(totpSecretReady("A".repeat(26))).toBe(true);
+    expect(totpSecretReady("A".repeat(25))).toBe(false);
+    expect(await signAdminSession("A".repeat(25), "owner@example.com", 1_000)).toBeNull();
+    expect(await findMatchingStep("A".repeat(25), "000000", 59_000)).toBeNull();
   });
 
   it("signs and verifies HMAC-SHA256 admin session cookies", async () => {

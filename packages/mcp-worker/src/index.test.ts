@@ -3,8 +3,9 @@ import {
   createExecutionContext,
   env,
 } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { D1Migration } from "@cloudflare/vitest-plugin";
+import { resetJwksCache } from "./access";
 import worker from "./index";
 import { decodeBase32, totpCode } from "./totp";
 
@@ -392,5 +393,82 @@ describe("admin TOTP session", () => {
       "localhost",
     );
     expect(allowed.status).toBe(200);
+  });
+
+  it("fails closed when the TOTP secret is shorter than 128 bits", async () => {
+    const overrides = { ADMIN_TOTP_SECRET: "A".repeat(25) };
+    const reports = await call("/admin/api/reports", undefined, overrides, "localhost");
+    expect(reports.status).toBe(401);
+    await expect(reports.json()).resolves.toMatchObject({ error: "totp_misconfigured" });
+
+    const unlock = await call(
+      "/admin/api/unlock",
+      post({ code: "000000" }),
+      overrides,
+      "localhost",
+    );
+    expect(unlock.status).toBe(401);
+    await expect(unlock.json()).resolves.toMatchObject({ error: "totp_misconfigured" });
+  });
+
+  it("fails closed on a routable host when Access is configured and the TOTP secret is unset", async () => {
+    const team = "cardex.cloudflareaccess.com";
+    const aud = "aud-tag-totp";
+    const pair = await crypto.subtle.generateKey(
+      {
+        name: "RSASSA-PKCS1-v1_5",
+        modulusLength: 2048,
+        publicExponent: new Uint8Array([1, 0, 1]),
+        hash: "SHA-256",
+      },
+      true,
+      ["sign", "verify"],
+    );
+    const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+    const b64 = (bytes: Uint8Array) =>
+      btoa(String.fromCharCode(...bytes))
+        .replaceAll("+", "-")
+        .replaceAll("/", "_")
+        .replaceAll("=", "");
+    const enc = new TextEncoder();
+    const head = b64(enc.encode(JSON.stringify({ alg: "RS256", kid: "k1", typ: "JWT" })));
+    const body = b64(
+      enc.encode(
+        JSON.stringify({
+          aud,
+          iss: `https://${team}`,
+          exp: Math.floor(Date.now() / 1000) + 600,
+          email: "owner@example.com",
+        }),
+      ),
+    );
+    const sig = new Uint8Array(
+      await crypto.subtle.sign("RSASSA-PKCS1-v1_5", pair.privateKey, enc.encode(`${head}.${body}`)),
+    );
+    const jwt = `${head}.${body}.${b64(sig)}`;
+    resetJwksCache();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(Response.json({ keys: [{ ...jwk, kid: "k1" }] })),
+      ),
+    );
+    const overrides = { ACCESS_TEAM: team, ACCESS_AUD: aud, ADMIN_TOTP_SECRET: undefined };
+    const headers = { "Cf-Access-Jwt-Assertion": jwt };
+    try {
+      const me = await call("/admin/api/me", { headers }, overrides);
+      expect(me.status).toBe(200);
+      await expect(me.json()).resolves.toMatchObject({
+        email: "owner@example.com",
+        totp_required: true,
+        totp_verified: false,
+      });
+      const reports = await call("/admin/api/reports", { headers }, overrides);
+      expect(reports.status).toBe(401);
+      await expect(reports.json()).resolves.toMatchObject({ error: "totp_misconfigured" });
+    } finally {
+      vi.unstubAllGlobals();
+      resetJwksCache();
+    }
   });
 });

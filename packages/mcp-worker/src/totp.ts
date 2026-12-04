@@ -1,4 +1,5 @@
 const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+const MIN_SECRET_BYTES = 16;
 const STEP_MS = 30_000;
 const SESSION_TTL_MS = 2 * 3_600_000;
 const MAX_FAILS = 5;
@@ -55,6 +56,16 @@ export function decodeBase32(input: string): Uint8Array<ArrayBuffer> | null {
   return new Uint8Array(out);
 }
 
+function secretBytes(input: string): Uint8Array<ArrayBuffer> | null {
+  const raw = decodeBase32(input);
+  if (!raw || raw.byteLength < MIN_SECRET_BYTES) return null;
+  return raw;
+}
+
+export function totpSecretReady(secretB32: string): boolean {
+  return secretBytes(secretB32) !== null;
+}
+
 export async function totpCode(
   secret: Uint8Array<ArrayBuffer>,
   step: number,
@@ -93,7 +104,7 @@ export async function findMatchingStep(
   nowMs = Date.now(),
 ): Promise<number | null> {
   if (!/^\d{6}$/.test(code)) return null;
-  const secret = decodeBase32(secretB32);
+  const secret = secretBytes(secretB32);
   if (!secret) return null;
   const baseStep = Math.floor(nowMs / STEP_MS);
   for (const skew of [-1, 0, 1]) {
@@ -105,7 +116,7 @@ export async function findMatchingStep(
 }
 
 async function deriveSessionKey(secretB32: string): Promise<CryptoKey | null> {
-  const secret = decodeBase32(secretB32);
+  const secret = secretBytes(secretB32);
   if (!secret) return null;
   const baseKey = await crypto.subtle.importKey(
     "raw",
@@ -213,12 +224,16 @@ export function buildSessionCookie(token: string, isHttps: boolean): string {
   return `${name}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure}`;
 }
 
-async function consumeTotpStep(db: D1Database, step: number): Promise<boolean> {
+async function consumeTotpStep(
+  db: D1Database,
+  step: number,
+  nowMs: number,
+): Promise<boolean> {
   const res = await db
     .prepare(
-      "UPDATE admin_totp_state SET last_step = ?, fail_count = 0, locked_until = 0 WHERE id = 1 AND last_step < ?",
+      "UPDATE admin_totp_state SET last_step = ?, fail_count = 0, locked_until = 0 WHERE id = 1 AND last_step < ? AND locked_until <= ?",
     )
-    .bind(step, step)
+    .bind(step, step, nowMs)
     .run();
   return (res.meta.changes ?? 0) === 1;
 }
@@ -226,13 +241,17 @@ async function consumeTotpStep(db: D1Database, step: number): Promise<boolean> {
 async function recordTotpFailure(
   db: D1Database,
   nowMs: number,
-): Promise<void> {
+): Promise<boolean> {
   await db
     .prepare(
       "UPDATE admin_totp_state SET locked_until = CASE WHEN fail_count + 1 >= ? THEN ? ELSE locked_until END, fail_count = CASE WHEN fail_count + 1 >= ? THEN 0 ELSE fail_count + 1 END WHERE id = 1",
     )
     .bind(MAX_FAILS, nowMs + LOCK_MS, MAX_FAILS)
     .run();
+  const row = await db
+    .prepare("SELECT locked_until FROM admin_totp_state WHERE id = 1")
+    .first<{ locked_until: number }>();
+  return (row?.locked_until ?? 0) > nowMs;
 }
 
 async function tryConsumeStep(
@@ -244,7 +263,7 @@ async function tryConsumeStep(
 ): Promise<boolean> {
   const step = await findMatchingStep(secretB32, code, nowMs);
   if (step === null || step <= lastStep) return false;
-  return consumeTotpStep(db, step);
+  return consumeTotpStep(db, step, nowMs);
 }
 
 export async function verifyAndConsumeTotp(
@@ -265,6 +284,8 @@ export async function verifyAndConsumeTotp(
   if (await tryConsumeStep(db, secretB32, code, row.last_step, nowMs)) {
     return { ok: true };
   }
-  await recordTotpFailure(db, nowMs);
+  if (await recordTotpFailure(db, nowMs)) {
+    return { ok: false, status: 429, error: "totp_locked" };
+  }
   return { ok: false, status: 401, error: "bad_totp" };
 }

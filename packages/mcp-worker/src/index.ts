@@ -5,6 +5,7 @@ import { overLimit, rateLimited } from "./ratelimit.js";
 import {
   buildSessionCookie,
   signAdminSession,
+  totpSecretReady,
   verifyAdminSession,
   verifyAndConsumeTotp,
 } from "./totp.js";
@@ -252,21 +253,40 @@ async function handleReportsList(env: Env, url: URL): Promise<Response> {
   return json(res, res.ok ? 200 : 400);
 }
 
+type TotpGate =
+  | { state: "off" }
+  | { state: "misconfigured" }
+  | { state: "on"; secret: string };
+
+function adminTotpGate(env: Env): TotpGate {
+  if (env.ADMIN_TOTP_SECRET && totpSecretReady(env.ADMIN_TOTP_SECRET)) {
+    return { state: "on", secret: env.ADMIN_TOTP_SECRET };
+  }
+  if ((env.ACCESS_TEAM && env.ACCESS_AUD) || env.ADMIN_TOTP_SECRET) {
+    return { state: "misconfigured" };
+  }
+  return { state: "off" };
+}
+
 async function handleAdminUnlock(
   request: Request,
   env: Env,
   url: URL,
   email: string,
+  gate: TotpGate,
 ): Promise<Response> {
-  if (!env.ADMIN_TOTP_SECRET) return json({ ok: true });
+  if (gate.state === "off") return json({ ok: true });
+  if (gate.state === "misconfigured") {
+    return json({ ok: false, error: "totp_misconfigured" }, 401);
+  }
   const body = (await request.json().catch(() => ({}))) as { code?: string };
   const outcome = await verifyAndConsumeTotp(
     env.DB,
-    env.ADMIN_TOTP_SECRET,
+    gate.secret,
     String(body.code ?? "").trim(),
   );
   if (!outcome.ok) return json({ ok: false, error: outcome.error }, outcome.status);
-  const token = await signAdminSession(env.ADMIN_TOTP_SECRET, email);
+  const token = await signAdminSession(gate.secret, email);
   if (!token) return json({ ok: false, error: "totp_misconfigured" }, 500);
   return Response.json(
     { ok: true },
@@ -274,21 +294,6 @@ async function handleAdminUnlock(
       status: 200,
       headers: { "Set-Cookie": buildSessionCookie(token, url.protocol === "https:") },
     },
-  );
-}
-
-async function adminSessionReady(
-  request: Request,
-  env: Env,
-  url: URL,
-  email: string,
-): Promise<boolean> {
-  if (!env.ADMIN_TOTP_SECRET) return true;
-  return verifyAdminSession(
-    env.ADMIN_TOTP_SECRET,
-    request.headers.get("Cookie"),
-    email,
-    url.protocol === "https:",
   );
 }
 
@@ -308,6 +313,31 @@ async function handleAdminAuthedRoute(
   return json({ ok: false, error: "not_found" }, 404);
 }
 
+async function adminTotpVerified(
+  request: Request,
+  gate: TotpGate,
+  url: URL,
+  email: string,
+): Promise<boolean> {
+  if (gate.state !== "on") return false;
+  return verifyAdminSession(
+    gate.secret,
+    request.headers.get("Cookie"),
+    email,
+    url.protocol === "https:",
+  );
+}
+
+function totpBlock(gate: TotpGate, verified: boolean): Response | null {
+  if (gate.state === "misconfigured") {
+    return json({ ok: false, error: "totp_misconfigured" }, 401);
+  }
+  if (gate.state === "on" && !verified) {
+    return json({ ok: false, error: "totp_required" }, 401);
+  }
+  return null;
+}
+
 async function handleAdminApi(
   request: Request,
   env: Env,
@@ -315,22 +345,22 @@ async function handleAdminApi(
   email: string,
 ): Promise<Response> {
   const path = url.pathname.slice("/admin/api".length);
-  const totpVerified = await adminSessionReady(request, env, url, email);
+  const gate = adminTotpGate(env);
+  const totpVerified = await adminTotpVerified(request, gate, url, email);
 
   if (path === "/me" && request.method === "GET") {
     return json({
       email,
       pin_required: !!env.ADMIN_PIN,
-      totp_required: !!env.ADMIN_TOTP_SECRET,
+      totp_required: gate.state !== "off",
       totp_verified: totpVerified,
     });
   }
   if (path === "/unlock" && request.method === "POST") {
-    return handleAdminUnlock(request, env, url, email);
+    return handleAdminUnlock(request, env, url, email, gate);
   }
-  if (!totpVerified) {
-    return json({ ok: false, error: "totp_required" }, 401);
-  }
+  const blocked = totpBlock(gate, totpVerified);
+  if (blocked) return blocked;
   return handleAdminAuthedRoute(request, env, url, email, path);
 }
 

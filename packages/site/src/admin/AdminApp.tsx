@@ -609,7 +609,9 @@ export default function AdminApp() {
       setTotpError(
         res.error === "totp_locked"
           ? "Too many attempts — locked for 15 minutes."
-          : "Invalid or already-used 6-digit code.",
+          : res.error === "totp_misconfigured"
+            ? "Authenticator secret is missing or shorter than 128 bits."
+            : "Invalid or already-used 6-digit code.",
       );
       return;
     }

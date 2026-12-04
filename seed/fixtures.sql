@@ -15,3 +15,7 @@ INSERT INTO proposals (id, proposed_by, summary, evidence_url, excerpt,
    'Illustrative excerpt: the first 15,000 registered cardholders.',
    '[{"op":"update","table":"terms","id":"term_dbs_quota","set":{"quota_n":15000,"text":"Illustrative promo limited to the first 15,000 registrants.","last_verified_at":"2026-11-01"}}]',
    'pending', '2026-10-31T22:03:00Z');
+
+-- Ops state (ADR 0036). Cleared by RESET_TABLES, then restored empty so a
+-- local reseed drops a leftover lock or consumed TOTP step.
+INSERT OR IGNORE INTO admin_totp_state (id) VALUES (1);
