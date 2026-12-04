@@ -14,6 +14,7 @@ export interface AccessJwks {
 interface AccessConfig {
   ACCESS_TEAM?: string;
   ACCESS_AUD?: string;
+  ACCESS_MAINTAINER_AUD?: string;
 }
 
 let jwksCache: { jwks: AccessJwks; at: number } | null = null;
@@ -131,12 +132,13 @@ const audMatches = (payload: AccessPayload, aud: string): boolean =>
 
 function claimsEmail(
   payload: AccessPayload,
-  opts: { aud: string; team: string },
+  opts: { aud: string; team: string; requireEmail?: boolean },
 ): string | null {
   if (!unexpired(payload)) return null;
   if (!audMatches(payload, opts.aud)) return null;
   if (payload.iss !== `https://${opts.team}`) return null;
-  return payload.email ?? null;
+  const fallback = opts.requireEmail === false ? "" : null;
+  return payload.email ?? fallback;
 }
 
 // model-checked: .agents/skills/verify-access-boundary
@@ -174,4 +176,41 @@ export async function accessIdentity(
   const assertion = request.headers.get("Cf-Access-Jwt-Assertion");
   if (!assertion) return null;
   return verifyWithFreshRetry(assertion, env.ACCESS_TEAM, env.ACCESS_AUD);
+}
+
+export async function verifyServiceTokenJwt(
+  assertion: string,
+  jwks: AccessJwks,
+  opts: { aud: string; team: string },
+): Promise<boolean> {
+  const parsed = parseAssertion(assertion);
+  if (!parsed || !(await signatureValid(parsed, jwks))) return false;
+  return claimsEmail(parsed.payload, { ...opts, requireEmail: false }) !== null;
+}
+
+async function verifyServiceTokenWithFreshRetry(
+  assertion: string,
+  team: string,
+  aud: string,
+): Promise<boolean> {
+  for (const fresh of [false, true]) {
+    const jwks = await fetchJwks(team, fresh);
+    if (!jwks) return false;
+    if (await verifyServiceTokenJwt(assertion, jwks, { aud, team })) return true;
+  }
+  return false;
+}
+
+export async function accessServiceToken(
+  request: Request,
+  env: AccessConfig,
+): Promise<boolean> {
+  if (!env.ACCESS_TEAM || !env.ACCESS_MAINTAINER_AUD) return false;
+  const assertion = request.headers.get("Cf-Access-Jwt-Assertion");
+  if (!assertion) return false;
+  return verifyServiceTokenWithFreshRetry(
+    assertion,
+    env.ACCESS_TEAM,
+    env.ACCESS_MAINTAINER_AUD,
+  );
 }

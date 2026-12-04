@@ -15,6 +15,12 @@ DEV_ADMIN_EMAIL=owner@example.com
 # Optional second factor on the approve action. Leave unset to disable.
 # ADMIN_PIN=1234
 
+# Base32 RFC 6238 TOTP secret, at least 128 bits (26+ characters). Required
+# when ACCESS_TEAM and ACCESS_AUD are set. Missing or shorter makes
+# /admin/api return 401 totp_misconfigured (ADR 0036). Leave unset when local
+# dev uses DEV_ADMIN_EMAIL.
+# ADMIN_TOTP_SECRET=
+
 # Optional: verify Cloudflare Access JWTs for /admin instead of trusting the
 # identity header. ACCESS_TEAM is the Access team domain; ACCESS_AUD is the
 # app's AUD tag (Access console → the /admin application). When both are
@@ -22,6 +28,10 @@ DEV_ADMIN_EMAIL=owner@example.com
 # (including DEV_ADMIN_EMAIL) is disabled.
 # ACCESS_TEAM=your-team.cloudflareaccess.com
 # ACCESS_AUD=64hexaudtag
+#
+# Production only. Leave unset for local dev. When set, POST /maintainer
+# also requires a maintainer-audience Cf-Access-Jwt-Assertion (ADR 0035).
+# Set it with `wrangler secret put ACCESS_MAINTAINER_AUD`.
 
 # The header/DEV_ADMIN_EMAIL fallback already fires on localhost requests
 # (wrangler dev). Escape hatch for non-localhost dev setups (e.g. LAN or a

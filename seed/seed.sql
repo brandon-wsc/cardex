@@ -21,6 +21,7 @@ DELETE FROM search_index_dirty;
 DELETE FROM search_glosses;
 DELETE FROM terms_fts;
 DELETE FROM derived_state;
+DELETE FROM admin_totp_state;
 
 PRAGMA defer_foreign_keys=TRUE;
 INSERT INTO "cards" ("id","name","issuer","network") VALUES('card_hsbc_red','HSBC Red Credit Card','HSBC','visa');
@@ -582,3 +583,7 @@ INSERT INTO proposals (id, proposed_by, summary, evidence_url, excerpt,
    'Illustrative excerpt: the first 15,000 registered cardholders.',
    '[{"op":"update","table":"terms","id":"term_dbs_quota","set":{"quota_n":15000,"text":"Illustrative promo limited to the first 15,000 registrants.","last_verified_at":"2026-11-01"}}]',
    'pending', '2026-10-31T22:03:00Z');
+
+-- Ops state (ADR 0036). Cleared by RESET_TABLES, then restored empty so a
+-- local reseed drops a leftover lock or consumed TOTP step.
+INSERT OR IGNORE INTO admin_totp_state (id) VALUES (1);
