@@ -1,7 +1,7 @@
 ---
 title: Hong Kong Issuer & Network Conventions
 summary: Structural issuer-level mechanics (HSBC Red Hot Rewards, DBS Card+ InstaRedeem, Hang Seng +FUN, UnionPay Dual Currency vs Visa/Mastercard/AE) that span multiple cards.
-keywords: [HSBC, 滙豐, 最紅自主獎賞, Red Hot Rewards of Your Choice, 賞世界, 賞滋味, 賞家居, DBS, 星展, Card+, 一扣即享, InstaRedeem, Hang Seng, 恒生, +FUN Dollars, UnionPay, 銀聯, Dual Currency, 雙幣卡, American Express, AE, 主卡, 附屬卡]
+keywords: [HSBC, 滙豐, 最紅自主獎賞, Red Hot Rewards of Your Choice, 賞滋味, 賞家居, 賞享受, 賞購物, 賞世界, DBS, 星展, Card+, 一扣即享, InstaRedeem, Hang Seng, 恒生, +FUN Dollars, UnionPay, 銀聯, Dual Currency, 雙幣卡, American Express, AE, 主卡, 附屬卡]
 related_term_kinds: [eligibility, channel, geo, settlement]
 last_reviewed_at: 2026-12-05
 ---
@@ -12,8 +12,8 @@ Some Hong Kong credit-card rules belong to an issuer's ecosystem or a card netwo
 
 ## Issuer-level reward structures
 
-- **HSBC (滙豐) — Red Hot Rewards of Your Choice (最紅自主獎賞):** Cardholders allocate bonus multiplier units once per year across fixed spend buckets — Dining (賞滋味), Lifestyle (賞生活), Home (賞家居), Shopping (賞品味), and Overseas/Travel (賞世界) — and manage promo opt-ins through the Reward+ app. RewardCash (RC) earned across eligible HSBC cards pools under the cardholder's profile.
-- **DBS (星展) — DBS Card+ & InstaRedeem (一扣即享):** DBS centralizes promo registration and real-time rebate offset inside the DBS Card+ app. InstaRedeem offsets eligible posted transactions using DBS$ / COMPASS Dollar rather than waiting for an automatic monthly statement credit.
+- **HSBC (滙豐) — Red Hot Rewards of Your Choice (最紅自主獎賞):** Cardholders allocate bonus multiplier units across five official categories — Dining (賞滋味), Home (賞家居), Lifestyle (賞享受), Shopping (賞購物), and Overseas, Mainland China & Macau spend (賞世界, scoped to non-HK spend rather than general travel) — and manage promo opt-ins and RewardCash (RC) redemption through the Reward+ app (check HSBC's terms for per-card vs combined RC handling).
+- **DBS (星展) — DBS Card+ & InstaRedeem (一扣即享):** DBS centralizes promo registration and real-time rebate offset inside the DBS Card+ app. InstaRedeem offsets eligible posted transactions using DBS$ rather than waiting for an automatic monthly statement credit.
 - **Hang Seng (恒生) — +FUN Dollars & campaign registration:** Hang Seng promotions frequently require separate campaign registration per promo phase and pair bonus rates with cumulative monthly or phase spend thresholds.
 - **BOC (中銀香港), Standard Chartered (渣打), Citi (花旗):**
   - **BOC:** Operates many UnionPay Dual Currency cards alongside BoC Pay; check whether a promo requires BoC Pay binding or applies to direct card spend.

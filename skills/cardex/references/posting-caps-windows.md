@@ -28,13 +28,14 @@ Caps (`cap_hkd`) and cumulative minimum spends (`threshold_hkd`) reset on a wind
 | `promo_period` / `promo_phase` | A fixed promotional window or phase defined in the T&C | Promo period / 推廣期 / 階段 |
 | `rolling_window` / `event_date` | Rolling day window or single-event cap/threshold | Rolling window / 指定日期 |
 | `per_transaction` | Evaluated independently on each single transaction | Per transaction / 單一簽賬 |
+| `none` | No recurring period window applies to the term | Non-periodic / 不設週期 |
 
 In `score_candidates`, per-transaction `min_spend` floors auto-evaluate against the spend's HKD amount (`min_spend_unmet` in `failed_terms`). Cumulative `min_spend` floors and `cap` ceilings require `assumptions.month_to_date_spend_hkd` and `assumptions.month_to_date_rebate_hkd`; without them, Cardex keeps those terms in `unknown_exclusions`.
 
 ## Gated offers, quotas & clawbacks
 
 - **Registration (`registration_required`):** Many Hong Kong promos require opt-in via issuer app or webpage (sometimes before spending, or by `register_by`). Unregistered spend earns only the underlying base rate.
-- **First-come-first-served quotas (`quota` / 名額先到先得):** Limited-quota promos carry `quota_n`, but live consumption is not public. Cardex never marks a `quota` term satisfied — always warn that the quota may already be full.
+- **First-come-first-served quotas (`quota` / 名額先到先得):** Limited-quota promos carry `quota_n`, but live consumption is not public, so Cardex cannot verify availability automatically. A caller can still settle a `quota` term via `assumptions.checked_exclusions` if the cardholder confirms eligibility; otherwise warn that the quota may already be full.
 - **Targeted & eligibility gates (`targeted`, `eligibility`):** Selected-cardholder invites (特選客戶, typically via SMS/email/app push) or new-customer / principal-cardholder rules apply only to qualifying accounts.
 - **Clawbacks (扣回獎賞):** Refunded, cancelled, or reversed transactions — and closing a card shortly after receiving a bonus — allow issuers to debit previously credited rebates or points.
 

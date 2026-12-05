@@ -1,7 +1,7 @@
 ---
 title: HK Reward Currencies, Miles & Point Valuation
 summary: How Hong Kong issuers structure cash-equivalent reward currencies, issuer point pools, and airline miles — and how callers set assumptions.hkd_per_point in score_candidates.
-keywords: [RewardCash, RC, 獎賞錢, DBS$, COMPASS Dollar, +FUN Dollars, yuu, yuu積分, Asia Miles, 亞洲萬里通, Avios, KrisFlyer, rebate_percent, points, hkd_per_point, 現金回贈, 里數]
+keywords: [RewardCash, RC, 獎賞錢, DBS$, +FUN Dollars, yuu, yuu積分, 簽賬得FUN, Asia Miles, 亞洲萬里通, Avios, KrisFlyer, rebate_percent, points, hkd_per_point, 現金回贈, 里數]
 related_term_kinds: []
 last_reviewed_at: 2026-12-05
 ---
@@ -26,10 +26,10 @@ Always inspect both the card's reward currency and `unit` — two `points` cards
 Several major Hong Kong issuers pay in proprietary currencies that behave like cash at baseline but carry extra redemption paths or restrictions:
 
 - **HSBC RewardCash (獎賞錢 / RC):** Baseline 1:1 statement offset, while also convertible into airline miles or eligible merchant offers at issuer-defined ratios.
-- **DBS$ & COMPASS Dollar:** Redeemable directly against posted transactions via DBS Card+ InstaRedeem (一扣即享), or convertible to miles under DBS's conversion schedule and fee rules.
+- **DBS$:** Redeemable directly against posted transactions via DBS Card+ InstaRedeem (一扣即享), or convertible to miles under DBS's conversion schedule and fee rules. (COMPASS Dollar was discontinued in June 2026 and converted 1:1 into DBS$.)
 - **Hang Seng +FUN Dollars:** Cash-equivalent credits usable at participating merchants or bill offset, subject to issuer expiry rules.
 - **yuu Points (yuu 積分):** Coalition merchant currency (grocery, convenience, pharmacy, retail partners) with fixed redemption tiers rather than open statement credit.
-- **Issuer point pools (Citi Points, BOC Points, SC 360° Rewards, AE Membership Rewards):** Direct cash offset typically yields a lower effective value than transferring to airline partners; check the issuer's current redemption schedule.
+- **Issuer point pools (Citi Points, BOC Gift Points / 簽賬得FUN, SC 360° Rewards, AE Membership Rewards):** Direct cash offset typically yields a lower effective value than transferring to airline partners; check the issuer's current redemption schedule.
 
 ## Miles ecosystems & conversion friction (里數生態與兌換成本)
 
