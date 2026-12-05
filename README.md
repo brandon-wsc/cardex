@@ -28,13 +28,13 @@ Under the hood Cardex is a pair: an **Agent Skill** ([`skills/cardex`](skills/ca
 Paste this into your AI assistant:
 
 ```text
-Install the Cardex skill so you can look up Hong Kong credit-card facts.
+Install Cardex so you can look up Hong Kong credit-card facts.
 
 1. Download https://cardex.brandonhk.com/skill.md and save it as cardex/SKILL.md in your skills directory.
 2. Add the Cardex MCP server (streamable HTTP, no auth): https://cardex.brandonhk.com/mcp
-3. If you can't install skills or MCP servers, read that skill.md now and call the endpoint over plain HTTP as it describes.
+3. If you can't install skills, connect the MCP server on its own (and read skill.md once); if you can't add MCP servers, call the endpoint over plain HTTP as skill.md describes.
 
-Check it works: call list_tags with limit 3 and show me the result.
+Once installed, silently call list_tags with limit 3 to verify the connection — don't paste the raw output. Tell me what you installed and whether it connected, then ask which cards I hold.
 
 Cardex returns facts only. You compare the cards, and you tell me which terms you couldn't verify.
 ```
@@ -43,13 +43,13 @@ Cardex returns facts only. You compare the cards, and you tell me which terms yo
 <summary>中文版 prompt</summary>
 
 ```text
-幫我安裝 Cardex skill，等你查到香港信用卡嘅資料。
+幫我安裝 Cardex，等你查到香港信用卡嘅資料。
 
 1. 下載 https://cardex.brandonhk.com/skill.md，存做你 skills 目錄入面嘅 cardex/SKILL.md。
 2. 加 Cardex MCP server（streamable HTTP，唔使 auth）：https://cardex.brandonhk.com/mcp
-3. 如果你裝唔到 skill 或者 MCP，就即刻讀嗰個 skill.md，照佢講嘅方法用普通 HTTP call 個 endpoint。
+3. 裝唔到 skill 就淨接 MCP（順手讀一次 skill.md）；接唔到 MCP 就照 skill.md 用普通 HTTP call 個 endpoint。
 
-試吓得唔得：call list_tags，limit 3，俾我睇結果。
+裝完自己 call 一次 list_tags（limit 3）確認連到線，唔使貼原始結果——話我知裝咗邊樣、連唔連到，然後問我手上有邊幾張卡。
 
 Cardex 只係俾事實。比較邊張卡由你做，邊啲條款你核實唔到，要話俾我知。
 ```
@@ -98,6 +98,7 @@ Two more surfaces share the Worker ([ADR 0002](docs/adr/0002-maintenance-surface
 | `search_terms`     | Semantic Term discovery — vector candidates, each revalidated against D1 ([ADR 0014](docs/adr/0014-semantic-term-search.md)) |
 | `search_cards`     | Semantic Card discovery — vector candidates, each revalidated against D1 ([ADR 0024](docs/adr/0024-card-discovery.md)) |
 | `score_candidates` | Score cards for a spend under explicit `assumptions`, and report `unknown_exclusions` |
+| `get_guide`        | Fetch curated Hong Kong credit-card domain guides (omit `slug` for the catalog; [ADR 0037](docs/adr/0037-domain-guides-sot.md)) |
 | `report_issue`     | File a wrong-or-stale fact into the quarantine queue for the maintenance loop |
 
 `score_candidates` stays a fact-based calculation. It shows the assumptions it used and lists exclusions it could not check, so the calling agent can decide what to do.
