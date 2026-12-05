@@ -49,6 +49,7 @@ Inputs are strict: an unrecognized argument key is a protocol `InvalidParams` er
 | `search_cards` | Primary discovery — a free-text description of what the card is for (`出糧`, `唱K`, "the red HSBC one") → candidate card ids; every hit is revalidated against D1 and carries `matched_evidence` | `query`, `issuer`, `tag_id`, `as_of`, `detail` (`cards` default / `candidates`), `min_similarity`, `limit` |
 | `list_tags` | You need the canonical spend tags | `limit` |
 | `score_candidates` | You want the rebate math for a spend under your own assumptions | `amount_hkd` **or** `amount` + `currency`, `tag_ids`, `card_ids`, `alias`, `merchant`, `merchant_outside_hk`, `assumptions`, `as_of`, `limit` |
+| `get_guide` | Domain mechanics — HK credit-card rules spanning issuers (CBF/DCC, settlement scopes, reward currencies, wallets). Omit `slug` for the catalog | `slug?` |
 | `report_issue` | The user (or you) believes a fact is wrong or stale | one of `card_id`/`rate_id`/`term_id`, `field`, `claimed_value`, `evidence_url`, `note` |
 
 Choose the entry point by what is unknown. `search_cards` is the primary discovery path for free-text card questions; the other tools are auxiliary routes into the same D1 facts.
@@ -109,6 +110,19 @@ A term stays in `unknown_exclusions` until you settle it. Quoting a number with 
 - **Issuer-only queries are ambiguous by nature.** If the query is an issuer name and hits land on a specific card, treat the hits as suggestions to confirm, not answers.
 - **Multiple hits are good news,** not noise — they expose the ambiguity. Offer them to the user rather than choosing one.
 - **`matches: []` means Cardex does not know the name.** Fall back to asking the user for a spend description or the card's full name; do not guess a tag.
+
+## Guides
+
+Curated Hong Kong credit-card domain mechanics live in `references/<slug>.md` (and via `get_guide` over MCP or `{BASE_URL}/guides/<slug>.md` over HTTP). Read a guide when you need market-wide mechanics — never treat a guide as card-specific D1 facts.
+
+| Slug | Covers |
+| --- | --- |
+| `annual-fees-waivers` | HK annual fee waiver practices (hotlines, CS, banking tiers, retention/cancellation) and the `card_fees.waiver_policy` vocabulary |
+| `issuer-conventions` | Structural issuer & network mechanics across cards (HSBC 最紅自主獎賞, DBS 一扣即享, Hang Seng +FUN, UnionPay Dual Currency vs Visa/MC/AE, principal vs supplementary) |
+| `posting-caps-windows` | Transaction vs posting dates, cap/threshold windows (`calendar_month`, `statement_cycle`, `promo_phase`), registration, FCFS quotas, clawbacks, and `exclusive_group` + `priority` stacking |
+| `reward-currencies` | HK reward currencies (RC, DBS$, +FUN, yuu, issuer points), miles ecosystems (Asia Miles, Avios, KrisFlyer), conversion friction, and setting `assumptions.hkd_per_point` |
+| `settlement-and-fx` | Local HKD vs overseas HKD (`hkd_outside_hk`, CBF) vs non-HKD settlement classes, DCC traps, and how to set `currency` + `merchant_outside_hk` |
+| `wallets-and-mcc` | Apple/Google Pay vs AlipayHK/WeChat Pay/PayMe, Octopus AAVS, e-banking bill pay, MCC pass-through vs exclusions, and resolving `unknown_exclusions` |
 
 ## Reporting a bad fact
 

@@ -9,6 +9,7 @@
     "`search_terms`": "hydrates vector-ranked candidates from D1 in rank order",
     "`search_cards`": "hydrates vector-nominated cards from D1 in rank order",
     "`score_candidates`": "calculates rebate as amount × value / 100",
+    "`get_guide`": "returns metadata plus frontmatter-stripped body for a known slug",
     "`report_issue`": "writes report_issue to the quarantined reports table",
     "`rebate_percent`": "calculates rebate as amount × value / 100",
     "`points` and `hkd_per_point` is set": "values points with hkd_per_point when supplied",

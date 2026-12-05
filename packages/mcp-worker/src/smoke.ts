@@ -1,5 +1,6 @@
 import { Client } from "@modelcontextprotocol/client";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { PUBLIC_TOOLS } from "./public-tools";
 
 // Post-deploy / scheduled smoke check against a deployed Worker (TESTING.md
 // tier "Smoke"). Hard checks gate; the search_* checks only warn because
@@ -42,17 +43,7 @@ const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\]|.*\.localhost)$/.test(
   new URL(BASE).hostname,
 );
 
-const EXPECTED_TOOLS = [
-  "get_card",
-  "get_term",
-  "list_tags",
-  "lookup_rates",
-  "report_issue",
-  "resolve_alias",
-  "score_candidates",
-  "search_cards",
-  "search_terms",
-];
+const EXPECTED_TOOLS = [...PUBLIC_TOOLS].sort();
 
 let failures = 0;
 const pass = (name: string, note = "") =>
@@ -83,11 +74,16 @@ if (home?.status === 200) pass("GET /");
 else fail("GET /", describe(home));
 
 // Auth surfaces fail closed. /maintainer rejects with 401 when
-// MAINTAINER_TOKEN is configured and 404 when it is not; either way the
-// MCP handler must not answer. /admin must not serve the portal: Access
-// redirects (3xx) or the Worker 401s (ADR 0008) — 200 means a hole.
+// MAINTAINER_TOKEN is configured, 404 when it is not, and 403 when
+// Cloudflare Access blocks the request at the edge (ADR 0035). Either
+// way the MCP handler must not answer. /admin must not serve the portal:
+// Access redirects (3xx) or the Worker 401s (ADR 0008) — 200 means a hole.
 const maintainer = await tryFetch("/maintainer");
-if (maintainer?.status === 401 || maintainer?.status === 404) {
+if (
+  maintainer?.status === 401 ||
+  maintainer?.status === 403 ||
+  maintainer?.status === 404
+) {
   pass("GET /maintainer unauthenticated", describe(maintainer));
 } else {
   fail("GET /maintainer unauthenticated", describe(maintainer));

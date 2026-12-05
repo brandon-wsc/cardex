@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { D1Migration } from "@cloudflare/vitest-plugin";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { buildMaintainerServer } from "./maintainer-server";
+import { PUBLIC_TOOLS } from "./public-tools";
 import { buildServer } from "./server";
 
 // Wire-level contract specs for PRD v0.4: every tool input schema is strict.
@@ -41,19 +42,7 @@ describe("public tool surface", () => {
     const { client, server } = await connect();
     try {
       const { tools } = await client.listTools();
-      expect(tools.map((t) => t.name).sort()).toEqual(
-        [
-          "get_card",
-          "get_term",
-          "list_tags",
-          "lookup_rates",
-          "report_issue",
-          "resolve_alias",
-          "score_candidates",
-          "search_cards",
-          "search_terms",
-        ].sort(),
-      );
+      expect(tools.map((t) => t.name).sort()).toEqual([...PUBLIC_TOOLS].sort());
     } finally {
       await client.close();
       await server.close();

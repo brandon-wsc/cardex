@@ -1,5 +1,5 @@
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
@@ -22,6 +22,18 @@ const maintainerSkill = readFileSync(
   new URL("../../skills/cardex-maintainer/SKILL.md", import.meta.url),
   "utf8",
 );
+const referencesDir = fileURLToPath(
+  new URL("../../skills/cardex/references", import.meta.url),
+);
+const guideFiles = Object.fromEntries(
+  readdirSync(referencesDir)
+    .filter((f) => f.endsWith(".md"))
+    .sort()
+    .map((f) => [
+      f.slice(0, -3),
+      readFileSync(`${referencesDir}/${f}`, "utf8"),
+    ]),
+);
 
 export default defineConfig({
   test: {
@@ -35,6 +47,13 @@ export default defineConfig({
     },
   },
   plugins: [
+    {
+      name: "md-as-text",
+      transform(code, id) {
+        if (!id.endsWith(".md")) return null;
+        return { code: `export default ${JSON.stringify(code)};`, map: null };
+      },
+    },
     cloudflareTest({
       wrangler: { configPath: "./wrangler.jsonc" },
       // Vectorize has no local simulator, so its wrangler binding would
@@ -48,6 +67,7 @@ export default defineConfig({
           SEED_SQL: seedSql,
           CARDEX_SKILL: cardexSkill,
           MAINTAINER_SKILL: maintainerSkill,
+          GUIDE_FILES: guideFiles,
         },
       },
     }),

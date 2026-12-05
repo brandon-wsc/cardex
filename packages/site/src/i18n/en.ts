@@ -1,12 +1,12 @@
 import type { UI } from "./zh-HK";
 
-const prompt = `Install the Cardex skill so you can look up Hong Kong credit-card facts.
+const prompt = `Install Cardex so you can look up Hong Kong credit-card facts.
 
 1. Download https://cardex.brandonhk.com/skill.md and save it as cardex/SKILL.md in your skills directory.
 2. Add the Cardex MCP server (streamable HTTP, no auth): https://cardex.brandonhk.com/mcp
-3. If you can't install skills or MCP servers, read that skill.md now and call the endpoint over plain HTTP as it describes.
+3. If you can't install skills, connect the MCP server on its own (and read skill.md once); if you can't add MCP servers, call the endpoint over plain HTTP as skill.md describes.
 
-Check it works: call list_tags with limit 3 and show me the result.
+Once installed, silently call list_tags with limit 3 to verify the connection — don't paste the raw output. Tell me what you installed and whether it connected, then ask which cards I hold.
 
 Cardex returns facts only. You compare the cards, and you tell me which terms you couldn't verify.`;
 
@@ -81,6 +81,7 @@ export const en: UI = {
     rows: [
       { topic: "Where numbers come from", plain: "Memory, or whatever comparison articles it finds", cardex: "Curated terms, each with a source link and a last-checked date" },
       { topic: "Fine print", plain: "Caps, registration and excluded spend often left out", cardex: "Listed one by one; anything unverified is flagged for you to check" },
+      { topic: "HK card rules", plain: "Cross-border HKD fees, DCC, e-wallets, and posting-date traps are often missed", cardex: "Built-in HK card guides covering FX/CBF, e-wallets, cap windows, reward currencies, issuer quirks, and fee waivers" },
       { topic: "Rankings", plain: "Many comparison articles are affiliate content", cardex: "Cardex doesn't rank. Your assistant compares for your spend" },
       { topic: "Local names", plain: "May not know what a cha chaan teng or UnionPay is", cardex: "Cha chaan teng, HSBC, UnionPay: say it the way you normally would" },
     ],
@@ -102,7 +103,7 @@ export const en: UI = {
       },
       {
         q: "Which AI assistants work with it?",
-        a: "Assistants that support skills or MCP can install it directly, such as Claude and Cursor. Any other assistant that can read a URL and send an HTTP request can follow the method described in the skill.",
+        a: "Installing both the skill and MCP works best (for example in Claude or Cursor). If your assistant doesn't support local skills, connecting the MCP URL on its own still works — including the built-in HK card guides. Assistants without MCP can follow the plain HTTP method in skill.md as long as they can read a URL and send HTTP requests.",
       },
       {
         q: "How is the data updated?",
@@ -120,11 +121,11 @@ export const en: UI = {
   },
   manual: {
     heading: "Set it up by hand",
-    sub: "For people who'd rather wire it up themselves. Same two pieces the prompt installs.",
-    skillTitle: "The skill",
-    skillBody: "Teaches your assistant what to check before it answers. Save as cardex/SKILL.md in its skills directory.",
+    sub: "Both together work best. MCP-only assistants can connect directly; assistants without MCP can follow the HTTP steps in skill.md.",
+    skillTitle: "The skill (recommended)",
+    skillBody: "Teaches your assistant what to check and which catches to flag. Save as cardex/SKILL.md in its skills directory.",
     mcpTitle: "The data connection (MCP)",
-    mcpBody: "Public, no key needed.",
+    mcpBody: "Public, no key needed. Works on its own for both card terms and the built-in HK card guides.",
   },
   footer: {
     note: "Card terms change often. Confirm with your issuer before a big spend. Cardex is not affiliated with any issuer; card names describe facts only.",
