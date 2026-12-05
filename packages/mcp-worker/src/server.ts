@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
 import type { Db } from "./db.js";
+import { getGuide } from "./guides.js";
 
 import {
   getCard,
@@ -329,6 +330,22 @@ export function buildServer(
   const server = new McpServer({ name: "cardex", version: "0.0.1" });
   trackServerTools(server, usage);
   registerReadTools(server, db, deps);
+
+  server.registerTool(
+    "get_guide",
+    {
+      description:
+        "Read curated Hong Kong credit-card domain guides (settlement scopes, CBF/DCC, reward currencies, wallets, and issuer mechanics). Omit slug to list available guides; pass slug for the full Markdown guide. Guides explain mechanics, not card-specific D1 figures.",
+      inputSchema: strictInput({
+        slug: z
+          .string()
+          .optional()
+          .describe("Guide slug; omit to list available guides"),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    ({ slug }) => payload(getGuide(slug)),
+  );
 
   server.registerTool(
     "report_issue",

@@ -44,6 +44,7 @@ describe("public tool surface", () => {
       expect(tools.map((t) => t.name).sort()).toEqual(
         [
           "get_card",
+          "get_guide",
           "get_term",
           "list_tags",
           "lookup_rates",

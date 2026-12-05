@@ -1,9 +1,14 @@
 import type { APIRoute } from "astro";
+import { guides } from "../data/guides";
 import { links, SITE } from "../data/links";
 import { t } from "../i18n";
 
 const faq = t("en")
   .faq.items.map((item) => `- **${item.q}** ${item.a}`)
+  .join("\n");
+
+const guidesList = guides
+  .map((g) => `- [${g.title}](${g.url}): ${g.summary}`)
   .join("\n");
 
 const body = `# Cardex
@@ -25,6 +30,12 @@ Status: v1.1.0 released. Most figures are cited — verified records link to the
 - Does not rank cards or recommend a best card.
 - Does not take card numbers, store which cards a user holds, or see transactions.
 - Does not scrape bank sites at request time; facts are curated and every change is human-approved against the issuer's page.
+
+## Guides
+
+Curated Hong Kong credit-card domain mechanics (same source as \`skills/cardex/references/\` and the \`get_guide\` MCP tool):
+
+${guidesList}
 
 ## FAQ
 
