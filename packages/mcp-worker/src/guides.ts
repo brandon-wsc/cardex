@@ -1,4 +1,9 @@
+import annualFeesWaivers from "../../../skills/cardex/references/annual-fees-waivers.md";
+import issuerConventions from "../../../skills/cardex/references/issuer-conventions.md";
+import postingCapsWindows from "../../../skills/cardex/references/posting-caps-windows.md";
+import rewardCurrencies from "../../../skills/cardex/references/reward-currencies.md";
 import settlementAndFx from "../../../skills/cardex/references/settlement-and-fx.md";
+import walletsAndMcc from "../../../skills/cardex/references/wallets-and-mcc.md";
 
 const GUIDE_BASE_URL = "https://cardex.brandonhk.com/guides";
 const GUIDE_NOTE =
@@ -24,7 +29,12 @@ export type GetGuideResult =
   | { ok: false; error: "not_found"; valid_slugs: string[] };
 
 const RAW_GUIDES: Record<string, string> = {
+  "annual-fees-waivers": annualFeesWaivers,
+  "issuer-conventions": issuerConventions,
+  "posting-caps-windows": postingCapsWindows,
+  "reward-currencies": rewardCurrencies,
   "settlement-and-fx": settlementAndFx,
+  "wallets-and-mcc": walletsAndMcc,
 };
 
 function parseInlineList(value: string): string[] {

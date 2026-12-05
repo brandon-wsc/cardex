@@ -117,7 +117,12 @@ Curated Hong Kong credit-card domain mechanics live in `references/<slug>.md` (a
 
 | Slug | Covers |
 | --- | --- |
+| `annual-fees-waivers` | HK annual fee waiver practices (hotlines, CS, banking tiers, retention/cancellation) and the `card_fees.waiver_policy` vocabulary |
+| `issuer-conventions` | Structural issuer & network mechanics across cards (HSBC 最紅自主獎賞, DBS 一扣即享, Hang Seng +FUN, UnionPay Dual Currency vs Visa/MC/AE, principal vs supplementary) |
+| `posting-caps-windows` | Transaction vs posting dates, cap/threshold windows (`calendar_month`, `statement_cycle`, `promo_phase`), registration, FCFS quotas, clawbacks, and `exclusive_group` + `priority` stacking |
+| `reward-currencies` | HK reward currencies (RC, DBS$, +FUN, yuu, issuer points), miles ecosystems (Asia Miles, Avios, KrisFlyer), conversion friction, and setting `assumptions.hkd_per_point` |
 | `settlement-and-fx` | Local HKD vs overseas HKD (`hkd_outside_hk`, CBF) vs non-HKD settlement classes, DCC traps, and how to set `currency` + `merchant_outside_hk` |
+| `wallets-and-mcc` | Apple/Google Pay vs AlipayHK/WeChat Pay/PayMe, Octopus AAVS, e-banking bill pay, MCC pass-through vs exclusions, and resolving `unknown_exclusions` |
 
 ## Reporting a bad fact
 
