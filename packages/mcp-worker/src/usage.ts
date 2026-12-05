@@ -242,6 +242,7 @@ const ARG_KEYS = new Set([
   "proposed_by",
   "query",
   "rate_id",
+  "slug",
   "summary",
   "tag_id",
   "tag_ids",
@@ -268,6 +269,7 @@ const RESULT_LISTS: Record<string, string> = {
 };
 const SINGLETON_RESULTS = new Set([
   "get_card",
+  "get_guide",
   "get_term",
   "report_issue",
   "propose_change",
@@ -297,15 +299,18 @@ function structuredContent(result: unknown): Record<string, unknown> | null {
     : null;
 }
 
-const resultListKey = (
+function resultListKey(
   name: string,
   content: Record<string, unknown>,
-): string | undefined =>
-  name === "search_terms"
-    ? content.detail === "candidates"
-      ? "candidates"
-      : "records"
-    : RESULT_LISTS[name];
+): string | undefined {
+  if (name === "search_terms") {
+    return content.detail === "candidates" ? "candidates" : "records";
+  }
+  if (name === "get_guide" && Array.isArray(content.guides)) {
+    return "guides";
+  }
+  return RESULT_LISTS[name];
+}
 
 function resultCount(name: string, result: unknown): number {
   const content = structuredContent(result);

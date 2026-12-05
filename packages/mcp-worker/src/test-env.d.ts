@@ -7,5 +7,6 @@ declare namespace Cloudflare {
     SEED_SQL: string;
     CARDEX_SKILL: string;
     MAINTAINER_SKILL: string;
+    GUIDE_FILES: Record<string, string>;
   }
 }

@@ -71,3 +71,7 @@ _Avoid_: Promo period, validity (those sound like properties of an offer; the wi
 **Clause family**:
 A set of terms on different cards that instantiate the same clause concept — near-identical wording *plus* identical structured facts (kind, amounts, period, scope, and the numbers in the text). Different amounts mean different facts and never group. `search_terms` returns one representative per family and lists the remaining members as `sibling_term_ids`; grouping ranks the result list, it never removes a term.
 _Avoid_: Duplicate, cluster, collapse
+
+**Guide**:
+A curated domain-knowledge document explaining a Hong Kong credit-card mechanic — such as settlement scopes, reward currencies, or payment-rail rules — with English and Hong Kong Chinese terminology. Guides cover structural mechanics, never volatile card-specific rates, caps, or dates.
+_Avoid_: Wiki, article, doc, playbook

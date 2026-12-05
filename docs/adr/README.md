@@ -40,6 +40,7 @@ Product and architecture decisions. STATUS may point here; **ADRs are the record
 | [0034](./0034-business-date-checks.md) | Business-date shape is a schema CHECK | Accepted — supersedes the 0029 date residual |
 | [0035](./0035-maintainer-service-token.md) | Maintainer endpoint gated by Cloudflare Access Service Token | Accepted — extends 0002 |
 | [0036](./0036-admin-totp-session.md) | Admin TOTP second factor and HMAC session cookie | Accepted — extends 0002, 0008 |
+| [0037](./0037-domain-guides-sot.md) | Domain guides single source of truth across Skill, HTTP, and MCP | Accepted — extends 0001, 0003, 0004 |
 
 ## Format
 
