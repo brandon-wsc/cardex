@@ -20,7 +20,7 @@ Cardex models the three classes issuers distinguish:
 | `hkd_outside_hk` | Billed in HKD by a merchant registered or acquiring outside Hong Kong | Cross-border HKD / 海外商戶港幣簽賬 / 跨境港幣交易 | `currency: "HKD"`, `merchant_outside_hk: true` |
 | `non_hkd` | Billed in any foreign currency (JPY, USD, EUR, GBP, etc.) | Foreign currency spend / 外幣簽賬 | `currency: "<ISO-4217>"` (e.g. `"JPY"`) |
 
-`amount_hkd` only gives the converted HKD figure — it does **not** assert billing currency. Always pass `currency` when known, and pass `merchant_outside_hk` whenever an HKD bill may land at an overseas merchant. Leaving either unset keeps `settlement` and `fx_fee` terms in `unknown_exclusions`.
+`amount_hkd` only gives the converted HKD figure — it does **not** assert billing currency. Always pass `currency` when known, and pass `merchant_outside_hk` whenever an HKD bill may land at an overseas merchant. Omitting `currency` keeps both `settlement` and `fx_fee` terms in `unknown_exclusions`; passing `currency: "HKD"` without `merchant_outside_hk` still deterministically fails `non_hkd` `settlement` terms (`settlement_unmet`) and clears default (`non_hkd`) `fx_fee` terms, leaving only `local_hkd` / `hkd_outside_hk` terms in `unknown_exclusions`.
 
 ## Cross-Border Fee (CBF / 跨境港幣交易費)
 
@@ -38,13 +38,13 @@ A `non_hkd` bill usually incurs an issuer foreign-currency conversion fee (commo
 
 At overseas physical terminals or foreign websites, merchants may offer to bill in HKD instead of local currency. This is **DCC**:
 
-1. The merchant's acquirer sets an unfavourable exchange-rate markup (often 3–5%+).
+1. The merchant's acquirer sets an unfavourable exchange-rate markup (HKMA has noted typical markups around 1.5%–4%, and 5% or more on less-common currencies).
 2. Because the bill lands as `hkd_outside_hk`, it can **still** trigger CBF and **disqualify** `non_hkd` overseas bonus rates.
 3. Unless the user explicitly confirmed they chose HKD billing, assume overseas travel spend settles in local foreign currency (`non_hkd`) and warn against DCC when relevant.
 
 ## Caller checklist
 
 1. Ask or infer both **billing currency** and **whether the merchant is registered outside Hong Kong**.
-2. Pass `currency` (and `merchant_outside_hk` for HKD spends) into `score_candidates`.
+2. Pass `currency` into `score_candidates` — paired with `amount` + `assumptions.hkd_per_foreign_unit` for non-HKD spends, and `merchant_outside_hk` for HKD spends.
 3. Inspect `failed_terms` (`settlement_unmet`) before quoting any foreign-currency bonus rate.
 4. Read `get_term` on every `fx_fee` entry in `unknown_exclusions` and net the fee from the gross rebate.
