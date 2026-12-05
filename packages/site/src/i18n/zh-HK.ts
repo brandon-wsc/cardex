@@ -1,10 +1,10 @@
-const prompt = `幫我安裝 Cardex skill，等你查到香港信用卡嘅資料。
+const prompt = `幫我安裝 Cardex，等你查到香港信用卡嘅資料。
 
 1. 下載 https://cardex.brandonhk.com/skill.md，存做你 skills 目錄入面嘅 cardex/SKILL.md。
 2. 加 Cardex MCP server（streamable HTTP，唔使 auth）：https://cardex.brandonhk.com/mcp
-3. 如果你裝唔到 skill 或者 MCP，就即刻讀嗰個 skill.md，照佢講嘅方法用普通 HTTP call 個 endpoint。
+3. 裝唔到 skill 就淨接 MCP（順手讀一次 skill.md）；接唔到 MCP 就照 skill.md 用普通 HTTP call 個 endpoint。
 
-試吓得唔得：call list_tags，limit 3，俾我睇結果。
+裝完自己 call 一次 list_tags（limit 3）確認連到線，唔使貼原始結果——話我知裝咗邊樣、連唔連到，然後問我手上有邊幾張卡。
 
 Cardex 只係俾事實。比較邊張卡由你做，邊啲條款你核實唔到，要話俾我知。`;
 
@@ -79,6 +79,7 @@ export const zhHK = {
     rows: [
       { topic: "數字從邊度嚟", plain: "靠記憶估，或者讀網上比較文", cardex: "查整理好嘅條款，每個數都有來源連結同核實日期" },
       { topic: "細則", plain: "上限、登記、唔計嘅簽賬好多時冇講", cardex: "逐條列出；查唔到嘅，講明要你確認" },
+      { topic: "香港玩法", plain: "海外港幣手續費、DCC、電子錢包計唔計、入賬日成日漏講", cardex: "內置香港信用卡指南——外幣費、電子錢包、入賬同上限、積分、銀行慣例、年費豁免都查到" },
       { topic: "排名", plain: "網上比較文好多係聯盟推廣，排名未必中立", cardex: "Cardex 唔排名，由你嘅 AI 助手按你嘅消費比較" },
       { topic: "廣東話", plain: "「茶餐廳」「銀聯」未必知你講咩", cardex: "茶餐廳、匯豐、銀聯，你平時點講就點講" },
     ],
@@ -100,7 +101,7 @@ export const zhHK = {
       },
       {
         q: "邊啲 AI 助手用得？",
-        a: "支援 skill 或者 MCP 嘅助手可以直接裝，例如 Claude、Cursor。其他助手只要識讀網址同發 HTTP request，都可以照 skill 入面寫嘅方法用。",
+        a: "最建議同時裝 skill 同 MCP（例如 Claude、Cursor）。如果助手唔支援本地 skill，淨接 MCP 網址一樣用得，連內置嘅香港信用卡指南都查到；連 MCP 都冇嘅助手，只要識讀網址同發 HTTP request，都可以照 skill.md 入面嘅方法用。",
       },
       {
         q: "資料點樣更新？",
@@ -118,11 +119,11 @@ export const zhHK = {
   },
   manual: {
     heading: "手動設定",
-    sub: "鍾意自己喐手嘅話，就喺 prompt 幫你裝嘅兩樣嘢。",
-    skillTitle: "Skill",
-    skillBody: "教你嘅 AI 助手答之前要查咩。存做佢 skills 目錄入面嘅 cardex/SKILL.md。",
+    sub: "兩樣都裝最好；淨係用到 MCP 都可以直接連，冇 MCP 先照 skill.md 行 HTTP。",
+    skillTitle: "Skill（建議加裝）",
+    skillBody: "教你嘅 AI 助手答之前要查咩、點避伏。存做 skills 目錄入面嘅 cardex/SKILL.md。",
     mcpTitle: "資料連線（MCP）",
-    mcpBody: "公開，唔使 key。",
+    mcpBody: "公開，唔使 key。淨接呢條網址都查到條款同內置嘅香港信用卡指南。",
   },
   footer: {
     note: "信用卡條款成日變，大額消費前記得同發卡行確認。Cardex 同任何發卡行都冇關係，卡名只係用嚟描述事實。",
