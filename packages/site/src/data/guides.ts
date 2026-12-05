@@ -23,7 +23,7 @@ function parseMeta(raw: string): { title: string; summary: string } {
     const idx = line.indexOf(":");
     if (idx <= 0) continue;
     const key = line.slice(0, idx).trim();
-    const val = line.slice(idx + 1).trim();
+    const val = line.slice(idx + 1).trim().replace(/^["']|["']$/g, "");
     if (key === "title") title = val;
     if (key === "summary") summary = val;
   }

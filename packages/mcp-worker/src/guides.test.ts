@@ -112,6 +112,11 @@ describe("get_guide (ADR 0037)", () => {
     expect(bundledSlugs).toEqual(diskSlugs);
 
     for (const meta of bundled) {
+      const frontmatter = env.GUIDE_FILES[meta.slug].match(
+        /^---\n([\s\S]*?)\n---/,
+      )?.[1];
+      expect(frontmatter, `missing frontmatter in ${meta.slug}`).toBeTruthy();
+      expect(frontmatter).not.toMatch(/^slug:/m);
       expect(meta.title.length).toBeGreaterThan(0);
       expect(meta.summary.length).toBeGreaterThan(0);
       expect(meta.keywords.length).toBeGreaterThan(0);
