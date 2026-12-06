@@ -1,65 +1,65 @@
 {
-  "glyphs": " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~·—“”…←→↗−─、。「」一上下中主之事交亦人今仔他以件任伏估似住何作你佢使來例供係信俾個值做優先免入內兩八公其具冇冊再出分列到則前加助動包匯南卡即原去友取句只可合同名吓告呢咁咗咩咪唔商問啲單喺嘅嚟回地址埋增外多大天好如始子字存安完定容實審寫將對就屬工己已常幣幫平年幾度廣廳建張待後得從必惠想慣憶應成我或截戶手打批抄拜指按授排接推描提援搬搵據支收改教整數文料新方日明易時晚普更最會月有朋期未本東果查核案條楚標樣權次款段每比法海消淨清港源準漏為然照煩爆爬率玩現理用由登發白盟目直真睇知碌確示禮積穩立站等答範簽紀細終結經網線繁續置者聊聯肆能自至茶落號行裝製複要見解言計記設註話認語請講識譚議讀變豁豐費貼資賬賺贈贊跳較載返述逐通連過達選避邊部都銀錄錢錯開間關附限陣隸電靠面頁項順預題額食飯餐香體點（），：；？",
+  "glyphs": " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~°·×–—“”…←→↗−─、。「」一上下不世中主久之事亞交亦享人今仔他付以件任伏估似住何作你佢使來例供係保信俾個值做優先兌免入內兩八公其具冇冊再出分列別到則前剪加助動務包匯南卡即原去及友取受口句只可合同名吓告呢味咁咗咩咪唔售商問啲單喺嘅嚟回地址埋境增外多大天好如始子字存學安完定客家容實審寫寶將對就居展屬工己已常幣幫平年幾度廣廳建張待後得從微必恒息惠想意態慣憶應成我或截戶手打扣批技抄拜指按授排接推描提換援搬搵據支收改教整數文料新方旗日明易星時晚普曆更最會月有朋服期未本東果查核格案條楚標樣機權次款段每比水永法注洲流海消淨清渣港源準滋滙漏為然煤照煩熱爆爬物特獎率玩現理生用由申界登發白盟目直真睇知硬碌確碼示禮稅積穩立站等答範簽紀紅細終結絡經網線繁繳續置者聊聯肆能自至與花茶萬落號行裝製複要見解言計記設註詢話認語請講識譚議讀變豁豐財貨費貼資賞賬賺購贈贊跨跳較載轉返述逐通連週過達選避邊部都里金銀錄錢錯開間關附限陣階險隸雙零電靠面音頁項順預題額類食飯餐香體點（），：；？",
   "fonts": [
     {
       "family": "IBM Plex Sans",
       "weight": 400,
       "file": "ibm-plex-sans-400.woff2",
-      "bytes": 11600
+      "bytes": 11700
     },
     {
       "family": "IBM Plex Sans",
       "weight": 600,
       "file": "ibm-plex-sans-600.woff2",
-      "bytes": 13016
+      "bytes": 13100
     },
     {
       "family": "IBM Plex Mono",
       "weight": 400,
       "file": "ibm-plex-mono-400.woff2",
-      "bytes": 6160
+      "bytes": 6272
     },
     {
       "family": "IBM Plex Mono",
       "weight": 500,
       "file": "ibm-plex-mono-500.woff2",
-      "bytes": 6164
+      "bytes": 6156
     },
     {
       "family": "IBM Plex Mono",
       "weight": 600,
       "file": "ibm-plex-mono-600.woff2",
-      "bytes": 6092
+      "bytes": 6172
     },
     {
       "family": "Newsreader",
       "weight": 400,
       "file": "newsreader-400.woff2",
-      "bytes": 14156
+      "bytes": 14372
     },
     {
       "family": "Newsreader",
       "weight": 600,
       "file": "newsreader-600.woff2",
-      "bytes": 15472
+      "bytes": 15492
     },
     {
       "family": "Noto Sans HK",
       "weight": 400,
       "file": "noto-sans-hk-400.woff2",
-      "bytes": 67200
+      "bytes": 81116
     },
     {
       "family": "Noto Sans HK",
       "weight": 600,
       "file": "noto-sans-hk-600.woff2",
-      "bytes": 68024
+      "bytes": 81944
     },
     {
       "family": "Noto Serif HK",
       "weight": 600,
       "file": "noto-serif-hk-600.woff2",
-      "bytes": 89192
+      "bytes": 107584
     }
   ]
 }
