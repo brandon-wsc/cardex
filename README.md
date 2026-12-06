@@ -4,7 +4,7 @@
 
 Under the hood Cardex is a pair: an **Agent Skill** ([`skills/cardex`](skills/cardex/SKILL.md)) that teaches the assistant what to check, and a public **remote MCP** endpoint that returns structured, sourced facts. The assistant does the comparing; Cardex never names a best card and never sees your cards.
 
-> **Status:** v1.1.0, live at [cardex.brandonhk.com](https://cardex.brandonhk.com). Facts are cited — ~15 of the most-held HK cards carry a real `source_url` and `last_verified_at`; anything still unverified is flagged `illustrative`.
+> **Status:** v1.2.0, live at [cardex.brandonhk.com](https://cardex.brandonhk.com). Facts are cited — ~15 of the most-held HK cards carry a real `source_url` and `last_verified_at`; anything still unverified is flagged `illustrative`.
 
 ## Review it in 10 minutes
 
