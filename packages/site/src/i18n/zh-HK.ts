@@ -86,6 +86,12 @@ export const zhHK = {
       { topic: "廣東話", plain: "「茶餐廳」「銀聯」未必知你講咩", cardex: "茶餐廳、匯豐、銀聯，你平時點講就點講" },
     ],
   },
+  coverage: {
+    heading: "而家覆蓋邊啲卡？",
+    sub: "{date} 快照入面嘅發卡行、卡同簽賬分類。資料經人手審批先會更新——呢度講嘅係覆蓋範圍，唔係推薦邊張卡。",
+    issuersLabel: "發卡行同卡",
+    tagsLabel: "簽賬分類",
+  },
   faq: {
     heading: "常見問題",
     items: [
