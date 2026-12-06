@@ -1,5 +1,5 @@
 export const SITE = "https://cardex.brandonhk.com";
-export const VERSION = "1.2.0";
+export const VERSION = "1.3.0";
 
 export const links = {
   github: "https://github.com/brandon-wsc/cardex",

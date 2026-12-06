@@ -1,7 +1,7 @@
 # Cardex — Project status
 
-> **Last updated:** 2026-12-06
-> **Overall:** v1.2.0 released. Live at `cardex.brandonhk.com` over a cited-seeded prod D1; `wrangler dev` serves the same stack locally.
+> **Last updated:** 2026-12-07
+> **Overall:** v1.3.0 released. Live at `cardex.brandonhk.com` over a cited-seeded prod D1; `wrangler dev` serves the same stack locally.
 
 This file is what exists in the tree today. Architecture and phases live in [ROADMAP](./ROADMAP.md).
 

@@ -54,7 +54,7 @@ describe("public tool surface", () => {
     try {
       expect(client.getServerVersion()).toEqual({
         name: "cardex",
-        version: "1.2.0",
+        version: "1.3.0",
       });
       const instructions = client.getInstructions() ?? "";
       expect(instructions).toContain("facts only");

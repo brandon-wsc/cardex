@@ -27,4 +27,5 @@ Cardex already ships static Astro pages (`/` and `/en`), `/llms.txt`, `/skill.md
 
 - Adding or editing a guide in `skills/cardex/references/` automatically updates `/guides`, `/guides/<slug>`, `/guides/<slug>.md`, `/llms.txt`, `/llms-full.txt`, and `sitemap.xml` on the next site build (regenerate font subsets if new CJK glyphs are introduced).
 - Tool lists in `/llms.txt` and `/.well-known/mcp/server-card.json` are derived from `skills/cardex/SKILL.md`, which `skills-docs.test.ts` already drift-tests against the Worker.
+- The `initialize` handshake version is release posture too: a release bump moves `SERVER_VERSION` with the public site `VERSION`, and `server.test.ts` pins the advertised value.
 - Hard Boundary 1 (facts only, no ranking) and Hard Boundary 3 (no personal data, no site tracking) remain unchanged.
