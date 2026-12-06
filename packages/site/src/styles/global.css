@@ -195,7 +195,6 @@ footer .wrap { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 
 .foot-links a { white-space: nowrap; }
 .foot-nav { display: flex; flex-wrap: wrap; gap: var(--space-md); justify-content: flex-end; }
 
-/* ── Guides ───────────────────────────────────────────── */
 .eyebrow { margin: 0 0 var(--space-sm); font: 500 var(--text-xs)/1.4 var(--font-mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--color-muted); }
 .eyebrow a { text-decoration: none; color: var(--color-muted); }
 .eyebrow a:hover { color: var(--color-ink); text-decoration: underline; }
