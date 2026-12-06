@@ -28,7 +28,8 @@ const ROOT = new URL("..", import.meta.url).pathname;
 const MODEL = process.env.SWEEP_MODEL ?? "deepseek/deepseek-v4.1-flash";
 const API_KEY = process.env.SWEEP_API_KEY ?? process.env.OPENROUTER_API_KEY;
 const MAX_ISSUES = Number(process.env.SWEEP_MAX_ISSUES ?? 5);
-const MIN_CONFIDENCE = Number(process.env.SWEEP_MIN_CONFIDENCE ?? 0.5);
+const envConfidence = Number(process.env.SWEEP_MIN_CONFIDENCE ?? 0.5);
+const MIN_CONFIDENCE = Number.isNaN(envConfidence) ? 0.5 : envConfidence;
 const DRY = !!process.env.SWEEP_DRY;
 const LABEL = "auto-sweep";
 const FULL_RUN = !process.env.SWEEP_FILES;
@@ -175,11 +176,8 @@ export function isExempted(source, rule, line) {
   if (!Number.isInteger(line) || line < 1) return false;
   const lines = source.split("\n");
   const idx = Math.min(line - 1, lines.length - 1);
-  const floor = Math.max(0, idx - 12);
   const auditTargets = AUDIT_ALLOW_MAP[rule];
-  for (let i = idx; i >= floor; i--) {
-    const text = lines[i];
-    if (i < idx && /^\s*$/.test(text)) break;
+  const matches = (text) => {
     for (const m of text.matchAll(SWEEP_ALLOW_RE)) {
       if (m[1] === "*" || m[1] === rule) return true;
     }
@@ -188,6 +186,18 @@ export function isExempted(source, rule, line) {
         if (auditTargets.has(m[1])) return true;
       }
     }
+    return false;
+  };
+  // Markers attach to a chained statement, not a line — the model may
+  // report any line of the chain, so scan the contiguous non-blank block
+  // in both directions, bounded to 12 lines each way.
+  for (let i = idx; i >= Math.max(0, idx - 12); i--) {
+    if (i < idx && /^\s*$/.test(lines[i])) break;
+    if (matches(lines[i])) return true;
+  }
+  for (let i = idx + 1; i <= Math.min(lines.length - 1, idx + 12); i++) {
+    if (/^\s*$/.test(lines[i])) break;
+    if (matches(lines[i])) return true;
   }
   return false;
 }
@@ -199,7 +209,8 @@ export function filterFindings(items, minConfidence = MIN_CONFIDENCE) {
     if (item.source && isExempted(item.source, item.f.rule, item.f.line)) {
       skipped.push({ ...item, reason: "exempted" });
     } else if (
-      typeof item.f.confidence === "number" &&
+      typeof item.f.confidence !== "number" ||
+      Number.isNaN(item.f.confidence) ||
       item.f.confidence < minConfidence
     ) {
       skipped.push({ ...item, reason: `confidence<${minConfidence}` });

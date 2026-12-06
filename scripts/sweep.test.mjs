@@ -37,6 +37,7 @@ test("isExempted honors inline audit-allow and sweep-allow markers without cross
   assert.equal(isExempted(source, "ERR-GUARD", 5), false);
   assert.equal(isExempted(source, "ERR-SWALLOW", 10), false);
   assert.equal(isExempted(source, "AUTH-OPEN", 14), true);
+  assert.equal(isExempted(source, "ERR-SWALLOW", 2), true);
 });
 
 test("filterFindings drops low-confidence and exempted findings", () => {
@@ -45,6 +46,7 @@ test("filterFindings drops low-confidence and exempted findings", () => {
     { file: "a.ts", fp: "111111111111", source, f: { rule: "ERR-SWALLOW", line: 2, confidence: 0.9 } },
     { file: "b.ts", fp: "222222222222", source: "x()", f: { rule: "ERR-SWALLOW", line: 1, confidence: 0.3 } },
     { file: "c.ts", fp: "333333333333", source: "x()", f: { rule: "AUTH-OPEN", line: 1, confidence: 0.6 } },
+    { file: "d.ts", fp: "444444444444", source: "x()", f: { rule: "AUTH-OPEN", line: 1 } },
   ];
   const { kept, skipped } = filterFindings(items, 0.5);
   assert.deepEqual(kept.map((x) => x.fp), ["333333333333"]);
@@ -53,6 +55,7 @@ test("filterFindings drops low-confidence and exempted findings", () => {
     [
       ["111111111111", "exempted"],
       ["222222222222", "confidence<0.5"],
+      ["444444444444", "confidence<0.5"],
     ],
   );
 });
