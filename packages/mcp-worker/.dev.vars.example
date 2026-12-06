@@ -31,6 +31,7 @@ DEV_ADMIN_EMAIL=owner@example.com
 # maintainer-audience Cf-Access-Jwt-Assertion verifies against
 # ACCESS_MAINTAINER_AUD (ADR 0035, ADR 0039). Set with
 # `wrangler secret put ACCESS_MAINTAINER_AUD`.
+# ACCESS_MAINTAINER_AUD=64hexaudtag
 
 # The header/DEV_ADMIN_EMAIL fallback already fires on localhost requests
 # (wrangler dev). Escape hatch for non-localhost dev setups (e.g. LAN or a
