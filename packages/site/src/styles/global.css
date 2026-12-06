@@ -182,6 +182,15 @@ section.band { border-top: var(--rule-hair) solid var(--color-rule); padding: va
 .faq summary:hover { color: var(--color-ink-2); }
 .faq details p { margin: 0 0 var(--space-lg); color: var(--color-ink-2); max-width: var(--measure); }
 
+.coverage { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: var(--space-2xl); }
+.coverage h3 { font-family: var(--font-body); font-size: var(--text-base); font-weight: 600; margin-bottom: var(--space-md); }
+.cov-cards { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-sm); }
+.cov-cards li { display: grid; grid-template-columns: minmax(0, 8.5rem) minmax(0, 1fr); gap: var(--space-md); align-items: baseline; font-size: var(--text-sm); }
+.cov-cards b { font-family: var(--font-display); font-weight: 600; }
+.cov-cards span { color: var(--color-ink-2); }
+.cov-tags { display: flex; flex-wrap: wrap; gap: var(--space-2xs); align-content: start; }
+.cov-tags span { font: 400 var(--text-xs)/1.3 var(--font-mono); color: var(--color-muted); background: var(--color-paper-2); padding: 0.15rem 0.45rem; border-radius: var(--radius-sm); }
+
 .manual { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-2xl); }
 .manual h3 { font-family: var(--font-body); font-size: var(--text-base); font-weight: 600; margin-bottom: var(--space-xs); }
 .manual p { margin: 0 0 var(--space-md); color: var(--color-ink-2); font-size: var(--text-sm); }
@@ -239,7 +248,7 @@ footer .wrap { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 
 
 /* ── Responsive ───────────────────────────────────────── */
 @media (max-width: 880px) {
-  .hero .wrap, .manual, footer .wrap { grid-template-columns: minmax(0, 1fr); }
+  .hero .wrap, .manual, .coverage, footer .wrap { grid-template-columns: minmax(0, 1fr); }
   .hero { padding-top: var(--space-2xl); }
   .hero .wrap { gap: var(--space-2xl); }
   .steps, .pain, .guide-list, .guide-more ul { grid-template-columns: minmax(0, 1fr); }
@@ -262,6 +271,7 @@ footer .wrap { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 
   .compare td { padding: var(--space-2xs) 0; border: 0; width: auto !important; }
   .compare td.plain::before, .compare td.cardex::before { content: attr(data-label) " · "; font: 500 var(--text-xs)/1 var(--font-mono); text-transform: uppercase; letter-spacing: 0.06em; }
   .compare td.cardex::before { color: var(--color-accent); }
+  .cov-cards li { grid-template-columns: minmax(0, 1fr); gap: var(--space-2xs); }
 }
 /* ── Motion ─────────────────────────────────────────── */
 @keyframes rise-in {

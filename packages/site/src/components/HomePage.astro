@@ -1,4 +1,5 @@
 ---
+import { catalog } from "../data/catalog";
 import { demoScore, unknownKey } from "../data/demo";
 import { homeJsonLd } from "../data/jsonld";
 import { links, mcpConfig } from "../data/links";
@@ -27,6 +28,10 @@ const checks = candidates.flatMap((c) =>
     (unknownText[unknownKey(entry)] ?? entry).replace("{card}", cardNames[c.card_id] ?? c.card_name),
   ),
 );
+const cardsByIssuer = catalog.issuers.map((issuer) => ({
+  issuer,
+  cards: catalog.cards.filter((c) => c.issuer === issuer),
+}));
 ---
 
 <Base locale={locale} jsonLd={homeJsonLd(locale)}>
@@ -141,6 +146,36 @@ const checks = candidates.flatMap((c) =>
             }
           </tbody>
         </table>
+      </div>
+    </section>
+
+    <section class="band" id="coverage">
+      <div class="wrap">
+        <div class="band-head">
+          <h2>{ui.coverage.heading}</h2>
+          <p>{ui.coverage.sub.replace("{date}", String(catalog.seedAsOf))}</p>
+        </div>
+        <div class="coverage">
+          <div>
+            <h3>{ui.coverage.issuersLabel}</h3>
+            <ul class="cov-cards">
+              {
+                cardsByIssuer.map((row) => (
+                  <li>
+                    <b>{row.issuer}</b>
+                    <span>{row.cards.map((c) => c.name).join(" · ")}</span>
+                  </li>
+                ))
+              }
+            </ul>
+          </div>
+          <div>
+            <h3>{ui.coverage.tagsLabel}</h3>
+            <div class="cov-tags">
+              {catalog.tags.map((tag) => <span>{tag.label}</span>)}
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 

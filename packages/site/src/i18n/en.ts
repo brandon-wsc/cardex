@@ -88,6 +88,12 @@ export const en: UI = {
       { topic: "Local names", plain: "May not know what a cha chaan teng or UnionPay is", cardex: "Cha chaan teng, HSBC, UnionPay: say it the way you normally would" },
     ],
   },
+  coverage: {
+    heading: "What does Cardex cover?",
+    sub: "The issuers, cards and spend tags in the {date} snapshot. Data updates only through human review — this is coverage, not a recommendation.",
+    issuersLabel: "Issuers and cards",
+    tagsLabel: "Spend tags",
+  },
   faq: {
     heading: "FAQ",
     items: [
