@@ -27,6 +27,21 @@ beforeEach(async () => {
   await env.DB.batch(statements.map((sql) => env.DB.prepare(sql)));
 });
 
+async function seedPendingProposal(
+  db: typeof env.DB,
+  id: string,
+  patches: unknown[],
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO proposals (id, proposed_by, summary, evidence_url, ` +
+        `patches, status, created_at) VALUES (?, 'm', 's', ` +
+        `'https://e/x', ?, 'pending', ?)`,
+    )
+    .bind(id, JSON.stringify(patches), new Date().toISOString())
+    .run();
+}
+
 describe("validatePatch", () => {
   it("accepts a well-formed update on a facts table", async () => {
     expect(
@@ -59,6 +74,7 @@ describe("validatePatch", () => {
     for (const [fee_hkd, waiver_policy] of [
       [0, "on_request" as const],
       [800, "not_applicable" as const],
+      [null, "not_applicable" as const],
       [-5, "unknown" as const],
     ]) {
       const errors = await validatePatch(env.DB, {
@@ -89,6 +105,203 @@ describe("validatePatch", () => {
     expect(errors).toContain(
       "card_fees row violates fee_hkd/waiver_policy pairing",
     );
+  });
+
+  it("rejects a card_fees update targeting a nonexistent row", async () => {
+    const errors = await validatePatch(env.DB, {
+      op: "update",
+      table: "card_fees",
+      id: "fee_does_not_exist",
+      set: { fee_hkd: 500 },
+    });
+    expect(errors).toContain("card_fees row 'fee_does_not_exist' not found");
+  });
+
+  it("validates a card_fees update against an insert earlier in the same proposal", async () => {
+    const bad = await proposeChange(env.DB, {
+      summary: "insert fee then break pairing in same proposal",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "insert",
+          table: "card_fees",
+          id: "fee_staged_bad",
+          set: {
+            card_id: "card_hsbc_red",
+            kind: "annual",
+            fee_hkd: 0,
+            waiver_policy: "not_applicable",
+            text: "No annual fee.",
+          },
+        },
+        {
+          op: "update",
+          table: "card_fees",
+          id: "fee_staged_bad",
+          set: { fee_hkd: 1200 },
+        },
+      ],
+    });
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) {
+      expect(bad.error).toBe("invalid_patch");
+      expect(bad.detail).toContain(
+        "card_fees row violates fee_hkd/waiver_policy pairing",
+      );
+    }
+
+    const good = await proposeChange(env.DB, {
+      summary: "insert fee then update paired fields in same proposal",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "insert",
+          table: "card_fees",
+          id: "fee_staged_good",
+          set: {
+            card_id: "card_hsbc_red",
+            kind: "annual",
+            fee_hkd: 0,
+            waiver_policy: "not_applicable",
+            text: "No annual fee.",
+          },
+        },
+        {
+          op: "update",
+          table: "card_fees",
+          id: "fee_staged_good",
+          set: { fee_hkd: 1200, waiver_policy: "on_request" },
+        },
+      ],
+    });
+    expect(good.ok).toBe(true);
+    if (good.ok) {
+      const applied = await decideProposal(env.DB, good.proposal_id, {
+        decision: "approve",
+        decided_by: "owner@cardex.dev",
+      });
+      expect(applied.ok).toBe(true);
+    }
+
+    const afterDelete = await proposeChange(env.DB, {
+      summary: "delete fee then update it in same proposal",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "delete",
+          table: "card_fees",
+          id: "fee_scb_simply_annual",
+        },
+        {
+          op: "update",
+          table: "card_fees",
+          id: "fee_scb_simply_annual",
+          set: { fee_hkd: 1000, waiver_policy: "on_request" },
+        },
+      ],
+    });
+    expect(afterDelete.ok).toBe(false);
+    if (!afterDelete.ok) {
+      expect(afterDelete.error).toBe("invalid_patch");
+      expect(afterDelete.detail).toContain(
+        "card_fees row 'fee_scb_simply_annual' not found",
+      );
+    }
+  });
+
+  it("rejects duplicate inserts of the same row at propose time", async () => {
+    const insert = {
+      op: "insert" as const,
+      table: "card_fees",
+      id: "fee_dup_insert",
+      set: {
+        card_id: "card_hsbc_red",
+        kind: "annual",
+        fee_hkd: 0,
+        waiver_policy: "not_applicable",
+        text: "No annual fee.",
+      },
+    };
+    const result = await proposeChange(env.DB, {
+      summary: "insert the same new fee row twice",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [insert, insert],
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toBe("invalid_patch");
+      expect(result.detail).toContain(
+        "card_fees 'fee_dup_insert' is inserted twice in this proposal",
+      );
+    }
+  });
+
+  it("rejects an insert conflicting with an existing row at propose time", async () => {
+    const result = await proposeChange(env.DB, {
+      summary: "update a fee then insert over it",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "update",
+          table: "card_fees",
+          id: "fee_scb_simply_annual",
+          set: { fee_hkd: 1000, waiver_policy: "on_request" },
+        },
+        {
+          op: "insert",
+          table: "card_fees",
+          id: "fee_scb_simply_annual",
+          set: {
+            card_id: "card_scb_simply",
+            kind: "annual",
+            fee_hkd: 0,
+            waiver_policy: "not_applicable",
+            text: "No annual fee.",
+          },
+        },
+      ],
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toBe("invalid_patch");
+      expect(result.detail).toContain(
+        "insert into card_fees 'fee_scb_simply_annual' conflicts with an existing row",
+      );
+    }
+  });
+
+  it("accepts delete-then-insert of the same row at propose time", async () => {
+    const result = await proposeChange(env.DB, {
+      summary: "delete a fee then re-insert it",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "delete",
+          table: "card_fees",
+          id: "fee_scb_simply_annual",
+        },
+        {
+          op: "insert",
+          table: "card_fees",
+          id: "fee_scb_simply_annual",
+          set: {
+            card_id: "card_scb_simply",
+            kind: "annual",
+            fee_hkd: 0,
+            waiver_policy: "not_applicable",
+            text: "No annual fee.",
+          },
+        },
+      ],
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      const applied = await decideProposal(env.DB, result.proposal_id, {
+        decision: "approve",
+        decided_by: "owner@cardex.dev",
+      });
+      expect(applied.ok).toBe(true);
+    }
   });
 
   it("rejects a table outside the facts whitelist", async () => {
@@ -1036,26 +1249,30 @@ describe("listReports / listProposals / getProposal", () => {
 
   it("shows the existing row as old on an insert that would collide", async () => {
     const proposed = await proposeChange(env.DB, {
-      summary: "re-insert the dining tag",
+      summary: "insert a tag another proposal beats us to",
       evidence_url: "https://example.invalid/evidence",
       patches: [
         {
           op: "insert" as const,
           table: "tags",
-          id: "dining",
-          set: { label: "Dining", kind: "category" },
+          id: "zz_collision",
+          set: { label: "Collision", kind: "category" },
         },
       ],
     });
     expect(proposed.ok).toBe(true);
     if (!proposed.ok) return;
 
+    await env.DB.prepare(
+      `INSERT INTO tags (id, label, kind) VALUES ('zz_collision', 'Collision', 'category')`,
+    ).run();
+
     const res = await getProposal(env.DB, proposed.proposal_id);
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.proposal.patches[0].old).toMatchObject({
-      id: "dining",
-      label: "Dining",
+      id: "zz_collision",
+      label: "Collision",
       kind: "category",
     });
   });
@@ -1403,19 +1620,23 @@ describe("decideProposal", () => {
 
   it("fails cleanly when an insert target already exists", async () => {
     const proposed = await proposeChange(env.DB, {
-      summary: "re-insert the dining tag",
+      summary: "insert a tag another proposal beats us to",
       evidence_url: "https://example.invalid/evidence",
       patches: [
         {
           op: "insert" as const,
           table: "tags",
-          id: "dining",
-          set: { label: "Dining", kind: "category" },
+          id: "zz_race",
+          set: { label: "Race", kind: "category" },
         },
       ],
     });
     expect(proposed.ok).toBe(true);
     if (!proposed.ok) return;
+
+    await env.DB.prepare(
+      `INSERT INTO tags (id, label, kind) VALUES ('zz_race', 'Race', 'category')`,
+    ).run();
 
     const res = await decideProposal(env.DB, proposed.proposal_id, {
       decision: "approve",
@@ -1425,7 +1646,7 @@ describe("decideProposal", () => {
     if (res.ok) return;
     expect(res.error).toBe("invalid_patch");
     // Contract: the failure names the colliding row, not a raw SQLITE dump.
-    expect(res.detail).toContain("dining");
+    expect(res.detail).toContain("zz_race");
 
     const prop = await getProposal(env.DB, proposed.proposal_id);
     expect(prop.ok).toBe(true);
@@ -1433,28 +1654,22 @@ describe("decideProposal", () => {
   });
 
   it("fails cleanly on a duplicate insert inside one proposal", async () => {
-    const proposed = await proposeChange(env.DB, {
-      summary: "insert the same tag twice",
-      evidence_url: "https://example.invalid/evidence",
-      patches: [
-        {
-          op: "insert" as const,
-          table: "tags",
-          id: "japan",
-          set: { label: "Japan spend", kind: "category" },
-        },
-        {
-          op: "insert" as const,
-          table: "tags",
-          id: "japan",
-          set: { label: "Japan spend", kind: "category" },
-        },
-      ],
-    });
-    expect(proposed.ok).toBe(true);
-    if (!proposed.ok) return;
+    await seedPendingProposal(env.DB, "prop_dup_insert", [
+      {
+        op: "insert",
+        table: "tags",
+        id: "japan",
+        set: { label: "Japan spend", kind: "category" },
+      },
+      {
+        op: "insert",
+        table: "tags",
+        id: "japan",
+        set: { label: "Japan spend", kind: "category" },
+      },
+    ]);
 
-    const res = await decideProposal(env.DB, proposed.proposal_id, {
+    const res = await decideProposal(env.DB, "prop_dup_insert", {
       decision: "approve",
       decided_by: "owner@cardex.dev",
     });

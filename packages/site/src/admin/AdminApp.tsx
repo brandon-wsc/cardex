@@ -3,7 +3,6 @@ import type { ComponentChildren } from "preact";
 
 interface MeRes {
   email?: string;
-  pin_required?: boolean;
   totp_required?: boolean;
   totp_verified?: boolean;
 }
@@ -224,7 +223,6 @@ function patchCard(patch: Patch) {
 
 export default function AdminApp() {
   const [me, setMe] = useState("");
-  const [pinRequired, setPinRequired] = useState(false);
   const [totpLocked, setTotpLocked] = useState(false);
   const [totpBusy, setTotpBusy] = useState(false);
   const [totpError, setTotpError] = useState<string | null>(null);
@@ -244,14 +242,12 @@ export default function AdminApp() {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const noteRef = useRef<HTMLInputElement>(null);
-  const pinRef = useRef<HTMLInputElement>(null);
   const confirmBtnRef = useRef<HTMLButtonElement>(null);
   const toastTimer = useRef<number | undefined>(undefined);
 
   async function refresh() {
     const meRes = await api<MeRes>("/me");
     setMe(meRes.email || "?");
-    setPinRequired(!!meRes.pin_required);
     if (meRes.totp_required && !meRes.totp_verified) {
       setTotpLocked(true);
       return;
@@ -297,11 +293,11 @@ export default function AdminApp() {
     toastTimer.current = window.setTimeout(() => setToastMsg(null), 2600);
   }
 
-  async function decide(decision: "approve" | "reject", note?: string, pin?: string) {
+  async function decide(decision: "approve" | "reject", note?: string) {
     if (!detail) return;
     const res = await api<DecideRes>(
       "/proposals/" + encodeURIComponent(detail.id) + "/decide",
-      { decision, note, pin },
+      { decision, note },
     );
     if (!res.ok) {
       setConfirm(null);
@@ -332,16 +328,9 @@ export default function AdminApp() {
 
   useEffect(() => {
     if (!confirm) return;
-    (pinRef.current || confirmBtnRef.current)?.focus();
+    confirmBtnRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setConfirm(null);
-      if (
-        e.key === "Enter" &&
-        document.activeElement &&
-        (document.activeElement as HTMLElement).id === "pin"
-      ) {
-        confirmBtnRef.current?.click();
-      }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -504,7 +493,6 @@ export default function AdminApp() {
   async function onConfirmApply() {
     if (!detail) return;
     const note = noteRef.current ? noteRef.current.value.trim() : "";
-    const pin = pinRef.current ? pinRef.current.value : undefined;
     const fresh = await fetchProposal(detail.id);
     if (!fresh || fresh.status !== "pending") {
       setConfirm(null);
@@ -519,7 +507,7 @@ export default function AdminApp() {
       showToast("Proposal or target data changed — review again");
       return;
     }
-    void decide("approve", note || undefined, pin);
+    void decide("approve", note || undefined);
   }
 
   function detailView() {
@@ -763,17 +751,6 @@ export default function AdminApp() {
               This writes to the facts tables in one transaction and marks{" "}
               {confirm.id} applied.
             </p>
-            {pinRequired ? (
-              <div class="pin-row">
-                <label>Approval PIN</label>
-                <input
-                  id="pin"
-                  type="password"
-                  autocomplete="off"
-                  ref={pinRef}
-                />
-              </div>
-            ) : null}
             <div class="modal-btns">
               <button class="btn" id="cancel" onClick={() => setConfirm(null)}>
                 Cancel

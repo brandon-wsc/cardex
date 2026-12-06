@@ -12,9 +12,6 @@ ADMIN_EMAIL=owner@example.com
 # is present (Access is not in the loop locally). Must match ADMIN_EMAIL.
 DEV_ADMIN_EMAIL=owner@example.com
 
-# Optional second factor on the approve action. Leave unset to disable.
-# ADMIN_PIN=1234
-
 # Base32 RFC 6238 TOTP secret, at least 128 bits (26+ characters). Required
 # when ACCESS_TEAM and ACCESS_AUD are set. Missing or shorter makes
 # /admin/api return 401 totp_misconfigured (ADR 0036). Leave unset when local
@@ -29,9 +26,12 @@ DEV_ADMIN_EMAIL=owner@example.com
 # ACCESS_TEAM=your-team.cloudflareaccess.com
 # ACCESS_AUD=64hexaudtag
 #
-# Production only. Leave unset for local dev. When set, POST /maintainer
-# also requires a maintainer-audience Cf-Access-Jwt-Assertion (ADR 0035).
-# Set it with `wrangler secret put ACCESS_MAINTAINER_AUD`.
+# Production only. Leave unset for local dev (loopback only). Off loopback,
+# or whenever ACCESS_TEAM is set, POST /maintainer fails closed unless a
+# maintainer-audience Cf-Access-Jwt-Assertion verifies against
+# ACCESS_MAINTAINER_AUD (ADR 0035, ADR 0039). Set with
+# `wrangler secret put ACCESS_MAINTAINER_AUD`.
+# ACCESS_MAINTAINER_AUD=64hexaudtag
 
 # The header/DEV_ADMIN_EMAIL fallback already fires on localhost requests
 # (wrangler dev). Escape hatch for non-localhost dev setups (e.g. LAN or a
