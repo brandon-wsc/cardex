@@ -45,29 +45,43 @@ const post = (body: unknown, headers?: Record<string, string>) => ({
 });
 
 describe("maintainer auth", () => {
-  it("401s a bad bearer, passes a good one, and lockouts repeated failures", async () => {
+  it("401s a bad bearer, passes a good one on loopback, and lockouts repeated failures", async () => {
     const ip = { "CF-Connecting-IP": "10.0.0.1" };
-    const bad = await call("/maintainer", {
-      headers: { ...ip, Authorization: "Bearer wrong" },
-    });
+    const bad = await call(
+      "/maintainer",
+      { headers: { ...ip, Authorization: "Bearer wrong" } },
+      undefined,
+      "localhost",
+    );
     expect(bad.status).toBe(401);
 
     for (let i = 0; i < 10; i++) {
-      await call("/maintainer", {
-        headers: { ...ip, Authorization: `Bearer wrong${i}` },
-      });
+      await call(
+        "/maintainer",
+        { headers: { ...ip, Authorization: `Bearer wrong${i}` } },
+        undefined,
+        "localhost",
+      );
     }
-    const locked = await call("/maintainer", {
-      headers: { ...ip, Authorization: "Bearer test-token" },
-    });
+    const locked = await call(
+      "/maintainer",
+      { headers: { ...ip, Authorization: "Bearer test-token" } },
+      undefined,
+      "localhost",
+    );
     expect(locked.status).toBe(429);
 
-    const good = await call("/maintainer", {
-      headers: {
-        "CF-Connecting-IP": "10.0.0.2",
-        Authorization: "Bearer test-token",
+    const good = await call(
+      "/maintainer",
+      {
+        headers: {
+          "CF-Connecting-IP": "10.0.0.2",
+          Authorization: "Bearer test-token",
+        },
       },
-    });
+      undefined,
+      "localhost",
+    );
     expect([401, 429]).not.toContain(good.status);
   });
 
@@ -76,6 +90,29 @@ describe("maintainer auth", () => {
       MAINTAINER_TOKEN: undefined,
     });
     expect(res.status).toBe(404);
+  });
+
+  it("fails closed on a routable host or partial Access config when ACCESS_MAINTAINER_AUD is unset", async () => {
+    const routable = await call("/maintainer", {
+      headers: {
+        "CF-Connecting-IP": "10.0.0.30",
+        Authorization: "Bearer test-token",
+      },
+    });
+    expect(routable.status).toBe(401);
+
+    const partialConfig = await call(
+      "/maintainer",
+      {
+        headers: {
+          "CF-Connecting-IP": "10.0.0.31",
+          Authorization: "Bearer test-token",
+        },
+      },
+      { ACCESS_TEAM: "cardex.cloudflareaccess.com" },
+      "localhost",
+    );
+    expect(partialConfig.status).toBe(401);
   });
 
   it("requires Access Service Token assertion when ACCESS_MAINTAINER_AUD is set", async () => {
@@ -254,26 +291,6 @@ describe("admin api write checks", () => {
     expect(sameOrigin.status).not.toBe(403);
   });
 
-  it("lockouts repeated bad PIN attempts when ADMIN_PIN is set", async () => {
-    const ip = { "CF-Connecting-IP": "10.0.0.5" };
-    for (let i = 0; i < 20; i++) {
-      const res = await call(
-        "/admin/api/proposals/x/decide",
-        post({ decision: "approve", pin: "wrong" }, ip),
-        { ADMIN_PIN: "1234" },
-        "localhost",
-      );
-      expect(res.status).toBe(403);
-    }
-    const locked = await call(
-      "/admin/api/proposals/x/decide",
-      post({ decision: "approve", pin: "1234" }, ip),
-      { ADMIN_PIN: "1234" },
-      "localhost",
-    );
-    expect(locked.status).toBe(429);
-  });
-
   it("rejects an unrecognized proposal decision", async () => {
     const res = await call(
       "/admin/api/proposals/prop_seed_001/decide",
@@ -356,7 +373,6 @@ describe("admin TOTP session", () => {
     expect(lockedMe.status).toBe(200);
     expect(await lockedMe.json()).toEqual({
       email: "owner@example.com",
-      pin_required: false,
       totp_required: true,
       totp_verified: false,
     });

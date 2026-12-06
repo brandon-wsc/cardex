@@ -52,7 +52,6 @@ declare global {
     ADMIN_EMAIL: string;
     DEV_ADMIN_EMAIL: string;
     ALLOW_DEV_IDENTITY: string;
-    ADMIN_PIN: string;
     ADMIN_TOTP_SECRET: string;
     ACCESS_TEAM: string;
     ACCESS_AUD: string;
@@ -80,7 +79,6 @@ const RATE = {
   mcp: { limit: 120, windowMs: 60_000 },
   maintainerAuth: { limit: 10, windowMs: 3_600_000 },
   adminApi: { limit: 120, windowMs: 60_000 },
-  pin: { limit: 20, windowMs: 3_600_000 },
 };
 
 // Fetch metadata + Origin both name a same-origin caller; non-browser
@@ -154,17 +152,6 @@ async function adminIdentity(
 interface DecideBody {
   decision?: string;
   note?: string;
-  pin?: string;
-}
-
-function pinFailure(env: Env, body: DecideBody, pinKey: string): Response | null {
-  if (!env.ADMIN_PIN) return null;
-  if (overLimit(pinKey, RATE.pin.limit)) {
-    return json({ ok: false, error: "rate_limited" }, 429);
-  }
-  if (secretEqual(body.pin ?? null, env.ADMIN_PIN)) return null;
-  rateLimited(pinKey, RATE.pin.limit, RATE.pin.windowMs);
-  return json({ ok: false, error: "bad_pin" }, 403);
 }
 
 async function handleProposalDecide(
@@ -174,8 +161,6 @@ async function handleProposalDecide(
   proposalId: string,
 ): Promise<Response> {
   const body = (await request.json().catch(() => ({}))) as DecideBody;
-  const badPin = pinFailure(env, body, `pin:${clientIp(request)}`);
-  if (badPin) return badPin;
   if (body.decision !== "approve" && body.decision !== "reject") {
     return json({ ok: false, error: "invalid_decision" }, 400);
   }
@@ -351,7 +336,6 @@ async function handleAdminApi(
   if (path === "/me" && request.method === "GET") {
     return json({
       email,
-      pin_required: !!env.ADMIN_PIN,
       totp_required: gate.state !== "off",
       totp_verified: totpVerified,
     });
@@ -406,7 +390,10 @@ async function maintainerAuthorized(
     `Bearer ${env.MAINTAINER_TOKEN}`,
   );
   if (!bearerOk) return false;
-  return env.ACCESS_MAINTAINER_AUD ? accessServiceToken(request, env) : true;
+  if (env.ACCESS_MAINTAINER_AUD || env.ACCESS_TEAM) {
+    return accessServiceToken(request, env);
+  }
+  return devIdentityAllowed(request, env);
 }
 
 async function handleMaintainer(
