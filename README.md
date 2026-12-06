@@ -4,7 +4,7 @@
 
 Under the hood Cardex is a pair: an **Agent Skill** ([`skills/cardex`](skills/cardex/SKILL.md)) that teaches the assistant what to check, and a public **remote MCP** endpoint that returns structured, sourced facts. The assistant does the comparing; Cardex never names a best card and never sees your cards.
 
-> **Status:** v1.1.0, live at [cardex.brandonhk.com](https://cardex.brandonhk.com). Facts are cited — ~15 of the most-held HK cards carry a real `source_url` and `last_verified_at`; anything still unverified is flagged `illustrative`.
+> **Status:** v1.2.0, live at [cardex.brandonhk.com](https://cardex.brandonhk.com). Facts are cited — ~15 of the most-held HK cards carry a real `source_url` and `last_verified_at`; anything still unverified is flagged `illustrative`.
 
 ## Review it in 10 minutes
 
@@ -71,7 +71,7 @@ The skill is what teaches your assistant to connect, which tool to reach for, an
 { "mcpServers": { "cardex": { "url": "https://cardex.brandonhk.com/mcp" } } }
 ```
 
-Two more surfaces share the Worker ([ADR 0002](docs/adr/0002-maintenance-surface.md), [ADR 0007](docs/adr/0007-owner-only-report-triage.md)): `POST /maintainer`, a bearer-token MCP the maintenance agent uses for fact reads and structured proposals (runbook: [`skills/cardex-maintainer`](skills/cardex-maintainer/SKILL.md)); and `/admin`, a Cloudflare Access portal where the owner reviews quarantined reports and approves or rejects proposals. Only approved proposals ever write facts. Everything else on the hostname is the public site.
+Two more surfaces share the Worker ([ADR 0002](docs/adr/0002-maintenance-surface.md), [ADR 0007](docs/adr/0007-owner-only-report-triage.md), [ADR 0035](docs/adr/0035-maintainer-service-token.md), [ADR 0036](docs/adr/0036-admin-totp-session.md)): `POST /maintainer`, a bearer-token MCP (fronted by a Cloudflare Access Service Token in production) the maintenance agent uses for fact reads and structured proposals (runbook: [`skills/cardex-maintainer`](skills/cardex-maintainer/SKILL.md)); and `/admin`, a Cloudflare Access portal (with a TOTP gate on `/admin/api/*`) where the owner reviews quarantined reports and approves or rejects proposals. Only approved proposals ever write facts. Everything else on the hostname is the public site.
 
 ## What Cardex is
 
@@ -109,19 +109,29 @@ Two more surfaces share the Worker ([ADR 0002](docs/adr/0002-maintenance-surface
 | -------- | ----------------------------------------- |
 | Runtime  | Cloudflare Workers                        |
 | Language | JavaScript / TypeScript                   |
-| Storage  | Cloudflare D1 (SQLite)                    |
+| Storage  | Cloudflare D1 (SQLite) — source of truth  |
+| Search   | Cloudflare Vectorize + Workers AI (BGE-M3) — derived candidate index, synced on a 15-min cron and revalidated against D1 ([ADR 0014](docs/adr/0014-semantic-term-search.md), [0015](docs/adr/0015-term-index-sync.md), [0024](docs/adr/0024-card-discovery.md)) |
+| Guides   | Curated HK credit-card guides in `skills/cardex/references/`, bundled into `get_guide` and served at `/guides/<slug>.md` ([ADR 0037](docs/adr/0037-domain-guides-sot.md)) |
 | Data     | Curated facts in D1; `seed.sql` is the dev snapshot |
 | Protocol | MCP (remote server)                       |
 | Site     | Astro static pages (zh-HK at `/`, en at `/en`) + Preact admin island, served as the Worker's static assets ([ADR 0004](docs/adr/0004-public-site.md)) |
+| Metrics  | Cloudflare Analytics Engine (`cardex_usage`) — coarse, privacy-gated request/tool counters ([ADR 0016](docs/adr/0016-usage-counters.md)) |
 
 ```mermaid
 flowchart LR
-  caller[Calling agent] -->|"POST /mcp"| worker
-  maint[Maintenance agent] -->|"POST /maintainer"| worker
-  owner[Owner] -->|"/admin — Cloudflare Access"| worker
+  caller["Calling agent"] -->|"POST /mcp"| worker
+  maint["Maintenance agent"] -->|"POST /maintainer — bearer + Access"| worker
+  owner["Owner"] -->|"/admin — Access + TOTP"| worker
   subgraph worker["Cloudflare Worker"]
     site["Astro site — static assets"]
-    api["MCP + admin handlers"] --> d1[("D1 — curated facts")]
+    api["MCP + admin handlers"]
+    guides["Bundled guides — get_guide"]
+    cron["15-min reconcile"]
+    api --> guides
+    api --> d1[("D1 — curated facts")]
+    api -.->|"candidate discovery"| vec[("Vectorize + Workers AI — derived index")]
+    cron --> d1
+    cron --> vec
   end
 ```
 
@@ -168,13 +178,14 @@ This repo was built by coding agents under the conventions in [AGENTS.md](AGENTS
 ├── CONTEXT.md            # Domain language
 ├── packages/
 │   ├── mcp-worker/       # Cloudflare Worker: remote MCP over D1 (wrangler dev locally)
-│   └── site/             # Astro: public pages, /llms.txt, /skill.md, /admin island → Worker static assets
+│   └── site/             # Astro: public pages, /llms.txt, /skill.md, /guides/*.md, /admin island → Worker static assets
 ├── skills/
-│   ├── cardex/           # Agent Skill: the caller playbook (the product surface)
+│   ├── cardex/           # Agent Skill + references/ domain guides (single source of truth)
 │   └── cardex-maintainer/# Agent Skill: verify sources + file proposals via /maintainer
 ├── seed/
 │   └── seed.sql          # Generated export of prod D1 facts (regenerate via pnpm export-seed)
 ├── docs/
+│   ├── PRD.md
 │   ├── ROADMAP.md
 │   ├── STATUS.md
 │   ├── TESTING.md

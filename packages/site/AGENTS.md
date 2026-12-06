@@ -4,7 +4,7 @@ Astro (`output: "static"`, no adapter) whose `dist/` is the Worker's static asse
 
 Pages talk to people; tools talk to agents — site copy may promise the benefit (knowing which card to tap) but never names a best card, invents a metric, or hand-writes demo numbers (`src/data/demo-score.json` is a verbatim tool response; regenerate per `src/data/demo.ts`).
 
-zh-HK is spoken Cantonese at `/`; en at `/en`. `zh-HK.ts` defines the copy shape and `en.ts` must match — no copy strings in components. Islands are Preact; the landing page ships only the copy button.
+zh-HK is spoken Cantonese at `/`; en at `/en`. `zh-HK.ts` defines the copy shape and `en.ts` must match — no copy strings in components. Islands are Preact; the landing page ships only the copy button. Raw domain guides at `/guides/<slug>.md` and the `/llms.txt` guides index are generated from `skills/cardex/references/` ([ADR 0037](../../docs/adr/0037-domain-guides-sot.md)) — never hand-edit duplicate guide copies in `packages/site`.
 
 `run_worker_first` keeps `/mcp`, `/maintainer`, and `/admin*` ahead of assets — `/admin` is served from `ASSETS` only after the identity check.
 

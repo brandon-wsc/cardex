@@ -69,3 +69,13 @@ More wiring landed after the build above — all agent-facing infrastructure, no
 **Tickets (GitHub Issues).** Test-agent findings used to land as hand-edited notes — the bottleneck moved from writing code to writing down what the code should do. Agents file GitHub issues with `gh` — no extra credentials in CI or agent environments, and findings sit next to the code, check runs, and PRs they concern. The owner triages the queue: decides what becomes work and what gets dropped. GitHub Issues is the single source of truth for work items.
 
 When a ticket drives a change, `Closes #N` in the PR body is the canonical ticket↔code link — GitHub auto-links and closes the issue on merge. The issue number may also ride in the branch slug (`fix/123-unmapped-merchant`, digits are legal in the `conventions` CI regex) for greppability. Unticketed work keeps a plain `type/slug`.
+
+## 2026-12 tooling
+
+**Additional coding harness (Antigravity).** Alongside Devin and Cursor, Antigravity now runs directly against this repo using the shared `.agents/` skills and hooks.
+
+**Pre-PR gate hooks (`pr-gate`).** Three harnesses — Antigravity ([`.agents/hooks.json`](../.agents/hooks.json)), Devin ([`.devin/hooks.v1.json`](../.devin/hooks.v1.json)), and Cursor ([`.cursor/hooks.json`](../.cursor/hooks.json)) — share [`.agents/hooks/pr-gate.sh`](../.agents/hooks/pr-gate.sh) → [`pr-gate-check.sh`](../.agents/hooks/pr-gate-check.sh) to block `gh pr create` until the worktree's current `HEAD` carries fresh stamps from both [`.agents/skills/no-comments`](../.agents/skills/no-comments/SKILL.md) (Comment Sicko sweep) and [`.agents/skills/code-review`](../.agents/skills/code-review/SKILL.md) (parallel Standards + Spec review). [`.agents/skills/open-pr`](../.agents/skills/open-pr/SKILL.md) walks the sequence.
+
+**Per-function risk gate (`pnpm crap`).** CI runs `pnpm crap` at `--max 30` on every PR ([ADR 0022](adr/0022-crap-gate.md)), combining ESLint modified complexity with Istanbul statement coverage per function instead of enforcing a repo-wide coverage percentage floor.
+
+**Invariant checks (`verify:*`).** Targeted static and TLA+ model checks live alongside the repo as skills and `package.json` scripts: `pnpm verify:access` (fail-closed admin identity shape in `access.ts`, `index.ts`, and `wrangler.jsonc`), `pnpm verify:proposals` (TLA+ check that `decideProposal` applies patches at most once and the first decision is final), and `pnpm verify:index-sync` (TLA+ check that apply-time `search_index_dirty` marks survive until reconcile classifies them).
