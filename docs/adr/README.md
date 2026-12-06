@@ -38,10 +38,11 @@ Product and architecture decisions. STATUS may point here; **ADRs are the record
 | [0032](./0032-search-discovery-stable.md) | Semantic discovery is stable | Accepted — promotes the 0014/0024 search family |
 | [0033](./0033-business-dates.md) | Business dates are Hong Kong dates; event timestamps stay UTC | Accepted |
 | [0034](./0034-business-date-checks.md) | Business-date shape is a schema CHECK | Accepted — supersedes the 0029 date residual |
-| [0035](./0035-maintainer-service-token.md) | Maintainer endpoint gated by Cloudflare Access Service Token | Accepted — extends 0002 |
-| [0036](./0036-admin-totp-session.md) | Admin TOTP second factor and HMAC session cookie | Accepted — extends 0002, 0008 |
+| [0035](./0035-maintainer-service-token.md) | Maintainer endpoint gated by Cloudflare Access Service Token | Accepted — extends 0002; §3 amended by 0039 |
+| [0036](./0036-admin-totp-session.md) | Admin TOTP second factor and HMAC session cookie | Accepted — extends 0002, 0008; `ADMIN_PIN` removed by 0039 |
 | [0037](./0037-domain-guides-sot.md) | Domain guides single source of truth across Skill, HTTP, and MCP | Accepted — extends 0001, 0003, 0004; HTML guide pages added by 0038 |
 | [0038](./0038-geo-discovery-and-guide-pages.md) | GEO discovery surface, static HTML guide pages, and MCP initialize instructions | Accepted — extends 0004, 0037 |
+| [0039](./0039-maintainer-fail-closed-and-drop-admin-pin.md) | Maintainer fails closed on missing Access config; drop ADMIN_PIN | Accepted — amends 0035 §3, 0036 |
 
 ## Format
 

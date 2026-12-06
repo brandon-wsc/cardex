@@ -1,6 +1,6 @@
 # 0036 — Admin TOTP second factor and HMAC session cookie
 
-- **Status:** Accepted — extends [0002](./0002-maintenance-surface.md), [0008](./0008-admin-identity-fail-closed.md)
+- **Status:** Accepted — extends [0002](./0002-maintenance-surface.md), [0008](./0008-admin-identity-fail-closed.md); amended by [0039](./0039-maintainer-fail-closed-and-drop-admin-pin.md)
 - **Date:** 2026-12-04
 
 ## Context
@@ -19,5 +19,5 @@ The 2026-12-02 ONCD, NSA, and CISA statement asks operators to inventory public-
 ## Consequences
 
 - A compromised Access session or owner mailbox still needs a valid TOTP code before `/admin/api/*` can be read or mutated. RS256 remains the identity signature.
-- The owner unlocks once per 2-hour session. `ADMIN_PIN`, when set, still applies to each proposal decision.
+- The owner unlocks once per 2-hour session. `ADMIN_PIN` was removed by [ADR 0039](./0039-maintainer-fail-closed-and-drop-admin-pin.md); TOTP is the only second factor.
 - Production requires `pnpm migrate` and `wrangler secret put ADMIN_TOTP_SECRET` with a secret of at least 128 bits. Until that secret is set, a deploy with Access configured returns `401` on `/admin/api/*`.
