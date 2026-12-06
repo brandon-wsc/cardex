@@ -13,10 +13,12 @@ export const zhHK = {
     title: "Cardex — 碌邊張卡，問一句就知",
     description:
       "問你嘅 AI 助手碌邊張香港信用卡。裝咗 Cardex，佢會先查清楚回贈、上限同細則先答你。唔使卡號，唔排名。",
+    imageAlt: "Cardex — 香港信用卡事實嘅 MCP server 同 AI 助手 skill",
   },
   nav: {
     tagline: "碌邊張卡，問一句就知",
     how: "點用",
+    guides: "指南",
     faq: "常見問題",
     languageLabel: "語言",
     skip: "跳到主要內容",
@@ -127,6 +129,9 @@ export const zhHK = {
   },
   footer: {
     note: "信用卡條款成日變，大額消費前記得同發卡行確認。Cardex 同任何發卡行都冇關係，卡名只係用嚟描述事實。",
+    guides: "信用卡指南",
+    llms: "llms.txt",
+    skill: "skill.md",
   },
   notFound: {
     title: "搵唔到呢頁",

@@ -49,6 +49,24 @@ describe("public tool surface", () => {
     }
   });
 
+  it("advertises release version and core operating instructions on initialize", async () => {
+    const { client, server } = await connect();
+    try {
+      expect(client.getServerVersion()).toEqual({
+        name: "cardex",
+        version: "1.2.0",
+      });
+      const instructions = client.getInstructions() ?? "";
+      expect(instructions).toContain("facts only");
+      expect(instructions).toContain("merchant_outside_hk");
+      expect(instructions).toContain("unknown_exclusions");
+      expect(instructions).toContain("get_guide");
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
   it("describes as_of as a Hong Kong business date", async () => {
     const { client, server } = await connect();
     try {

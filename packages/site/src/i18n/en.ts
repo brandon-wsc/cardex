@@ -15,10 +15,12 @@ export const en: UI = {
     title: "Cardex — Know which card to tap",
     description:
       "Ask your AI assistant which Hong Kong credit card to use. With Cardex it checks the rebate rates, caps and fine print before it answers. No card numbers, no rankings.",
+    imageAlt: "Cardex — Hong Kong credit-card facts MCP server and Agent Skill",
   },
   nav: {
     tagline: "Which card to tap, sorted",
     how: "How it works",
+    guides: "Guides",
     faq: "FAQ",
     languageLabel: "Language",
     skip: "Skip to content",
@@ -129,6 +131,9 @@ export const en: UI = {
   },
   footer: {
     note: "Card terms change often. Confirm with your issuer before a big spend. Cardex is not affiliated with any issuer; card names describe facts only.",
+    guides: "HK Card Guides",
+    llms: "llms.txt",
+    skill: "skill.md",
   },
   notFound: {
     title: "Page not found",

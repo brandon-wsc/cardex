@@ -3,6 +3,12 @@
   X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin
 
+/
+  Link: </llms.txt>; rel="alternate"; type="text/plain", </skill.md>; rel="describedby"; type="text/markdown"
+
+/en
+  Link: </llms.txt>; rel="alternate"; type="text/plain", </skill.md>; rel="describedby"; type="text/markdown"
+
 /admin
   Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'
 
@@ -16,6 +22,19 @@
   Content-Type: text/plain; charset=utf-8
   Cache-Control: public, max-age=3600
 
+/llms-full.txt
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=3600
+
 /skill.md
   Content-Type: text/markdown; charset=utf-8
   Cache-Control: public, max-age=3600
+
+/guides/*.md
+  Content-Type: text/markdown; charset=utf-8
+  Cache-Control: public, max-age=3600
+
+/.well-known/mcp/server-card.json
+  Content-Type: application/json; charset=utf-8
+  Cache-Control: public, max-age=3600
+  Access-Control-Allow-Origin: *
