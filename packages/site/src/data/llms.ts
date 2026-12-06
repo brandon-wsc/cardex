@@ -8,9 +8,11 @@ const faq = t("en")
   .faq.items.map((item) => `- **${item.q}** ${item.a}`)
   .join("\n");
 
-const toolsList = tools
-  .map((tool) => `- \`${tool.name}\`: ${tool.when} (${tool.keyArgs})`)
-  .join("\n");
+const toolsList = [
+  "| Tool | Call it when | Key args |",
+  "| --- | --- | --- |",
+  ...tools.map((tool) => `| \`${tool.name}\` | ${tool.when} | ${tool.keyArgs} |`),
+].join("\n");
 
 const guidesList = guides
   .map((g) => `- [${g.title}](${g.htmlUrl}) ([Markdown](${g.url})): ${g.summary}`)
