@@ -299,6 +299,57 @@ function rowKey(patch: Patch, spec: TableSpec): Record<string, Scalar> | null {
     : patchKey(patch, spec);
 }
 
+async function insertConflictError(
+  db: D1Database,
+  patch: Patch,
+  spec: TableSpec,
+  key: Record<string, Scalar>,
+  token: string,
+  inserted: Set<string>,
+  deleted: Set<string>,
+): Promise<string | null> {
+  if (inserted.has(token)) {
+    return `${patch.table} '${patch.id}' is inserted twice in this proposal`;
+  }
+  if (
+    !deleted.has(token) &&
+    (await fetchRowByKey(db, patch.table, spec, key))
+  ) {
+    return `insert into ${patch.table} '${patch.id}' conflicts with an existing row`;
+  }
+  return null;
+}
+
+async function lifecycleError(
+  db: D1Database,
+  patch: Patch,
+  spec: TableSpec,
+  inserted: Set<string>,
+  deleted: Set<string>,
+): Promise<string | null> {
+  const key = rowKey(patch, spec);
+  if (!key) return null;
+  const token = `${patch.table}|${spec.pk.map((c) => String(key[c])).join("|")}`;
+  if (patch.op === "delete") {
+    deleted.add(token);
+    inserted.delete(token);
+    return null;
+  }
+  if (patch.op !== "insert") return null;
+  const error = await insertConflictError(
+    db,
+    patch,
+    spec,
+    key,
+    token,
+    inserted,
+    deleted,
+  );
+  inserted.add(token);
+  deleted.delete(token);
+  return error;
+}
+
 function insertPkDisagreesWithId(
   patch: Patch,
   spec: TableSpec,
@@ -555,16 +606,37 @@ function proposalInputError(input: ProposalInput): Failure | null {
   return null;
 }
 
+async function patchErrorsOne(
+  db: D1Database,
+  raw: unknown,
+  i: number,
+  stagedCardFees: StagedCardFees,
+  inserted: Set<string>,
+  deleted: Set<string>,
+): Promise<string[]> {
+  const errors = (await validatePatch(db, raw, stagedCardFees)).map(
+    (e) => `patch[${i}]: ${e}`,
+  );
+  const patch = parsePatch(raw);
+  const spec = patch ? await specForTable(db, patch.table) : null;
+  if (!patch || !spec) return errors;
+  const lifecycle = await lifecycleError(db, patch, spec, inserted, deleted);
+  if (lifecycle) errors.push(`patch[${i}]: ${lifecycle}`);
+  return errors;
+}
+
 async function patchErrors(
   db: D1Database,
   patches: unknown[] | undefined,
 ): Promise<string[]> {
   const allErrors: string[] = [];
   const stagedCardFees: StagedCardFees = new Map();
+  const inserted = new Set<string>();
+  const deleted = new Set<string>();
   for (const [i, raw] of (patches ?? []).entries()) {
-    for (const e of await validatePatch(db, raw, stagedCardFees)) {
-      allErrors.push(`patch[${i}]: ${e}`);
-    }
+    allErrors.push(
+      ...(await patchErrorsOne(db, raw, i, stagedCardFees, inserted, deleted)),
+    );
   }
   return allErrors;
 }
@@ -1116,31 +1188,10 @@ export async function decideProposal(
         await releaseClaim();
         return fail("invalid_patch", `patch[${i}]: ${errors.join("; ")}`);
       }
-      const key = rowKey(patch, spec);
-      const token = key
-        ? `${patch.table}|${spec.pk.map((c) => String(key[c])).join("|")}`
-        : null;
-      if (patch.op === "insert" && key && token) {
-        if (inserted.has(token)) {
-          await releaseClaim();
-          return fail(
-            "invalid_patch",
-            `patch[${i}]: ${patch.table} '${patch.id}' is inserted twice in this proposal`,
-          );
-        }
-        if (!deleted.has(token) && (await fetchRowByKey(db, patch.table, spec, key))) {
-          await releaseClaim();
-          return fail(
-            "invalid_patch",
-            `patch[${i}]: insert into ${patch.table} '${patch.id}' conflicts with an existing row`,
-          );
-        }
-        inserted.add(token);
-        deleted.delete(token);
-      }
-      if (patch.op === "delete" && token) {
-        deleted.add(token);
-        inserted.delete(token);
+      const lifecycle = await lifecycleError(db, patch, spec, inserted, deleted);
+      if (lifecycle) {
+        await releaseClaim();
+        return fail("invalid_patch", `patch[${i}]: ${lifecycle}`);
       }
       await markDirtyDocs(db, patch, dirtyTermIds, dirtyCardIds);
       statements.push(...patchStatements(patch, spec));
