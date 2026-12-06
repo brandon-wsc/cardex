@@ -399,13 +399,16 @@ function validateDelete(
 // cannot write.
 const FEE_PAIRING_ERROR = "card_fees row violates fee_hkd/waiver_policy pairing";
 
+type StagedCardFees = Map<string, Record<string, Scalar> | null>;
+
 function feePairingViolated(
   fee: Scalar | undefined,
   policy: Scalar | undefined,
 ): boolean {
-  if (typeof fee !== "number") {
-    return fee === undefined && policy === "not_applicable";
+  if (fee === null || fee === undefined) {
+    return policy === "not_applicable";
   }
+  if (typeof fee !== "number") return false;
   if (fee < 0) return true;
   return (fee === 0) !== (policy === "not_applicable");
 }
@@ -416,25 +419,45 @@ function cardFeePairingError(row: Record<string, Scalar>): string | null {
     : null;
 }
 
-function cardFeeInsertErrors(patch: Patch, spec: TableSpec): string[] {
+function cardFeeInsertErrors(
+  patch: Patch,
+  spec: TableSpec,
+  staged?: StagedCardFees,
+): string[] {
   if (!patch.set) return [];
-  const error = cardFeePairingError(insertMergedSet(patch, spec));
+  const merged = insertMergedSet(patch, spec);
+  staged?.set(patch.id, merged);
+  const error = cardFeePairingError(merged);
   return error ? [error] : [];
+}
+
+async function resolveCardFeeRow(
+  db: D1Database,
+  patch: Patch,
+  spec: TableSpec,
+  key: Record<string, Scalar>,
+  staged?: StagedCardFees,
+): Promise<Record<string, Scalar> | null> {
+  if (staged?.has(patch.id)) return staged.get(patch.id) ?? null;
+  return (await fetchRowByKey(db, patch.table, spec, key)) as Record<
+    string,
+    Scalar
+  > | null;
 }
 
 async function cardFeeUpdateErrors(
   db: D1Database,
   patch: Patch,
   spec: TableSpec,
+  staged?: StagedCardFees,
 ): Promise<string[]> {
   const key = patchKey(patch, spec);
   if (!key || !patch.set) return [];
-  const old = await fetchRowByKey(db, patch.table, spec, key);
-  if (!old) return [];
-  const error = cardFeePairingError({
-    ...(old as Record<string, Scalar>),
-    ...patch.set,
-  });
+  const old = await resolveCardFeeRow(db, patch, spec, key, staged);
+  if (!old) return [`card_fees row '${patch.id}' not found`];
+  const merged = { ...old, ...patch.set };
+  staged?.set(patch.id, merged);
+  const error = cardFeePairingError(merged);
   return error ? [error] : [];
 }
 
@@ -442,16 +465,22 @@ async function cardFeePatchErrors(
   db: D1Database,
   patch: Patch,
   spec: TableSpec,
+  staged?: StagedCardFees,
 ): Promise<string[]> {
-  if (patch.table !== "card_fees" || patch.op === "delete") return [];
+  if (patch.table !== "card_fees") return [];
+  if (patch.op === "delete") {
+    staged?.set(patch.id, null);
+    return [];
+  }
   return patch.op === "insert"
-    ? cardFeeInsertErrors(patch, spec)
-    : cardFeeUpdateErrors(db, patch, spec);
+    ? cardFeeInsertErrors(patch, spec, staged)
+    : cardFeeUpdateErrors(db, patch, spec, staged);
 }
 
 export async function validatePatch(
   db: D1Database,
   raw: unknown,
+  stagedCardFees?: StagedCardFees,
 ): Promise<string[]> {
   const patch = parsePatch(raw);
   if (!patch) return ["malformed patch: need {op, table, id, key?, set?}"];
@@ -464,7 +493,7 @@ export async function validatePatch(
   if (patch.op === "update") validateUpdate(patch, spec, errors);
   if (patch.op === "delete") validateDelete(patch, spec, errors);
   errors.push(...businessDateErrors(patch));
-  errors.push(...(await cardFeePatchErrors(db, patch, spec)));
+  errors.push(...(await cardFeePatchErrors(db, patch, spec, stagedCardFees)));
   return errors;
 }
 
@@ -531,8 +560,9 @@ async function patchErrors(
   patches: unknown[] | undefined,
 ): Promise<string[]> {
   const allErrors: string[] = [];
+  const stagedCardFees: StagedCardFees = new Map();
   for (const [i, raw] of (patches ?? []).entries()) {
-    for (const e of await validatePatch(db, raw)) {
+    for (const e of await validatePatch(db, raw, stagedCardFees)) {
       allErrors.push(`patch[${i}]: ${e}`);
     }
   }
@@ -1066,6 +1096,7 @@ export async function decideProposal(
   const statements: { sql: string; params: Scalar[] }[] = [];
   const inserted = new Set<string>();
   const deleted = new Set<string>();
+  const stagedCardFees: StagedCardFees = new Map();
   // ADR 0015 + 0024: patches that can change an embedded document queue
   // the affected doc ids — a terms patch marks its own term; a cards
   // patch can rename the card_name every one of its terms embeds, so it
@@ -1078,7 +1109,7 @@ export async function decideProposal(
   const prepared: D1PreparedStatement[] = [];
   try {
     for (const [i, raw] of rawPatches.entries()) {
-      const errors = await validatePatch(db, raw);
+      const errors = await validatePatch(db, raw, stagedCardFees);
       const patch = parsePatch(raw);
       const spec = patch ? await specForTable(db, patch.table) : null;
       if (errors.length > 0 || !patch || !spec) {

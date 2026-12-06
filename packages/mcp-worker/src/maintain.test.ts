@@ -59,6 +59,7 @@ describe("validatePatch", () => {
     for (const [fee_hkd, waiver_policy] of [
       [0, "on_request" as const],
       [800, "not_applicable" as const],
+      [null, "not_applicable" as const],
       [-5, "unknown" as const],
     ]) {
       const errors = await validatePatch(env.DB, {
@@ -89,6 +90,108 @@ describe("validatePatch", () => {
     expect(errors).toContain(
       "card_fees row violates fee_hkd/waiver_policy pairing",
     );
+  });
+
+  it("rejects a card_fees update targeting a nonexistent row", async () => {
+    const errors = await validatePatch(env.DB, {
+      op: "update",
+      table: "card_fees",
+      id: "fee_does_not_exist",
+      set: { fee_hkd: 500 },
+    });
+    expect(errors).toContain("card_fees row 'fee_does_not_exist' not found");
+  });
+
+  it("validates a card_fees update against an insert earlier in the same proposal", async () => {
+    const bad = await proposeChange(env.DB, {
+      summary: "insert fee then break pairing in same proposal",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "insert",
+          table: "card_fees",
+          id: "fee_staged_bad",
+          set: {
+            card_id: "card_hsbc_red",
+            kind: "annual",
+            fee_hkd: 0,
+            waiver_policy: "not_applicable",
+            text: "No annual fee.",
+          },
+        },
+        {
+          op: "update",
+          table: "card_fees",
+          id: "fee_staged_bad",
+          set: { fee_hkd: 1200 },
+        },
+      ],
+    });
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) {
+      expect(bad.error).toBe("invalid_patch");
+      expect(bad.detail).toContain(
+        "card_fees row violates fee_hkd/waiver_policy pairing",
+      );
+    }
+
+    const good = await proposeChange(env.DB, {
+      summary: "insert fee then update paired fields in same proposal",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "insert",
+          table: "card_fees",
+          id: "fee_staged_good",
+          set: {
+            card_id: "card_hsbc_red",
+            kind: "annual",
+            fee_hkd: 0,
+            waiver_policy: "not_applicable",
+            text: "No annual fee.",
+          },
+        },
+        {
+          op: "update",
+          table: "card_fees",
+          id: "fee_staged_good",
+          set: { fee_hkd: 1200, waiver_policy: "on_request" },
+        },
+      ],
+    });
+    expect(good.ok).toBe(true);
+    if (good.ok) {
+      const applied = await decideProposal(env.DB, good.proposal_id, {
+        decision: "approve",
+        decided_by: "owner@cardex.dev",
+      });
+      expect(applied.ok).toBe(true);
+    }
+
+    const afterDelete = await proposeChange(env.DB, {
+      summary: "delete fee then update it in same proposal",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "delete",
+          table: "card_fees",
+          id: "fee_scb_simply_annual",
+        },
+        {
+          op: "update",
+          table: "card_fees",
+          id: "fee_scb_simply_annual",
+          set: { fee_hkd: 1000, waiver_policy: "on_request" },
+        },
+      ],
+    });
+    expect(afterDelete.ok).toBe(false);
+    if (!afterDelete.ok) {
+      expect(afterDelete.error).toBe("invalid_patch");
+      expect(afterDelete.detail).toContain(
+        "card_fees row 'fee_scb_simply_annual' not found",
+      );
+    }
   });
 
   it("rejects a table outside the facts whitelist", async () => {
