@@ -11,8 +11,8 @@ You keep Cardex facts fresh: verify against issuer sources and draft proposals. 
 
 - **Endpoint:** `POST {BASE_URL}/maintainer` — streamable HTTP transport, stateless.
 - **Auth:** `Authorization: Bearer <MAINTAINER_TOKEN>` on every request. The repo owner issues the token. If the call returns 401, stop and ask the owner. Do not retry with variations.
-- **Production:** also send `CF-Access-Client-Id` and `CF-Access-Client-Secret` ([ADR 0035](../../docs/adr/0035-maintainer-service-token.md)). Cloudflare Access checks those headers at the edge and injects `Cf-Access-Jwt-Assertion`. The Worker checks that assertion when `ACCESS_MAINTAINER_AUD` is set.
-- **Local dev:** `http://localhost:8787/maintainer`. The token lives in `.dev.vars` (`MAINTAINER_TOKEN`). Leave `ACCESS_MAINTAINER_AUD` unset. Bearer alone is enough.
+- **Production:** also send `CF-Access-Client-Id` and `CF-Access-Client-Secret` ([ADR 0035](../../docs/adr/0035-maintainer-service-token.md), [ADR 0039](../../docs/adr/0039-maintainer-fail-closed-and-drop-admin-pin.md)). Cloudflare Access checks those headers at the edge and injects `Cf-Access-Jwt-Assertion`; the Worker requires that assertion off loopback or whenever Access is configured.
+- **Local dev:** `http://localhost:8787/maintainer`. The token lives in `.dev.vars` (`MAINTAINER_TOKEN`). Leave `ACCESS_TEAM` and `ACCESS_MAINTAINER_AUD` unset on loopback; bearer alone is enough.
 
 ```json
 {

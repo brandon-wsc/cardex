@@ -161,6 +161,44 @@ describe("accessIdentity JWKS fetch and cache", () => {
     );
   });
 
+  it("keys cached JWKS by team so one team never reads another team's keys", async () => {
+    const otherTeam = "other.cloudflareaccess.com";
+    const otherPair = await rsaPair();
+    const otherJwk = await crypto.subtle.exportKey("jwk", otherPair.publicKey);
+    const otherJwks = { keys: [{ ...otherJwk, kid: "k1" }] };
+
+    const fetchSpy = vi.fn().mockImplementation((url: string) => {
+      if (url === `https://${TEAM}/cdn-cgi/access/certs`) {
+        return Promise.resolve(jwksResponse(jwks));
+      }
+      if (url === `https://${otherTeam}/cdn-cgi/access/certs`) {
+        return Promise.resolve(jwksResponse(otherJwks));
+      }
+      return Promise.resolve(new Response("not found", { status: 404 }));
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const jwtA = await makeJwt(goodPayload());
+    const forgedB = await makeJwt({
+      ...goodPayload(),
+      iss: `https://${otherTeam}`,
+    });
+    const jwtB = await makeJwt(
+      { ...goodPayload(), iss: `https://${otherTeam}` },
+      otherPair.privateKey,
+    );
+
+    expect(await accessIdentity(req(jwtA), ENV)).toBe("owner@example.com");
+    expect(
+      await accessIdentity(req(forgedB), { ACCESS_TEAM: otherTeam, ACCESS_AUD: AUD }),
+    ).toBeNull();
+    expect(
+      await accessIdentity(req(jwtB), { ACCESS_TEAM: otherTeam, ACCESS_AUD: AUD }),
+    ).toBe("owner@example.com");
+    expect(await accessIdentity(req(jwtA), ENV)).toBe("owner@example.com");
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+  });
+
   it("refetches after the TTL expires", async () => {
     const fetchSpy = vi
       .fn()

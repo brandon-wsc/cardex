@@ -13,6 +13,11 @@ const ui = t(Astro.props.locale);
   <div class="wrap">
     <p class="eos">{ui.footer.note}</p>
     <div class="foot-links">
+      <div class="foot-nav">
+        <a href="/guides">{ui.footer.guides}</a>
+        <a href="/llms.txt">{ui.footer.llms}</a>
+        <a href="/skill.md">{ui.footer.skill}</a>
+      </div>
       <a href={links.github}>github.com/brandon-wsc/cardex</a>
       <span>MIT</span>
     </div>

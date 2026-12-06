@@ -15,10 +15,12 @@ export const en: UI = {
     title: "Cardex — Know which card to tap",
     description:
       "Ask your AI assistant which Hong Kong credit card to use. With Cardex it checks the rebate rates, caps and fine print before it answers. No card numbers, no rankings.",
+    imageAlt: "Cardex — Hong Kong credit-card facts MCP server and Agent Skill",
   },
   nav: {
     tagline: "Which card to tap, sorted",
     how: "How it works",
+    guides: "Guides",
     faq: "FAQ",
     languageLabel: "Language",
     skip: "Skip to content",
@@ -86,6 +88,12 @@ export const en: UI = {
       { topic: "Local names", plain: "May not know what a cha chaan teng or UnionPay is", cardex: "Cha chaan teng, HSBC, UnionPay: say it the way you normally would" },
     ],
   },
+  coverage: {
+    heading: "What does Cardex cover?",
+    sub: "The issuers, cards and spend tags in the {date} snapshot. Data updates only through human review — this is coverage, not a recommendation.",
+    issuersLabel: "Issuers and cards",
+    tagsLabel: "Spend tags",
+  },
   faq: {
     heading: "FAQ",
     items: [
@@ -99,7 +107,7 @@ export const en: UI = {
       },
       {
         q: "Are the numbers accurate?",
-        a: "Cardex v1.2.0 is released. Most figures are cited — each verified record links to the issuer's terms with a last-checked date, and anything still unverified is flagged illustrative. Confirm with your issuer before a big spend.",
+        a: "Cardex v1.3.0 is released. Most figures are cited — each verified record links to the issuer's terms with a last-checked date, and anything still unverified is flagged illustrative. Confirm with your issuer before a big spend.",
       },
       {
         q: "Which AI assistants work with it?",
@@ -129,6 +137,9 @@ export const en: UI = {
   },
   footer: {
     note: "Card terms change often. Confirm with your issuer before a big spend. Cardex is not affiliated with any issuer; card names describe facts only.",
+    guides: "HK Card Guides",
+    llms: "llms.txt",
+    skill: "skill.md",
   },
   notFound: {
     title: "Page not found",

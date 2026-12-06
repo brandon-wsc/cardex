@@ -322,12 +322,20 @@ export function trackServerTools(
     )) as unknown as McpServer["registerTool"];
 }
 
+const SERVER_VERSION = "1.3.0";
+
+const SERVER_INSTRUCTIONS =
+  "Cardex returns curated Hong Kong credit-card facts only — it never names a best card or stores user wallets. Confirm which cards the user holds before treating alias or search hits as held. Pass currency and merchant_outside_hk to score_candidates whenever known, never quote a rate with failed_terms as available, and always surface unresolved unknown_exclusions and illustrative flags. Call get_guide for Hong Kong credit-card mechanics (CBF/DCC, e-wallets, cap windows, reward currencies, issuer conventions, annual fee waivers).";
+
 export function buildServer(
   db: Db,
   deps: SearchDeps = {},
   usage?: ToolUsage,
 ): McpServer {
-  const server = new McpServer({ name: "cardex", version: "0.0.1" });
+  const server = new McpServer(
+    { name: "cardex", version: SERVER_VERSION },
+    { instructions: SERVER_INSTRUCTIONS },
+  );
   trackServerTools(server, usage);
   registerReadTools(server, db, deps);
 

@@ -21,12 +21,13 @@ const home = localePath(locale);
     </a>
     <nav aria-label="Primary">
       <a class="hide-sm" href={`${home}#how`}>{ui.nav.how}</a>
+      <a href="/guides">{ui.nav.guides}</a>
       <a href={`${home}#faq`}>{ui.nav.faq}</a>
       <a class="hide-sm" href={links.github}>GitHub</a>
       <div class="lang" role="group" aria-label={ui.nav.languageLabel}>
         {
           locales.map((l) => (
-            <a href={localePath(l, path)} hreflang={l} lang={l} aria-current={l === locale ? "page" : undefined}>
+            <a href={localePath(l, path)} hreflang={l} lang={l} aria-current={l === locale ? "true" : undefined}>
               {localeNames[l]}
             </a>
           ))

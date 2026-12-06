@@ -17,10 +17,10 @@ interface AccessConfig {
   ACCESS_MAINTAINER_AUD?: string;
 }
 
-let jwksCache: { jwks: AccessJwks; at: number } | null = null;
+const jwksCache = new Map<string, { jwks: AccessJwks; at: number }>();
 
 export function resetJwksCache(): void {
-  jwksCache = null;
+  jwksCache.clear();
 }
 
 async function loadJwks(team: string): Promise<AccessJwks | null> {
@@ -43,12 +43,13 @@ async function fetchJwks(
   team: string,
   fresh: boolean,
 ): Promise<AccessJwks | null> {
-  if (!fresh && jwksCache && Date.now() - jwksCache.at < JWKS_TTL_MS) {
-    return jwksCache.jwks;
+  const cached = jwksCache.get(team);
+  if (!fresh && cached && Date.now() - cached.at < JWKS_TTL_MS) {
+    return cached.jwks;
   }
   const jwks = await loadJwks(team);
   if (!jwks) return null;
-  jwksCache = { jwks, at: Date.now() };
+  jwksCache.set(team, { jwks, at: Date.now() });
   return jwks;
 }
 

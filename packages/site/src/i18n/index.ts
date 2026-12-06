@@ -6,7 +6,7 @@ export type Locale = (typeof locales)[number];
 export const defaultLocale: Locale = "zh-HK";
 
 export const localeNames: Record<Locale, string> = { "zh-HK": "繁", en: "EN" };
-export const ogLocale: Record<Locale, string> = { "zh-HK": "zh_HK", en: "en_US" };
+export const ogLocale: Record<Locale, string> = { "zh-HK": "zh_HK", en: "en_HK" };
 
 const dictionaries: Record<Locale, UI> = { "zh-HK": zhHK, en };
 

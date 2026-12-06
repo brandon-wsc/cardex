@@ -1,6 +1,6 @@
 # 0035 — Maintainer endpoint gated by Cloudflare Access Service Token
 
-- **Status:** Accepted — extends [0002](./0002-maintenance-surface.md)
+- **Status:** Accepted — extends [0002](./0002-maintenance-surface.md); amended by [0039](./0039-maintainer-fail-closed-and-drop-admin-pin.md)
 - **Date:** 2026-12-04
 
 ## Context

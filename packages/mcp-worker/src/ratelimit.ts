@@ -33,7 +33,7 @@ export function rateLimited(
 }
 
 // Read-only check — true when key already sits at or over its limit. Used
-// for failure-counted limits (bad auth attempts, wrong PINs) where a hit
+// for failure-counted limits (bad auth attempts) where a hit
 // must only be recorded on failure.
 export function overLimit(key: string, limit: number, now = Date.now()) {
   const b = buckets.get(key);

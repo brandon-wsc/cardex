@@ -1,0 +1,83 @@
+---
+import type { GetStaticPaths, MarkdownInstance } from "astro";
+import SiteFooter from "../../components/SiteFooter.astro";
+import SiteHeader from "../../components/SiteHeader.astro";
+import { guides, type SiteGuide } from "../../data/guides";
+import { guideJsonLd } from "../../data/jsonld";
+import Base from "../../layouts/Base.astro";
+
+const mdModules = import.meta.glob<MarkdownInstance<Record<string, unknown>>>(
+  "../../../../../skills/cardex/references/*.md",
+  { eager: true },
+);
+
+const contentBySlug = new Map(
+  Object.entries(mdModules).map(([path, mod]) => {
+    const slug = (path.split("/").pop() ?? "").replace(/\.md$/, "");
+    return [slug, mod.Content];
+  }),
+);
+
+export const getStaticPaths: GetStaticPaths = () =>
+  guides.map((guide) => ({
+    params: { slug: guide.slug },
+    props: { guide },
+  }));
+
+interface Props {
+  guide: SiteGuide;
+}
+
+const { guide } = Astro.props;
+const Content = contentBySlug.get(guide.slug);
+if (!Content) throw new Error(`Missing compiled markdown for guide: ${guide.slug}`);
+const otherGuides = guides.filter((g) => g.slug !== guide.slug);
+---
+
+<Base
+  locale="en"
+  path={guide.htmlPath}
+  bilingual={false}
+  ogType="article"
+  title={`${guide.title} — Cardex`}
+  description={guide.summary}
+  alternateMarkdown={guide.url}
+  jsonLd={guideJsonLd(guide)}
+>
+  <SiteHeader locale="en" path="/" />
+  <main id="main">
+    <article class="guide-page">
+      <div class="wrap">
+        <div class="guide-bar">
+          <p class="eyebrow"><a href="/en">Cardex</a> / <a href="/guides">Guides</a></p>
+          <div class="guide-actions">
+            <span>Reviewed {guide.last_reviewed_at}</span>
+            <a href={guide.url}>Raw Markdown</a>
+            <code>get_guide("{guide.slug}")</code>
+          </div>
+        </div>
+
+        <div class="guide-prose">
+          <Content />
+        </div>
+
+        <aside class="guide-note">
+          <p>
+            This guide explains Hong Kong market mechanics, not live per-card rates. Verify card-specific figures with your issuer or query Cardex's MCP tools (<code>lookup_rates</code>, <code>get_card</code>, <code>get_term</code>).
+          </p>
+          <div class="guide-tags">
+            {guide.keywords.map((kw) => <span>{kw}</span>)}
+          </div>
+        </aside>
+
+        <nav class="guide-more" aria-label="More guides">
+          <h2>More Hong Kong credit-card guides</h2>
+          <ul>
+            {otherGuides.map((g) => <li><a href={g.htmlPath}>{g.title}</a></li>)}
+          </ul>
+        </nav>
+      </div>
+    </article>
+  </main>
+  <SiteFooter locale="en" />
+</Base>
