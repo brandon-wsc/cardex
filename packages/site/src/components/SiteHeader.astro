@@ -27,7 +27,7 @@ const home = localePath(locale);
       <div class="lang" role="group" aria-label={ui.nav.languageLabel}>
         {
           locales.map((l) => (
-            <a href={localePath(l, path)} hreflang={l} lang={l} aria-current={l === locale ? "page" : undefined}>
+            <a href={localePath(l, path)} hreflang={l} lang={l} aria-current={l === locale ? "true" : undefined}>
               {localeNames[l]}
             </a>
           ))

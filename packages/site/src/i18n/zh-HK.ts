@@ -13,7 +13,7 @@ export const zhHK = {
     title: "Cardex — 碌邊張卡，問一句就知",
     description:
       "問你嘅 AI 助手碌邊張香港信用卡。裝咗 Cardex，佢會先查清楚回贈、上限同細則先答你。唔使卡號，唔排名。",
-    imageAlt: "Cardex — 香港信用卡事實查詢 MCP 及 AI 助手技能",
+    imageAlt: "Cardex — 香港信用卡事實嘅 MCP server 同 AI 助手 skill",
   },
   nav: {
     tagline: "碌邊張卡，問一句就知",

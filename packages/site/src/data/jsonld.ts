@@ -14,6 +14,12 @@ export function homeJsonLd(locale: Locale): object[] {
       name: "Cardex",
       url: `${SITE}/`,
       inLanguage: [...locales],
+      about: { "@id": `${SITE}/#software` },
+      hasPart: [
+        { "@id": `${SITE}/#software` },
+        { "@id": `${SITE}/#mcp` },
+        { "@id": `${pageUrl}#faq` },
+      ],
     },
     {
       "@context": "https://schema.org",
@@ -61,6 +67,7 @@ export function homeJsonLd(locale: Locale): object[] {
     {
       "@context": "https://schema.org",
       "@type": "FAQPage",
+      "@id": `${pageUrl}#faq`,
       url: `${pageUrl}#faq`,
       inLanguage: locale,
       isPartOf: { "@id": `${SITE}/#website` },

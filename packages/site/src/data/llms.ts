@@ -75,7 +75,7 @@ ${faq}
 - [Source code](${links.github}): Worker, skill, product spec (docs/PRD.md) and decision records (docs/adr/)
 `;
 
-const fullGuides = guides.map((g) => g.body).join("\n\n---\n\n");
+const fullGuides = guides.map((g) => g.raw.trim()).join("\n\n---\n\n");
 
 export const llmsFullTxt = `${llmsTxt}
 ---
