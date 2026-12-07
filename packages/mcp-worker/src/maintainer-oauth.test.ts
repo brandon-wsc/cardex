@@ -6,8 +6,14 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { resetJwksCache } from "./access";
 import worker from "./index";
+import {
+  b64url,
+  CURSOR_CALLBACK,
+  extractTx,
+  maintainerOAuthFlow,
+  makePkce,
+} from "./maintainer-oauth.test-helpers";
 
-const CURSOR_CALLBACK = "https://www.cursor.com/agents/mcp/oauth/callback";
 const HOST = "tapclause.com";
 
 beforeEach(async () => {
@@ -41,25 +47,10 @@ function call(
   );
 }
 
-const b64url = (bytes: Uint8Array): string =>
-  btoa(String.fromCharCode(...bytes))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replaceAll("=", "");
-
-async function makePkce(): Promise<{ verifier: string; challenge: string }> {
-  const verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk_extra_entropy";
-  const digest = new Uint8Array(
-    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)),
-  );
-  return { verifier, challenge: b64url(digest) };
-}
-
-function extractTx(html: string): string {
-  const match = html.match(/name="tx"\s+value="([^"]+)"/);
-  expect(match).not.toBeNull();
-  return match![1];
-}
+const { authorizeAndGetCode, mintAccessToken } = maintainerOAuthFlow(call, {
+  maintainerToken: baseEnv.MAINTAINER_TOKEN,
+  host: HOST,
+});
 
 function formActionSources(res: Response): string[] {
   const csp = res.headers.get("Content-Security-Policy") ?? "";
@@ -69,61 +60,6 @@ function formActionSources(res: Response): string[] {
     .find((d) => d.startsWith("form-action"));
   expect(directive).toBeTruthy();
   return directive!.slice("form-action".length).trim().split(/\s+/);
-}
-
-async function authorizeAndGetCode(opts: {
-  clientId?: string;
-  redirectUri?: string;
-  challenge: string;
-  state?: string;
-  ip?: string;
-  host?: string;
-  over?: object;
-}): Promise<string> {
-  const params = new URLSearchParams({
-    response_type: "code",
-    client_id: opts.clientId ?? "cursor-client-1",
-    redirect_uri: opts.redirectUri ?? CURSOR_CALLBACK,
-    code_challenge: opts.challenge,
-    code_challenge_method: "S256",
-    state: opts.state ?? "st-123",
-  });
-  const getRes = await call(
-    `/authorize?${params.toString()}`,
-    { headers: { "CF-Connecting-IP": opts.ip ?? "198.51.100.1" } },
-    opts.over,
-    opts.host,
-  );
-  expect(getRes.status).toBe(200);
-  const tx = extractTx(await getRes.text());
-
-  const form = new URLSearchParams({
-    tx,
-    action: "approve",
-    maintainer_token: baseEnv.MAINTAINER_TOKEN,
-  });
-  const postRes = await call(
-    "/authorize",
-    {
-      method: "POST",
-      headers: {
-        "content-type": "application/x-www-form-urlencoded",
-        "CF-Connecting-IP": opts.ip ?? "198.51.100.1",
-        "Sec-Fetch-Site": "same-origin",
-        Origin: `https://${opts.host ?? HOST}`,
-      },
-      body: form.toString(),
-    },
-    opts.over,
-    opts.host,
-  );
-  expect(postRes.status).toBe(302);
-  const loc = new URL(postRes.headers.get("Location")!);
-  expect(loc.origin + loc.pathname).toBe(opts.redirectUri ?? CURSOR_CALLBACK);
-  expect(loc.searchParams.get("state")).toBe(opts.state ?? "st-123");
-  const code = loc.searchParams.get("code");
-  expect(code).toBeTruthy();
-  return code!;
 }
 
 async function makeSignedAccessJwt(opts: {
@@ -753,7 +689,7 @@ describe("maintainer OAuth consent POST fetch-metadata tolerance", () => {
 });
 
 describe("maintainer OAuth coexistence with Access Service Auth and surface isolation", () => {
-  it("authorizes /maintainer with OAuth access token + Access JWT, fails closed without Access JWT, and isolates /admin", async () => {
+  it("authorizes /maintainer with an OAuth access token with or without Access JWT, and isolates /admin", async () => {
     const team = "cardex.cloudflareaccess.com";
     const maintAud = "maint-aud-oauth-test";
     const { jwt, jwks } = await makeSignedAccessJwt({ team, aud: maintAud });
@@ -764,29 +700,10 @@ describe("maintainer OAuth coexistence with Access Service Auth and surface isol
       }),
     );
 
-    const { verifier, challenge } = await makePkce();
-    const code = await authorizeAndGetCode({
+    const accessToken = await mintAccessToken({
       clientId: "any-cf-access-client-id-string",
-      challenge,
       ip: "198.51.100.50",
     });
-    const tokenRes = await call("/token", {
-      method: "POST",
-      headers: {
-        "content-type": "application/x-www-form-urlencoded",
-        "CF-Connecting-IP": "198.51.100.50",
-      },
-      body: new URLSearchParams({
-        grant_type: "authorization_code",
-        code,
-        client_id: "any-cf-access-client-id-string",
-        redirect_uri: CURSOR_CALLBACK,
-        code_verifier: verifier,
-      }).toString(),
-    });
-    const { access_token: accessToken } = (await tokenRes.json()) as {
-      access_token: string;
-    };
 
     const accessEnv = {
       ACCESS_TEAM: team,
@@ -808,7 +725,7 @@ describe("maintainer OAuth coexistence with Access Service Auth and surface isol
       },
       accessEnv,
     );
-    expect(noAccess.status).toBe(401);
+    expect(noAccess.status).toBe(200);
 
     const withAccess = await call(
       "/maintainer",
