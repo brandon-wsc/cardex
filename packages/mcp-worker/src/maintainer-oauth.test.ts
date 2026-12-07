@@ -61,6 +61,16 @@ function extractTx(html: string): string {
   return match![1];
 }
 
+function formActionSources(res: Response): string[] {
+  const csp = res.headers.get("Content-Security-Policy") ?? "";
+  const directive = csp
+    .split(";")
+    .map((d) => d.trim())
+    .find((d) => d.startsWith("form-action"));
+  expect(directive).toBeTruthy();
+  return directive!.slice("form-action".length).trim().split(/\s+/);
+}
+
 async function authorizeAndGetCode(opts: {
   clientId?: string;
   redirectUri?: string;
@@ -406,6 +416,7 @@ describe("maintainer OAuth /authorize and /token PKCE flow", () => {
     });
     expect(wrongToken.status).toBe(401);
     expect(wrongToken.headers.get("Location")).toBeNull();
+    expect(formActionSources(wrongToken)).toContain("https://www.cursor.com");
 
     const denied = await call("/authorize", {
       method: "POST",
@@ -507,6 +518,63 @@ describe("maintainer OAuth /authorize and /token PKCE flow", () => {
     expect(refreshed.status).toBe(200);
     const refreshedBody = (await refreshed.json()) as { access_token: string };
     expect(refreshedBody.access_token).toBeTruthy();
+  });
+});
+
+describe("maintainer OAuth consent page CSP form-action", () => {
+  async function getConsentPage(opts: {
+    ip?: string;
+    host?: string;
+    redirectUri?: string;
+    over?: object;
+  }): Promise<Response> {
+    const { challenge } = await makePkce();
+    const params = new URLSearchParams({
+      response_type: "code",
+      client_id: "cursor-client-csp",
+      redirect_uri: opts.redirectUri ?? CURSOR_CALLBACK,
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+    });
+    const res = await call(
+      `/authorize?${params.toString()}`,
+      { headers: { "CF-Connecting-IP": opts.ip ?? "198.51.100.95" } },
+      opts.over,
+      opts.host,
+    );
+    expect(res.status).toBe(200);
+    return res;
+  }
+
+  it("lists 'self' and the allowlisted redirect origin so browsers follow the post-submit 302", async () => {
+    const res = await getConsentPage({});
+    expect(new Set(formActionSources(res))).toEqual(
+      new Set(["'self'", "https://www.cursor.com"]),
+    );
+    expect(res.headers.get("Content-Security-Policy")).toContain(
+      "frame-ancestors 'none'",
+    );
+    expect(res.headers.get("X-Frame-Options")).toBe("DENY");
+  });
+
+  it("includes OAUTH_REDIRECT_URIS origins alongside the defaults", async () => {
+    const res = await getConsentPage({
+      over: {
+        OAUTH_REDIRECT_URIS:
+          "not-a-url, https://claude.ai/api/mcp/auth_callback",
+      },
+    });
+    expect(new Set(formActionSources(res))).toEqual(
+      new Set(["'self'", "https://www.cursor.com", "https://claude.ai"]),
+    );
+  });
+
+  it("includes the loopback redirect origin allowed on a dev host", async () => {
+    const res = await getConsentPage({
+      host: "localhost",
+      redirectUri: "http://localhost:8787/oauth/callback",
+    });
+    expect(formActionSources(res)).toContain("http://localhost:8787");
   });
 });
 
