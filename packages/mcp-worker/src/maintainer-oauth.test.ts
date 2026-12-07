@@ -358,7 +358,7 @@ describe("maintainer OAuth /authorize and /token PKCE flow", () => {
     expect(loc2.searchParams.get("error")).toBe("invalid_scope");
   });
 
-  it("requires valid MAINTAINER_TOKEN and same-origin on POST /authorize, and supports deny", async () => {
+  it("requires valid MAINTAINER_TOKEN and a non-cross-origin Origin on POST /authorize, and supports deny", async () => {
     const { challenge } = await makePkce();
     const params = new URLSearchParams({
       response_type: "code",
@@ -374,11 +374,12 @@ describe("maintainer OAuth /authorize and /token PKCE flow", () => {
     expect(getRes.headers.get("Cache-Control")).toBe("no-store");
     const tx = extractTx(await getRes.text());
 
-    const crossSite = await call("/authorize", {
+    const crossOrigin = await call("/authorize", {
       method: "POST",
       headers: {
         "content-type": "application/x-www-form-urlencoded",
-        "Sec-Fetch-Site": "cross-site",
+        "CF-Connecting-IP": "198.51.100.29",
+        Origin: "https://www.cursor.com",
       },
       body: new URLSearchParams({
         tx,
@@ -386,7 +387,8 @@ describe("maintainer OAuth /authorize and /token PKCE flow", () => {
         maintainer_token: baseEnv.MAINTAINER_TOKEN,
       }).toString(),
     });
-    expect(crossSite.status).toBe(403);
+    expect(crossOrigin.status).toBe(403);
+    expect(await crossOrigin.json()).toEqual({ error: "forbidden" });
 
     const wrongToken = await call("/authorize", {
       method: "POST",
@@ -505,6 +507,158 @@ describe("maintainer OAuth /authorize and /token PKCE flow", () => {
     expect(refreshed.status).toBe(200);
     const refreshedBody = (await refreshed.json()) as { access_token: string };
     expect(refreshedBody.access_token).toBeTruthy();
+  });
+});
+
+describe("maintainer OAuth consent POST fetch-metadata tolerance", () => {
+  async function getFreshTx(ip: string, challenge: string): Promise<string> {
+    const params = new URLSearchParams({
+      response_type: "code",
+      client_id: "cursor-client-matrix",
+      redirect_uri: CURSOR_CALLBACK,
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      state: "st-matrix",
+    });
+    const getRes = await call(`/authorize?${params.toString()}`, {
+      headers: { "CF-Connecting-IP": ip },
+    });
+    expect(getRes.status).toBe(200);
+    return extractTx(await getRes.text());
+  }
+
+  function postConsent(
+    tx: string,
+    headers: Record<string, string>,
+    ip: string,
+  ) {
+    return call("/authorize", {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        "CF-Connecting-IP": ip,
+        ...headers,
+      },
+      body: new URLSearchParams({
+        tx,
+        action: "approve",
+        maintainer_token: baseEnv.MAINTAINER_TOKEN,
+      }).toString(),
+    });
+  }
+
+  function expectCodeRedirect(res: Response) {
+    expect(res.status).toBe(302);
+    const loc = new URL(res.headers.get("Location")!);
+    expect(loc.origin + loc.pathname).toBe(CURSOR_CALLBACK);
+    expect(loc.searchParams.get("code")).toBeTruthy();
+    expect(loc.searchParams.get("state")).toBe("st-matrix");
+  }
+
+  const acceptedHeaders: Array<[string, Record<string, string>]> = [
+    ["no fetch-metadata headers at all", {}],
+    ["Sec-Fetch-Site: none with same-origin Origin", { "Sec-Fetch-Site": "none", Origin: `https://${HOST}` }],
+    ["Sec-Fetch-Site: cross-site with same-origin Origin", { "Sec-Fetch-Site": "cross-site", Origin: `https://${HOST}` }],
+    ["Sec-Fetch-Site: same-site with same-origin Origin", { "Sec-Fetch-Site": "same-site", Origin: `https://${HOST}` }],
+    ["Sec-Fetch-Site: cross-site with no Origin", { "Sec-Fetch-Site": "cross-site" }],
+    ["literal Origin: null", { Origin: "null" }],
+    ["literal Origin: null with Sec-Fetch-Site: none", { Origin: "null", "Sec-Fetch-Site": "none" }],
+    ["same-origin Origin alone", { Origin: `https://${HOST}` }],
+  ];
+
+  for (const [idx, [label, headers]] of acceptedHeaders.entries()) {
+    it(`accepts a valid consent POST with ${label}`, async () => {
+      const ip = `198.51.100.${60 + idx}`;
+      const { challenge } = await makePkce();
+      const tx = await getFreshTx(ip, challenge);
+      expectCodeRedirect(await postConsent(tx, headers, ip));
+    });
+  }
+
+  const rejectedOrigins = [
+    "https://www.cursor.com",
+    "https://evil.example",
+    `http://${HOST}`,
+  ];
+  for (const origin of rejectedOrigins) {
+    it(`rejects a consent POST with concrete cross-origin Origin ${origin}`, async () => {
+      const ip = "198.51.100.80";
+      const { challenge } = await makePkce();
+      const tx = await getFreshTx(ip, challenge);
+      const res = await postConsent(
+        tx,
+        { Origin: origin, "Sec-Fetch-Site": "cross-site" },
+        ip,
+      );
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ error: "forbidden" });
+      expect(res.headers.get("Location")).toBeNull();
+    });
+  }
+
+  it("renders the consent page for an initial POST with authorize query params and no tx, even cross-origin", async () => {
+    const { challenge } = await makePkce();
+    const params = new URLSearchParams({
+      response_type: "code",
+      client_id: "cursor-client-initial-post",
+      redirect_uri: CURSOR_CALLBACK,
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      state: "st-initial",
+    });
+    const res = await call(`/authorize?${params.toString()}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        "CF-Connecting-IP": "198.51.100.90",
+        Origin: "https://www.cursor.com",
+        "Sec-Fetch-Site": "cross-site",
+      },
+      body: "",
+    });
+    expect(res.status).toBe(200);
+    const tx = extractTx(await res.text());
+
+    const approve = await postConsent(
+      tx,
+      { "Sec-Fetch-Site": "none", Origin: `https://${HOST}` },
+      "198.51.100.90",
+    );
+    expect(approve.status).toBe(302);
+    const loc = new URL(approve.headers.get("Location")!);
+    expect(loc.searchParams.get("state")).toBe("st-initial");
+  });
+
+  it("renders the consent page for an initial POST with params in the form body", async () => {
+    const { challenge } = await makePkce();
+    const res = await call("/authorize", {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        "CF-Connecting-IP": "198.51.100.91",
+      },
+      body: new URLSearchParams({
+        response_type: "code",
+        client_id: "cursor-client-form-post",
+        redirect_uri: CURSOR_CALLBACK,
+        code_challenge: challenge,
+        code_challenge_method: "S256",
+      }).toString(),
+    });
+    expect(res.status).toBe(200);
+    extractTx(await res.text());
+  });
+
+  it("400s an initial POST with neither tx nor valid authorize params", async () => {
+    const res = await call("/authorize", {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        "CF-Connecting-IP": "198.51.100.92",
+      },
+      body: "",
+    });
+    expect(res.status).toBe(400);
   });
 });
 

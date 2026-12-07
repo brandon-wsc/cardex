@@ -507,7 +507,6 @@ async function route(
     return handleMaintainerOAuth(request, env, url, {
       ip: clientIp(request),
       allowLoopback: devIdentityAllowed(request, env),
-      sameOrigin: portalFetchAllowed(request, url),
       authRateLimit: RATE.maintainerAuth.limit,
       authRateWindowMs: RATE.maintainerAuth.windowMs,
     });

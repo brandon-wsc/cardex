@@ -43,7 +43,8 @@ Product and architecture decisions. STATUS may point here; **ADRs are the record
 | [0037](./0037-domain-guides-sot.md) | Domain guides single source of truth across Skill, HTTP, and MCP | Accepted — extends 0001, 0003, 0004; HTML guide pages added by 0038 |
 | [0038](./0038-geo-discovery-and-guide-pages.md) | GEO discovery surface, static HTML guide pages, and MCP initialize instructions | Accepted — extends 0004, 0037 |
 | [0039](./0039-maintainer-fail-closed-and-drop-admin-pin.md) | Maintainer fails closed on missing Access config; drop ADMIN_PIN | Accepted — amends 0035 §3, 0036; extended by 0040 |
-| [0040](./0040-maintainer-oauth-pkce.md) | Maintainer MCP OAuth 2.1 Authorization Code + PKCE alongside Access Service Auth | Accepted — extends 0035, 0039 |
+| [0040](./0040-maintainer-oauth-pkce.md) | Maintainer MCP OAuth 2.1 Authorization Code + PKCE alongside Access Service Auth | Accepted — extends 0035, 0039; consent CSRF rule amended by 0041 |
+| [0041](./0041-oauth-consent-origin-gate.md) | OAuth consent POST gates on Origin, not exact same-origin fetch metadata | Accepted — amends 0040 |
 
 ## Format
 
