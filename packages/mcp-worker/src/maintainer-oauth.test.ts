@@ -417,6 +417,7 @@ describe("maintainer OAuth /authorize and /token PKCE flow", () => {
     expect(wrongToken.status).toBe(401);
     expect(wrongToken.headers.get("Location")).toBeNull();
     expect(formActionSources(wrongToken)).toContain("https://www.cursor.com");
+    expect(formActionSources(wrongToken)).toContain("https://cursor.com");
 
     const denied = await call("/authorize", {
       method: "POST",
@@ -546,10 +547,10 @@ describe("maintainer OAuth consent page CSP form-action", () => {
     return res;
   }
 
-  it("lists 'self' and the allowlisted redirect origin so browsers follow the post-submit 302", async () => {
+  it("lists 'self' and the allowlisted redirect origins so browsers follow the post-submit 302", async () => {
     const res = await getConsentPage({});
     expect(new Set(formActionSources(res))).toEqual(
-      new Set(["'self'", "https://www.cursor.com"]),
+      new Set(["'self'", "https://www.cursor.com", "https://cursor.com"]),
     );
     expect(res.headers.get("Content-Security-Policy")).toContain(
       "frame-ancestors 'none'",
@@ -557,24 +558,38 @@ describe("maintainer OAuth consent page CSP form-action", () => {
     expect(res.headers.get("X-Frame-Options")).toBe("DENY");
   });
 
-  it("includes OAUTH_REDIRECT_URIS origins alongside the defaults", async () => {
+  it("includes OAUTH_REDIRECT_URIS origins alongside the defaults, apex for www", async () => {
     const res = await getConsentPage({
       over: {
         OAUTH_REDIRECT_URIS:
-          "not-a-url, https://claude.ai/api/mcp/auth_callback",
+          "not-a-url, https://claude.ai/api/mcp/auth_callback, https://www.other.example/cb",
       },
     });
     expect(new Set(formActionSources(res))).toEqual(
-      new Set(["'self'", "https://www.cursor.com", "https://claude.ai"]),
+      new Set([
+        "'self'",
+        "https://www.cursor.com",
+        "https://cursor.com",
+        "https://claude.ai",
+        "https://www.other.example",
+        "https://other.example",
+      ]),
     );
   });
 
-  it("includes the loopback redirect origin allowed on a dev host", async () => {
+  it("includes the loopback redirect origin allowed on a dev host, without a bogus apex", async () => {
     const res = await getConsentPage({
       host: "localhost",
       redirectUri: "http://localhost:8787/oauth/callback",
     });
-    expect(formActionSources(res)).toContain("http://localhost:8787");
+    expect(new Set(formActionSources(res))).toEqual(
+      new Set([
+        "'self'",
+        "https://www.cursor.com",
+        "https://cursor.com",
+        "http://localhost:8787",
+      ]),
+    );
   });
 });
 

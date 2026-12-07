@@ -1,0 +1,54 @@
+---
+import McpCallout from "./McpCallout.astro";
+import SiteFooter from "./SiteFooter.astro";
+import SiteHeader from "./SiteHeader.astro";
+import { faqPageJsonLd } from "../data/jsonld";
+import { type Locale, localePath, t } from "../i18n";
+import Base from "../layouts/Base.astro";
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const ui = t(locale);
+const home = localePath(locale);
+---
+
+<Base
+  locale={locale}
+  path="/faq"
+  bilingual={true}
+  title={ui.faq.metaTitle}
+  description={ui.faq.metaDescription}
+  jsonLd={faqPageJsonLd(locale)}
+>
+  <SiteHeader locale={locale} path="/faq" />
+  <main id="main">
+    <section class="guides-hero">
+      <div class="wrap">
+        <p class="eyebrow"><a href={home}>TapClause</a> / {ui.faq.eyebrow}</p>
+        <h1>{ui.faq.heading}</h1>
+        <p class="lede">{ui.faq.lede}</p>
+      </div>
+    </section>
+
+    <section class="band">
+      <div class="wrap">
+        <div class="faq">
+          {
+            ui.faq.items.map((item) => (
+              <details open>
+                <summary>{item.q}</summary>
+                <p>{item.a}</p>
+              </details>
+            ))
+          }
+        </div>
+
+        <McpCallout locale={locale} wide />
+      </div>
+    </section>
+  </main>
+  <SiteFooter locale={locale} />
+</Base>

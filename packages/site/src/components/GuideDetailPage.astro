@@ -1,0 +1,115 @@
+---
+import type { MarkdownInstance } from "astro";
+import McpCallout from "./McpCallout.astro";
+import SiteFooter from "./SiteFooter.astro";
+import SiteHeader from "./SiteHeader.astro";
+import { guideCopy, guidePagePath, guides, type SiteGuide } from "../data/guides";
+import { guideJsonLd } from "../data/jsonld";
+import { type Locale, localePath, t } from "../i18n";
+import Base from "../layouts/Base.astro";
+
+const mdModules = import.meta.glob<MarkdownInstance<Record<string, unknown>>>(
+  "../../../../skills/tapclause/references/*.md",
+  { eager: true },
+);
+
+const contentBySlug = new Map(
+  Object.entries(mdModules).map(([path, mod]) => {
+    const slug = (path.split("/").pop() ?? "").replace(/\.md$/, "");
+    return [slug, mod.Content];
+  }),
+);
+
+interface Props {
+  locale: Locale;
+  guide: SiteGuide;
+}
+
+const { locale, guide } = Astro.props;
+const ui = t(locale);
+const copy = guideCopy(locale, guide);
+const Content = contentBySlug.get(guide.slug);
+if (!Content) throw new Error(`Missing compiled markdown for guide: ${guide.slug}`);
+const otherGuides = guides.filter((g) => g.slug !== guide.slug);
+const home = localePath(locale);
+const guidesHome = guidePagePath(locale);
+---
+
+<Base
+  locale={locale}
+  path={guide.htmlPath}
+  bilingual={true}
+  ogType="article"
+  title={`${copy.title} — TapClause`}
+  description={copy.summary}
+  alternateMarkdown={guide.url}
+  jsonLd={guideJsonLd(locale, guide)}
+>
+  <SiteHeader locale={locale} path={guide.htmlPath} />
+  <main id="main">
+    <article class="guide-page">
+      <div class="wrap">
+        <div class="guide-bar">
+          <p class="eyebrow"><a href={home}>TapClause</a> / <a href={guidesHome}>{ui.guides.eyebrow}</a></p>
+          <div class="guide-actions">
+            <span>{ui.guides.reviewedLabel} {guide.last_reviewed_at}</span>
+            <a href={guide.url}>{ui.guides.rawMarkdownLabel}</a>
+            <code>get_guide("{guide.slug}")</code>
+          </div>
+        </div>
+
+        <header class="guide-header">
+          <h1>{copy.title}</h1>
+          <p class="lede">{copy.summary}</p>
+        </header>
+
+        {
+          copy.faqs.length > 0 && (
+            <section class="guide-faq" aria-labelledby="guide-faq-heading">
+              <h2 id="guide-faq-heading">{ui.guides.faqHeading}</h2>
+              <dl>
+                {copy.faqs.map((item) => (
+                  <div class="guide-faq-item">
+                    <dt>{item.q}</dt>
+                    <dd>{item.a}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          )
+        }
+
+        <section class={`guide-ref guide-ref-${locale}`} aria-labelledby="guide-ref-heading">
+          {locale === "zh-HK" && (
+            <div class="guide-ref-head">
+              <h2 id="guide-ref-heading">{ui.guides.referenceHeading}</h2>
+              <p>{ui.guides.referenceNote}</p>
+            </div>
+          )}
+          {locale === "en" && <h2 id="guide-ref-heading" class="sr-only">{ui.guides.referenceHeading}</h2>}
+          <div class="guide-prose" lang="en">
+            <Content />
+          </div>
+        </section>
+
+        <McpCallout locale={locale} guideSlug={guide.slug}>
+          <div class="guide-tags">
+            {guide.keywords.map((kw) => <span>{kw}</span>)}
+          </div>
+        </McpCallout>
+
+        <nav class="guide-more" aria-label={ui.guides.moreHeading}>
+          <h2>{ui.guides.moreHeading}</h2>
+          <ul>
+            {
+              otherGuides.map((g) => (
+                <li><a href={guidePagePath(locale, g.slug)}>{guideCopy(locale, g).title}</a></li>
+              ))
+            }
+          </ul>
+        </nav>
+      </div>
+    </article>
+  </main>
+  <SiteFooter locale={locale} />
+</Base>
