@@ -9,7 +9,7 @@ const files = process.argv.slice(2);
 if (!files.length) throw new Error("usage: submit-proposal.ts <file.json> [...]");
 
 const url = new URL(
-  process.env.MAINTAINER_URL ?? "https://cardex.brandonhk.com/maintainer",
+  process.env.MAINTAINER_URL ?? "https://tapclause.com/maintainer",
 );
 const headers: Record<string, string> = {
   Authorization: `Bearer ${token}`,

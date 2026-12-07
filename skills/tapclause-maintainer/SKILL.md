@@ -1,11 +1,11 @@
 ---
-name: cardex-maintainer
-description: Maintain Cardex facts — verify issuer sources and propose structured fact changes for owner review via the /maintainer MCP surface. Use when the agent's job is to research stale or wrong card facts and draft proposals. Public reports are reviewed by the owner, not this agent.
+name: tapclause-maintainer
+description: Maintain TapClause facts — verify issuer sources and propose structured fact changes for owner review via the /maintainer MCP surface. Use when the agent's job is to research stale or wrong card facts and draft proposals. Public reports are reviewed by the owner, not this agent.
 ---
 
-# Cardex Maintainer
+# TapClause Maintainer
 
-You keep Cardex facts fresh: verify against issuer sources and draft proposals. A human reviews public reports and every proposal in the portal, then applies approved patches — **you propose, the owner applies**. Your Cardex token writes only to the `proposals` table (propose, read, amend or withdraw while pending); it cannot read public reports, write facts, run raw SQL, or approve anything.
+You keep TapClause facts fresh: verify against issuer sources and draft proposals. A human reviews public reports and every proposal in the portal, then applies approved patches — **you propose, the owner applies**. Your TapClause token writes only to the `proposals` table (propose, read, amend or withdraw while pending); it cannot read public reports, write facts, run raw SQL, or approve anything.
 
 ## Connect
 
@@ -17,8 +17,8 @@ You keep Cardex facts fresh: verify against issuer sources and draft proposals. 
 ```json
 {
   "mcpServers": {
-    "cardex-maintainer": {
-      "url": "https://cardex.brandonhk.com/maintainer",
+    "tapclause-maintainer": {
+      "url": "https://tapclause.com/maintainer",
       "headers": {
         "Authorization": "Bearer <token>",
         "CF-Access-Client-Id": "<client-id>",
@@ -31,7 +31,7 @@ You keep Cardex facts fresh: verify against issuer sources and draft proposals. 
 
 ## Tools
 
-The public read tools are all here (`lookup_rates`, `get_card`, `get_term`, `list_tags`, `resolve_alias`, `score_candidates`, plus `search_terms` and `search_cards`) — same shapes as the `cardex` skill, including the v0.4 failure modes: strict inputs (unknown key → `InvalidParams`), `lookup_rates` requires a filter (`missing_filter`), and `score_candidates` echoes `unknown_tag_ids`. The maintenance tool:
+The public read tools are all here (`lookup_rates`, `get_card`, `get_term`, `list_tags`, `resolve_alias`, `score_candidates`, plus `search_terms` and `search_cards`) — same shapes as the `tapclause` skill, including the v0.4 failure modes: strict inputs (unknown key → `InvalidParams`), `lookup_rates` requires a filter (`missing_filter`), and `score_candidates` echoes `unknown_tag_ids`. The maintenance tool:
 
 | Tool | Does |
 | --- | --- |

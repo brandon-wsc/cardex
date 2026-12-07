@@ -4,8 +4,8 @@ import { links, SITE, VERSION } from "../../../data/links";
 
 const card = {
   serverInfo: {
-    name: "cardex",
-    title: "Cardex",
+    name: "tapclause",
+    title: "TapClause",
     version: VERSION,
   },
   description:

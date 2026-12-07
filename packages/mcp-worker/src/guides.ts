@@ -1,11 +1,11 @@
-import annualFeesWaivers from "../../../skills/cardex/references/annual-fees-waivers.md";
-import issuerConventions from "../../../skills/cardex/references/issuer-conventions.md";
-import postingCapsWindows from "../../../skills/cardex/references/posting-caps-windows.md";
-import rewardCurrencies from "../../../skills/cardex/references/reward-currencies.md";
-import settlementAndFx from "../../../skills/cardex/references/settlement-and-fx.md";
-import walletsAndMcc from "../../../skills/cardex/references/wallets-and-mcc.md";
+import annualFeesWaivers from "../../../skills/tapclause/references/annual-fees-waivers.md";
+import issuerConventions from "../../../skills/tapclause/references/issuer-conventions.md";
+import postingCapsWindows from "../../../skills/tapclause/references/posting-caps-windows.md";
+import rewardCurrencies from "../../../skills/tapclause/references/reward-currencies.md";
+import settlementAndFx from "../../../skills/tapclause/references/settlement-and-fx.md";
+import walletsAndMcc from "../../../skills/tapclause/references/wallets-and-mcc.md";
 
-const GUIDE_BASE_URL = "https://cardex.brandonhk.com/guides";
+const GUIDE_BASE_URL = "https://tapclause.com/guides";
 const GUIDE_NOTE =
   "Curated Hong Kong credit-card domain mechanics (not D1 issuer facts). Verify card-specific rates, caps, and terms via lookup_rates, get_card, or get_term.";
 

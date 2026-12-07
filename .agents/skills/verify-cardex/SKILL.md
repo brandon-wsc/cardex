@@ -7,7 +7,7 @@ description: Drive the local Cardex Worker the way a caller does — homepage ov
 
 Prove behavior on a local Worker this run started. Do not attach to an already-running `pnpm dev`, and do not share `packages/mcp-worker/.wrangler`. Two runs need two ports and two `--persist-to` directories.
 
-This checks the local stack (`wrangler dev` plus the built site). It does not open `https://cardex.brandonhk.com`, Cloudflare Access on `/admin`, or remote D1. Those stay unverified.
+This checks the local stack (`wrangler dev` plus the built site). It does not open `https://tapclause.com`, Cloudflare Access on `/admin`, or remote D1. Those stay unverified.
 
 ## Launch
 

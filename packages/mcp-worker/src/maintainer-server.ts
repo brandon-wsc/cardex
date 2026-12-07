@@ -38,7 +38,7 @@ export function buildMaintainerServer(
   usage?: ToolUsage,
 ): McpServer {
   const server = new McpServer({
-    name: "cardex-maintainer",
+    name: "tapclause-maintainer",
     version: "0.0.1",
   });
   trackServerTools(server, usage);

@@ -53,7 +53,7 @@ describe("public tool surface", () => {
     const { client, server } = await connect();
     try {
       expect(client.getServerVersion()).toEqual({
-        name: "cardex",
+        name: "tapclause",
         version: "1.3.0",
       });
       const instructions = client.getInstructions() ?? "";

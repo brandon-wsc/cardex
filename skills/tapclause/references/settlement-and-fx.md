@@ -12,7 +12,7 @@ Hong Kong card issuers price a transaction along two independent axes: **billing
 
 ## The three settlement classes (`ccy_scope`)
 
-Cardex models the three classes issuers distinguish:
+TapClause models the three classes issuers distinguish:
 
 | Class | Meaning | Bilingual / marketing terms | How to pass to `score_candidates` |
 |---|---|---|---|
@@ -32,7 +32,7 @@ When a merchant acquired outside Hong Kong bills in HKD (`hkd_outside_hk`), Visa
 
 ## Foreign-Currency Fee (`non_hkd` / 外幣交易手續費)
 
-A `non_hkd` bill usually incurs an issuer foreign-currency conversion fee (commonly ~1.95% on Visa/Mastercard, ~2% on AE, lower or waived on some UnionPay or specialty cards). Cardex `fx_fee` terms flag the fee in `unknown_exclusions` without deducting a number — net the issuer's stated fee against the gross rebate before comparing cards.
+A `non_hkd` bill usually incurs an issuer foreign-currency conversion fee (commonly ~1.95% on Visa/Mastercard, ~2% on AE, lower or waived on some UnionPay or specialty cards). TapClause `fx_fee` terms flag the fee in `unknown_exclusions` without deducting a number — net the issuer's stated fee against the gross rebate before comparing cards.
 
 ## Dynamic Currency Conversion (DCC / 動態貨幣轉換)
 

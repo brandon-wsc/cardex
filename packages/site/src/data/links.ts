@@ -1,4 +1,4 @@
-export const SITE = "https://cardex.brandonhk.com";
+export const SITE = "https://tapclause.com";
 export const VERSION = "1.3.0";
 
 export const links = {
@@ -11,4 +11,4 @@ export const links = {
   serverCard: `${SITE}/.well-known/mcp/server-card.json`,
 } as const;
 
-export const mcpConfig = `{ "mcpServers": { "cardex": { "url": "${links.mcp}" } } }`;
+export const mcpConfig = `{ "mcpServers": { "tapclause": { "url": "${links.mcp}" } } }`;

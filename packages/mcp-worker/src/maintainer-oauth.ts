@@ -75,7 +75,6 @@ interface AuthorizeParams {
 export interface OAuthHandlerOptions {
   ip: string;
   allowLoopback: boolean;
-  sameOrigin: boolean;
   authRateLimit: number;
   authRateWindowMs: number;
 }
@@ -400,33 +399,37 @@ type AuthorizeValidation =
   | { kind: "redirect"; response: Response }
   | { kind: "ok"; params: AuthorizeParams };
 
-function checkScopeParam(url: URL, redirectUri: string, state: string): Response | null {
-  const scope = url.searchParams.get("scope");
+function checkScopeParam(
+  params: URLSearchParams,
+  redirectUri: string,
+  state: string,
+): Response | null {
+  const scope = params.get("scope");
   if (!scope || scope === OAUTH_SCOPE) return null;
   return oauthErrorRedirect(redirectUri, "invalid_scope", state);
 }
 
 function checkResourceParam(
-  url: URL,
+  params: URLSearchParams,
   redirectUri: string,
   state: string,
   aud: string,
 ): Response | null {
-  const resource = url.searchParams.get("resource");
+  const resource = params.get("resource");
   if (!resource || normalizeTarget(resource) === aud) return null;
   return oauthErrorRedirect(redirectUri, "invalid_target", state);
 }
 
 function checkAuthorizeRequired(
-  url: URL,
+  params: URLSearchParams,
   redirectUri: string,
   state: string,
 ): { codeChallenge: string } | Response {
-  if (url.searchParams.get("response_type") !== "code") {
+  if (params.get("response_type") !== "code") {
     return oauthErrorRedirect(redirectUri, "unsupported_response_type", state);
   }
-  const codeChallenge = url.searchParams.get("code_challenge") ?? "";
-  const method = url.searchParams.get("code_challenge_method") ?? "";
+  const codeChallenge = params.get("code_challenge") ?? "";
+  const method = params.get("code_challenge_method") ?? "";
   if (method !== "S256" || !CHALLENGE_RE.test(codeChallenge)) {
     return oauthErrorRedirect(redirectUri, "invalid_request", state);
   }
@@ -434,12 +437,12 @@ function checkAuthorizeRequired(
 }
 
 function validateClientAndRedirect(
-  url: URL,
+  params: URLSearchParams,
   allowLoopback: boolean,
   extraCsv: string | undefined,
 ): { clientId: string; redirectUri: string } | { kind: "bad"; message: string } {
-  const clientId = url.searchParams.get("client_id") ?? "";
-  const redirectUri = url.searchParams.get("redirect_uri") ?? "";
+  const clientId = params.get("client_id") ?? "";
+  const redirectUri = params.get("redirect_uri") ?? "";
   if (!CLIENT_ID_RE.test(clientId)) {
     return { kind: "bad", message: "Invalid or missing client_id." };
   }
@@ -450,19 +453,20 @@ function validateClientAndRedirect(
 }
 
 function validateAuthorizeQuery(
+  params: URLSearchParams,
   url: URL,
   allowLoopback: boolean,
   extraCsv: string | undefined,
 ): AuthorizeValidation {
-  const base = validateClientAndRedirect(url, allowLoopback, extraCsv);
+  const base = validateClientAndRedirect(params, allowLoopback, extraCsv);
   if ("kind" in base) return base;
-  const state = (url.searchParams.get("state") ?? "").slice(0, 512);
-  const reqCheck = checkAuthorizeRequired(url, base.redirectUri, state);
+  const state = (params.get("state") ?? "").slice(0, 512);
+  const reqCheck = checkAuthorizeRequired(params, base.redirectUri, state);
   if (reqCheck instanceof Response) return { kind: "redirect", response: reqCheck };
   const aud = maintainerResource(url);
   const optErr =
-    checkScopeParam(url, base.redirectUri, state) ??
-    checkResourceParam(url, base.redirectUri, state, aud);
+    checkScopeParam(params, base.redirectUri, state) ??
+    checkResourceParam(params, base.redirectUri, state, aud);
   if (optErr) return { kind: "redirect", response: optErr };
   return {
     kind: "ok",
@@ -494,7 +498,7 @@ function renderConsentPage(
   const errHtml = error ? `<p class="err">${escapeHtml(error)}</p>` : "";
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Authorize Cardex Maintainer MCP</title>
+<title>Authorize TapClause Maintainer MCP</title>
 <style>body{font-family:system-ui,sans-serif;max-width:460px;margin:48px auto;padding:0 16px;color:#111}
 .card{border:1px solid #ddd;border-radius:8px;padding:20px}dl{font-size:14px}dt{font-weight:600;margin-top:8px}
 dd{margin:2px 0 0;word-break:break-all;color:#444}input{width:100%;box-sizing:border-box;padding:10px;margin:12px 0;font-size:14px}
@@ -513,17 +517,10 @@ dd{margin:2px 0 0;word-break:break-all;color:#444}input{width:100%;box-sizing:bo
   return new Response(html, { status, headers: CONSENT_HEADERS });
 }
 
-async function handleAuthorizeGet(
-  url: URL,
+async function respondWithConsent(
+  checked: AuthorizeValidation,
   secret: string,
-  env: OAuthEnv,
-  opts: OAuthHandlerOptions,
 ): Promise<Response> {
-  const checked = validateAuthorizeQuery(
-    url,
-    opts.allowLoopback,
-    env.OAUTH_REDIRECT_URIS,
-  );
   if (checked.kind === "bad") {
     return new Response(checked.message, {
       status: 400,
@@ -541,6 +538,21 @@ async function handleAuthorizeGet(
     exp: Date.now() + TX_TTL_MS,
   } satisfies TxPayload);
   return renderConsentPage(checked.params, tx);
+}
+
+async function handleAuthorizeGet(
+  url: URL,
+  secret: string,
+  env: OAuthEnv,
+  opts: OAuthHandlerOptions,
+): Promise<Response> {
+  const checked = validateAuthorizeQuery(
+    url.searchParams,
+    url,
+    opts.allowLoopback,
+    env.OAUTH_REDIRECT_URIS,
+  );
+  return respondWithConsent(checked, secret);
 }
 
 async function issueAuthCodeRedirect(
@@ -598,14 +610,62 @@ function authorizeApprovalResponse(
   );
 }
 
+// Consent-submit CSRF gate: Origin is the authority. Direct cross-site form
+// POSTs carry the attacker's concrete Origin, so those are rejected. Missing
+// Origin and the literal "null" come from in-app webviews (Cursor / Grok Bot
+// connect cards) submitting the same-origin form — relayed cross-site posts
+// can arrive the same way and are deliberately accepted (ADR 0041), since
+// Sec-Fetch-Site is unreliable there and the signed tx plus the maintainer
+// token itself bind the approval.
+function consentPostOriginAllowed(request: Request, url: URL): boolean {
+  const origin = request.headers.get("Origin");
+  return origin === null || origin === "null" || origin === url.origin;
+}
+
+function mergedAuthorizeParams(url: URL, form: URLSearchParams): URLSearchParams {
+  const merged = new URLSearchParams(url.search);
+  for (const [key, value] of form) merged.set(key, value);
+  return merged;
+}
+
+function handleAuthorizeInitialPost(
+  url: URL,
+  form: URLSearchParams,
+  secret: string,
+  env: OAuthEnv,
+  opts: OAuthHandlerOptions,
+): Promise<Response> {
+  const checked = validateAuthorizeQuery(
+    mergedAuthorizeParams(url, form),
+    url,
+    opts.allowLoopback,
+    env.OAUTH_REDIRECT_URIS,
+  );
+  return respondWithConsent(checked, secret);
+}
+
 async function handleAuthorizePost(
   request: Request,
+  url: URL,
+  secret: string,
+  env: OAuthEnv,
+  opts: OAuthHandlerOptions,
+): Promise<Response> {
+  const form = await readFormBody(request);
+  const txRaw = form.get("tx") ?? "";
+  if (!txRaw) return handleAuthorizeInitialPost(url, form, secret, env, opts);
+  if (!consentPostOriginAllowed(request, url)) {
+    return oauthJson({ error: "forbidden" }, 403);
+  }
+  return handleConsentSubmit(form, txRaw, secret, opts);
+}
+
+async function handleConsentSubmit(
+  form: URLSearchParams,
+  txRaw: string,
   secret: string,
   opts: OAuthHandlerOptions,
 ): Promise<Response> {
-  if (!opts.sameOrigin) return oauthJson({ error: "forbidden" }, 403);
-  const form = await readFormBody(request);
-  const txRaw = form.get("tx") ?? "";
   const tx = await verifyPayload<TxPayload>(secret, KEY_TX, txRaw);
   if (!tx || tx.typ !== "tx") {
     return new Response("Authorization session expired or invalid.", {
@@ -807,7 +867,7 @@ function handleAuthorize(
   opts: OAuthHandlerOptions,
 ): Promise<Response> | Response {
   if (request.method === "GET") return handleAuthorizeGet(url, secret, env, opts);
-  if (request.method === "POST") return handleAuthorizePost(request, secret, opts);
+  if (request.method === "POST") return handleAuthorizePost(request, url, secret, env, opts);
   return new Response("Method not allowed", { status: 405 });
 }
 

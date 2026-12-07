@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 export const siteRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const siteSrc = join(siteRoot, "src");
-const guidesDir = join(siteRoot, "..", "..", "skills", "cardex", "references");
+const guidesDir = join(siteRoot, "..", "..", "skills", "tapclause", "references");
 
 export const MANIFEST_RELATIVE_PATH = join("src", "data", "font-glyphs.json");
 export const FONT_CSS_RELATIVE_PATH = join("src", "styles", "fonts.generated.css");

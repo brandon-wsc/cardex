@@ -7,7 +7,7 @@ import { guideJsonLd } from "../../data/jsonld";
 import Base from "../../layouts/Base.astro";
 
 const mdModules = import.meta.glob<MarkdownInstance<Record<string, unknown>>>(
-  "../../../../../skills/cardex/references/*.md",
+  "../../../../../skills/tapclause/references/*.md",
   { eager: true },
 );
 
@@ -39,7 +39,7 @@ const otherGuides = guides.filter((g) => g.slug !== guide.slug);
   path={guide.htmlPath}
   bilingual={false}
   ogType="article"
-  title={`${guide.title} — Cardex`}
+  title={`${guide.title} — TapClause`}
   description={guide.summary}
   alternateMarkdown={guide.url}
   jsonLd={guideJsonLd(guide)}
@@ -49,7 +49,7 @@ const otherGuides = guides.filter((g) => g.slug !== guide.slug);
     <article class="guide-page">
       <div class="wrap">
         <div class="guide-bar">
-          <p class="eyebrow"><a href="/en">Cardex</a> / <a href="/guides">Guides</a></p>
+          <p class="eyebrow"><a href="/en">TapClause</a> / <a href="/guides">Guides</a></p>
           <div class="guide-actions">
             <span>Reviewed {guide.last_reviewed_at}</span>
             <a href={guide.url}>Raw Markdown</a>
@@ -63,7 +63,7 @@ const otherGuides = guides.filter((g) => g.slug !== guide.slug);
 
         <aside class="guide-note">
           <p>
-            This guide explains Hong Kong market mechanics, not live per-card rates. Verify card-specific figures with your issuer or query Cardex's MCP tools (<code>lookup_rates</code>, <code>get_card</code>, <code>get_term</code>).
+            This guide explains Hong Kong market mechanics, not live per-card rates. Verify card-specific figures with your issuer or query TapClause's MCP tools (<code>lookup_rates</code>, <code>get_card</code>, <code>get_term</code>).
           </p>
           <div class="guide-tags">
             {guide.keywords.map((kw) => <span>{kw}</span>)}
