@@ -10,6 +10,8 @@ interface Props {
 const { locale, path = "/" } = Astro.props;
 const ui = t(locale);
 const home = localePath(locale);
+const isActive = (target: string) =>
+  path === target || (target !== "/" && path.startsWith(`${target}/`));
 ---
 
 <a class="skip" href="#main">{ui.nav.skip}</a>
@@ -19,15 +21,15 @@ const home = localePath(locale);
       <b>TAPCLAUSE</b>
       <span>{ui.nav.tagline}</span>
     </a>
-    <nav aria-label="Primary">
-      <a class="hide-sm" href={`${home}#how`}>{ui.nav.how}</a>
-      <a href="/guides">{ui.nav.guides}</a>
-      <a href={`${home}#faq`}>{ui.nav.faq}</a>
+    <nav aria-label={ui.nav.primaryLabel}>
+      <a href={localePath(locale, "/cards")} aria-current={isActive("/cards") ? "page" : undefined}>{ui.nav.cards}</a>
+      <a href={localePath(locale, "/guides")} aria-current={isActive("/guides") ? "page" : undefined}>{ui.nav.guides}</a>
+      <a href={localePath(locale, "/faq")} aria-current={isActive("/faq") ? "page" : undefined}>{ui.nav.faq}</a>
       <a class="hide-sm" href={links.github}>GitHub</a>
       <div class="lang" role="group" aria-label={ui.nav.languageLabel}>
         {
           locales.map((l) => (
-            <a href={localePath(l, path)} hreflang={l} lang={l} aria-current={l === locale ? "true" : undefined}>
+            <a href={localePath(l, path)} hreflang={l} lang={l} aria-current={l === locale ? "page" : undefined}>
               {localeNames[l]}
             </a>
           ))

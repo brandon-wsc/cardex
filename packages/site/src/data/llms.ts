@@ -1,6 +1,6 @@
 import skillMd from "../../../../skills/tapclause/SKILL.md?raw";
 import { catalog, tools } from "./catalog";
-import { guides } from "./guides";
+import { guideCopy, guidePageUrl, guides } from "./guides";
 import { links, SITE, VERSION } from "./links";
 import { t } from "../i18n";
 
@@ -15,7 +15,10 @@ const toolsList = [
 ].join("\n");
 
 const guidesList = guides
-  .map((g) => `- [${g.title}](${g.htmlUrl}) ([Markdown](${g.url})): ${g.summary}`)
+  .map((g) => {
+    const zh = guideCopy("zh-HK", g);
+    return `- [${g.title}](${guidePageUrl("en", g.slug)}) / [${zh.title}](${guidePageUrl("zh-HK", g.slug)}) ([Markdown](${g.url})): ${g.summary}`;
+  })
   .join("\n");
 
 const issuersList = catalog.issuers.join(", ");
@@ -27,7 +30,7 @@ export const llmsTxt = `# TapClause
 
 TapClause is a pair: an Agent Skill that teaches an assistant what to check before it answers (caps, registration, exclusions, effective dates), and a public remote MCP server that returns the facts. It is open source under the MIT licence.
 
-Keywords (EN / 繁體中文): Hong Kong credit cards, credit card rebate, MCP server, Agent Skill, 香港信用卡, 信用卡回贈, 現金回贈, 里數, 跨境港幣交易費 (CBF), 動態貨幣轉換 (DCC), 電子錢包, 年費豁免.
+Keywords (EN / 繁體中文): Hong Kong credit cards, credit card rebate, MCP server, Agent Skill, 香港信用卡, 信用卡回贈, 現金回贈, 里數, 網購, 食飯, 海外簽賬, 跨境港幣交易費 (CBF), 動態貨幣轉換 (DCC), 電子錢包, Apple Pay, AlipayHK, PayMe, 八達通自動增值, 交稅, 年費豁免.
 
 Status: v${VERSION} released. Verified records link to the issuer's terms with a last-checked date; any unverified record is marked \`provenance.illustrative: true\`.
 
@@ -71,7 +74,12 @@ ${faq}
 
 - [Home (繁體中文，香港)](${SITE}/): landing page in spoken Hong Kong Cantonese
 - [Home (English)](${SITE}/en): English landing page
-- [Guides](${links.guides}): Hong Kong credit-card mechanics guides (HTML + raw Markdown)
+- [Covered Cards (繁體中文，香港)](${SITE}/cards): covered Hong Kong issuers, cards, and spend tags
+- [Covered Cards (English)](${SITE}/en/cards): English coverage directory of issuers, cards, and spend tags
+- [Guides (繁體中文，香港)](${links.guides}): Hong Kong credit-card mechanics guides with Cantonese Q&As + English reference
+- [Guides (English)](${SITE}/en/guides): English Hong Kong credit-card mechanics guides (HTML + raw Markdown)
+- [FAQ (繁體中文，香港)](${SITE}/faq): frequently asked questions in Cantonese
+- [FAQ (English)](${SITE}/en/faq): frequently asked questions in English
 - [Source code](${links.github}): Worker, skill, product spec (docs/PRD.md) and decision records (docs/adr/)
 `;
 

@@ -1,0 +1,19 @@
+---
+import type { GetStaticPaths } from "astro";
+import GuideDetailPage from "../../../components/GuideDetailPage.astro";
+import { guides, type SiteGuide } from "../../../data/guides";
+
+export const getStaticPaths: GetStaticPaths = () =>
+  guides.map((guide) => ({
+    params: { slug: guide.slug },
+    props: { guide },
+  }));
+
+interface Props {
+  guide: SiteGuide;
+}
+
+const { guide } = Astro.props;
+---
+
+<GuideDetailPage locale="en" guide={guide} />

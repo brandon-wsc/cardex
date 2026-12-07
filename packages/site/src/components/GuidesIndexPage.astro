@@ -1,0 +1,65 @@
+---
+import McpCallout from "./McpCallout.astro";
+import SiteFooter from "./SiteFooter.astro";
+import SiteHeader from "./SiteHeader.astro";
+import { guideCopy, guidePagePath, guides } from "../data/guides";
+import { guidesIndexJsonLd } from "../data/jsonld";
+import { type Locale, localePath, t } from "../i18n";
+import Base from "../layouts/Base.astro";
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const ui = t(locale);
+const home = localePath(locale);
+---
+
+<Base
+  locale={locale}
+  path="/guides"
+  bilingual={true}
+  title={ui.guides.metaTitle}
+  description={ui.guides.metaDescription}
+  jsonLd={guidesIndexJsonLd(locale, guides)}
+>
+  <SiteHeader locale={locale} path="/guides" />
+  <main id="main">
+    <section class="guides-hero">
+      <div class="wrap">
+        <p class="eyebrow"><a href={home}>TapClause</a> / {ui.guides.eyebrow}</p>
+        <h1>{ui.guides.heading}</h1>
+        <p class="lede">{ui.guides.lede}</p>
+      </div>
+    </section>
+
+    <section class="band">
+      <div class="wrap">
+        <ul class="guide-list">
+          {
+            guides.map((guide) => {
+              const copy = guideCopy(locale, guide);
+              return (
+                <li class="guide-card">
+                  <div class="guide-meta">
+                    <span>{ui.guides.reviewedLabel} {guide.last_reviewed_at}</span>
+                    <a href={guide.url}>{ui.guides.rawMarkdownLabel}</a>
+                  </div>
+                  <h2><a href={guidePagePath(locale, guide.slug)}>{copy.title}</a></h2>
+                  <p>{copy.summary}</p>
+                  <div class="guide-tags">
+                    {guide.keywords.slice(0, 6).map((kw) => <span>{kw}</span>)}
+                  </div>
+                </li>
+              );
+            })
+          }
+        </ul>
+
+        <McpCallout locale={locale} wide />
+      </div>
+    </section>
+  </main>
+  <SiteFooter locale={locale} />
+</Base>

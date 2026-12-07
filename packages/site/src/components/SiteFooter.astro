@@ -1,12 +1,13 @@
 ---
 import { links } from "../data/links";
-import { type Locale, t } from "../i18n";
+import { type Locale, localePath, t } from "../i18n";
 
 interface Props {
   locale: Locale;
 }
 
-const ui = t(Astro.props.locale);
+const { locale } = Astro.props;
+const ui = t(locale);
 ---
 
 <footer>
@@ -14,11 +15,13 @@ const ui = t(Astro.props.locale);
     <p class="eos">{ui.footer.note}</p>
     <div class="foot-links">
       <div class="foot-nav">
-        <a href="/guides">{ui.footer.guides}</a>
+        <a href={localePath(locale, "/cards")}>{ui.footer.cards}</a>
+        <a href={localePath(locale, "/guides")}>{ui.footer.guides}</a>
+        <a href={localePath(locale, "/faq")}>{ui.footer.faq}</a>
         <a href="/llms.txt">{ui.footer.llms}</a>
         <a href="/skill.md">{ui.footer.skill}</a>
       </div>
-      <a href={links.github}>github.com/brandon-wsc/cardex</a>
+      <a href={links.github}>GitHub</a>
       <span>MIT</span>
     </div>
   </div>
