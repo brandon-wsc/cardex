@@ -42,7 +42,16 @@
     "directory": "../site/dist",
     "binding": "ASSETS",
     "not_found_handling": "404-page",
-    "run_worker_first": ["/mcp", "/maintainer", "/admin*"]
+    "run_worker_first": [
+      "/mcp",
+      "/maintainer",
+      "/admin*",
+      "/.well-known/oauth-protected-resource*",
+      "/.well-known/oauth-authorization-server",
+      "/authorize",
+      "/token",
+      "/register"
+    ]
   },
   // ADMIN_EMAIL is deliberately NOT a var — it is a secret
   // (`wrangler secret put ADMIN_EMAIL`) so the owner address never lands
