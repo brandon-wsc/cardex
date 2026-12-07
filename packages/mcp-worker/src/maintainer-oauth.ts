@@ -610,12 +610,13 @@ function authorizeApprovalResponse(
   );
 }
 
-// Consent-submit CSRF gate: Origin is the authority. A real cross-site form
-// POST from a browser always carries the attacker's concrete Origin, so
-// those are rejected. Missing Origin and the literal "null" come from
-// in-app webviews (Cursor / Grok Bot connect cards) submitting the
-// same-origin form, and Sec-Fetch-Site is unreliable there — the signed tx
-// plus the maintainer token itself bind the approval.
+// Consent-submit CSRF gate: Origin is the authority. Direct cross-site form
+// POSTs carry the attacker's concrete Origin, so those are rejected. Missing
+// Origin and the literal "null" come from in-app webviews (Cursor / Grok Bot
+// connect cards) submitting the same-origin form — relayed cross-site posts
+// can arrive the same way and are deliberately accepted (ADR 0041), since
+// Sec-Fetch-Site is unreliable there and the signed tx plus the maintainer
+// token itself bind the approval.
 function consentPostOriginAllowed(request: Request, url: URL): boolean {
   const origin = request.headers.get("Origin");
   return origin === null || origin === "null" || origin === url.origin;
