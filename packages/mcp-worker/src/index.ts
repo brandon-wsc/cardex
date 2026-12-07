@@ -388,26 +388,22 @@ function handleMcp(
   );
 }
 
-async function maintainerBearerOk(
-  request: Request,
-  env: Env,
-  url: URL,
-): Promise<boolean> {
-  const auth = request.headers.get("Authorization");
-  if (secretEqual(auth, `Bearer ${env.MAINTAINER_TOKEN}`)) return true;
-  return verifyMaintainerAccessToken(
-    auth,
-    env.MAINTAINER_TOKEN,
-    `${url.origin}/maintainer`,
-  );
-}
-
 async function maintainerAuthorized(
   request: Request,
   env: Env,
   url: URL,
 ): Promise<boolean> {
-  if (!(await maintainerBearerOk(request, env, url))) return false;
+  const auth = request.headers.get("Authorization");
+  if (
+    await verifyMaintainerAccessToken(
+      auth,
+      env.MAINTAINER_TOKEN,
+      `${url.origin}/maintainer`,
+    )
+  ) {
+    return true;
+  }
+  if (!secretEqual(auth, `Bearer ${env.MAINTAINER_TOKEN}`)) return false;
   if (env.ACCESS_MAINTAINER_AUD || env.ACCESS_TEAM) {
     return accessServiceToken(request, env);
   }

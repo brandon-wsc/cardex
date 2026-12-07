@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { D1Migration } from "@cloudflare/vitest-plugin";
 import { resetJwksCache } from "./access";
 import worker from "./index";
+import { maintainerOAuthFlow } from "./maintainer-oauth.test-helpers";
 import { decodeBase32, totpCode } from "./totp";
 
 beforeEach(async () => {
@@ -37,6 +38,11 @@ function call(
     createExecutionContext(),
   );
 }
+
+const oauth = maintainerOAuthFlow(call, {
+  maintainerToken: baseEnv.MAINTAINER_TOKEN,
+  host: "cardex.test",
+});
 
 const post = (body: unknown, headers?: Record<string, string>) => ({
   method: "POST",
@@ -122,6 +128,48 @@ describe("maintainer auth", () => {
         headers: {
           "CF-Connecting-IP": "10.0.0.3",
           Authorization: "Bearer test-token",
+        },
+      },
+      {
+        ACCESS_TEAM: "cardex.cloudflareaccess.com",
+        ACCESS_MAINTAINER_AUD: "maint-aud-456",
+      },
+    );
+    expect(res.status).toBe(401);
+  });
+
+  it("authorizes an OAuth access token without Access headers when ACCESS_MAINTAINER_AUD is set", async () => {
+    const accessToken = await oauth.mintAccessToken({
+      clientId: "cursor-client-oauth",
+      ip: "203.0.113.10",
+    });
+    const res = await call(
+      "/maintainer",
+      {
+        method: "POST",
+        headers: {
+          "CF-Connecting-IP": "10.0.0.60",
+          Authorization: `Bearer ${accessToken}`,
+          "content-type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+      },
+      {
+        ACCESS_TEAM: "cardex.cloudflareaccess.com",
+        ACCESS_MAINTAINER_AUD: "maint-aud-456",
+      },
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it("still 401s a garbage bearer without Access headers", async () => {
+    const res = await call(
+      "/maintainer",
+      {
+        headers: {
+          "CF-Connecting-IP": "10.0.0.61",
+          Authorization: "Bearer definitely-not-a-token",
         },
       },
       {
