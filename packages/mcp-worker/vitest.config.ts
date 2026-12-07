@@ -15,15 +15,15 @@ const seedSql = readFileSync(
   .join("\n");
 
 const cardexSkill = readFileSync(
-  new URL("../../skills/cardex/SKILL.md", import.meta.url),
+  new URL("../../skills/tapclause/SKILL.md", import.meta.url),
   "utf8",
 );
 const maintainerSkill = readFileSync(
-  new URL("../../skills/cardex-maintainer/SKILL.md", import.meta.url),
+  new URL("../../skills/tapclause-maintainer/SKILL.md", import.meta.url),
   "utf8",
 );
 const referencesDir = fileURLToPath(
-  new URL("../../skills/cardex/references", import.meta.url),
+  new URL("../../skills/tapclause/references", import.meta.url),
 );
 const guideFiles = Object.fromEntries(
   readdirSync(referencesDir)

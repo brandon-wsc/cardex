@@ -15,7 +15,7 @@ A Hong Kong credit-card rate rarely applies unconditionally. Timing boundaries, 
 Issuers anchor eligibility and cap windows to either the **transaction date** (簽賬日) or the **posting date** (入賬日):
 
 - **Month-end crossover risk:** A spend made near month-end or statement cut-off — especially hotels, airlines, overseas merchants, or online orders charged on dispatch — may post several days later and fall into the **next** window or outside a promo's `post_within_days` deadline.
-- **How Cardex models it:** Terms can carry `anchor`, `anchor_days`, and `post_within_days`, alongside `effective_from` and `effective_to` (inclusive Hong Kong business dates). Read the term `text` via `get_term` when a spend sits near a boundary.
+- **How TapClause models it:** Terms can carry `anchor`, `anchor_days`, and `post_within_days`, alongside `effective_from` and `effective_to` (inclusive Hong Kong business dates). Read the term `text` via `get_term` when a spend sits near a boundary.
 
 ## Cap & minimum-spend windows (`period`)
 
@@ -30,18 +30,18 @@ Caps (`cap_hkd`) and cumulative minimum spends (`threshold_hkd`) reset on a wind
 | `per_transaction` | Evaluated independently on each single transaction | Per transaction / 單一簽賬 |
 | `none` | No recurring period window applies to the term | Non-periodic / 不設週期 |
 
-In `score_candidates`, per-transaction `min_spend` floors auto-evaluate against the spend's HKD amount (`min_spend_unmet` in `failed_terms`). Cumulative `min_spend` floors and `cap` ceilings require `assumptions.month_to_date_spend_hkd` and `assumptions.month_to_date_rebate_hkd`; without them, Cardex keeps those terms in `unknown_exclusions`.
+In `score_candidates`, per-transaction `min_spend` floors auto-evaluate against the spend's HKD amount (`min_spend_unmet` in `failed_terms`). Cumulative `min_spend` floors and `cap` ceilings require `assumptions.month_to_date_spend_hkd` and `assumptions.month_to_date_rebate_hkd`; without them, TapClause keeps those terms in `unknown_exclusions`.
 
 ## Gated offers, quotas & clawbacks
 
 - **Registration (`registration_required`):** Many Hong Kong promos require opt-in via issuer app or webpage (sometimes before spending, or by `register_by`). Unregistered spend earns only the underlying base rate.
-- **First-come-first-served quotas (`quota` / 名額先到先得):** Limited-quota promos carry `quota_n`, but live consumption is not public, so Cardex cannot verify availability automatically. A caller can still settle a `quota` term via `assumptions.checked_exclusions` if the cardholder confirms eligibility; otherwise warn that the quota may already be full.
+- **First-come-first-served quotas (`quota` / 名額先到先得):** Limited-quota promos carry `quota_n`, but live consumption is not public, so TapClause cannot verify availability automatically. A caller can still settle a `quota` term via `assumptions.checked_exclusions` if the cardholder confirms eligibility; otherwise warn that the quota may already be full.
 - **Targeted & eligibility gates (`targeted`, `eligibility`):** Selected-cardholder invites (特選客戶, typically via SMS/email/app push) or new-customer / principal-cardholder rules apply only to qualifying accounts.
 - **Clawbacks (扣回獎賞):** Refunded, cancelled, or reversed transactions — and closing a card shortly after receiving a bonus — allow issuers to debit previously credited rebates or points.
 
 ## Stacking vs non-stacking (`exclusive_group` & `priority`)
 
-Cardex models a named set of mutually exclusive rates with `exclusive_group` and `priority`:
+TapClause models a named set of mutually exclusive rates with `exclusive_group` and `priority`:
 
 - **Same `exclusive_group`:** Rates in the same group **cannot stack** on one spend. Keep only the applicable row with the lowest `priority` number (`1` wins). If applicable rows tie on `priority`, they still do not stack — pick one.
 - **`exclusive_group: null`:** The rate belongs to no exclusive set and stacks freely with other applicable rates (for example, a base rate plus an additive bonus promo).

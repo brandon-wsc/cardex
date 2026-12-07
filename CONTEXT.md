@@ -1,11 +1,11 @@
-# Cardex
+# TapClause
 
 A remote source of structured Hong Kong credit-card facts for other agents.
 
 ## Language
 
 **Caller**:
-An agent that invokes Cardex tools. Cardex has no person using it directly.
+An agent that invokes TapClause tools. TapClause has no person using it directly.
 _Avoid_: User, customer
 
 **Card**:

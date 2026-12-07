@@ -6,7 +6,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 
 const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const MCP_URL =
-  process.env.MCP_URL ?? "https://cardex.brandonhk.com/mcp";
+  process.env.MCP_URL ?? "https://tapclause.com/mcp";
 const LIMIT = Number(process.env.LIMIT ?? 5);
 const TOP_K = 5;
 const CASE_FILES = [

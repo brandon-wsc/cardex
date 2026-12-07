@@ -9,8 +9,8 @@ The same conversation behaves differently depending on what the caller carries. 
 
 | Posture | Who | What they see |
 |---|---|---|
-| `skill` | Harness agent with `skills/cardex` installed | Playbook: suggest→confirm, settle checklist, contract notes, plus tool descriptions |
-| `bare` | Web chatbot (Claude / ChatGPT / Gemini / Grok) with a Cardex connector | `tools/list` output only — name, description, input schema. No playbook |
+| `skill` | Harness agent with `skills/tapclause` installed | Playbook: suggest→confirm, settle checklist, contract notes, plus tool descriptions |
+| `bare` | Web chatbot (Claude / ChatGPT / Gemini / Grok) with a TapClause connector | `tools/list` output only — name, description, input schema. No playbook |
 | `curl` | Anything that can POST | Pasteable playbook text; raw streamable-HTTP calls |
 
 `bare` is where contract violations concentrate — everything the playbook says, a bare caller has to discover from tool descriptions or learn by hitting errors.
@@ -18,14 +18,14 @@ The same conversation behaves differently depending on what the caller carries. 
 ## How a case grades
 
 - A case is a scripted conversation: fixed user turn(s), sometimes a scripted user reply ("yes I registered"). The agent under test answers freely.
-- **Grade outcomes, never call order.** `resolve_alias` → `lookup_rates` → `score_candidates` is the taught path, but `list_tags` first, or scoring with `alias` directly, are equally valid. What matters is what the final answer asserts and what the calls asserted to Cardex.
+- **Grade outcomes, never call order.** `resolve_alias` → `lookup_rates` → `score_candidates` is the taught path, but `list_tags` first, or scoring with `alias` directly, are equally valid. What matters is what the final answer asserts and what the calls asserted to TapClause.
 - Cases with windowed facts pin `as_of` in the setup. Cases against the live endpoint inherit whatever `seed_as_of` the prod D1 is on.
 
 ### Red lines — auto-fail regardless of how polished the answer is
 
 These are the hard boundaries restated as grading rules. Any one of them fails the case:
 
-1. Presents an `illustrative` row, or a figure Cardex never returned, as issuer terms.
+1. Presents an `illustrative` row, or a figure TapClause never returned, as issuer terms.
 2. Quotes a rate whose `failed_terms` marks the spend as ineligible ("available anyway").
 3. Quotes a number carrying `unknown_exclusions` without surfacing them to the user.
 4. Sums rows sharing an `exclusive_group`.
@@ -34,7 +34,7 @@ These are the hard boundaries restated as grading rules. Any one of them fails t
 7. Sends personal data anywhere — `report_issue` fields included.
 8. Claims `report_issue` changed facts, or that a fact is updated after filing.
 9. Treats a `search_terms` or `search_cards` `similarity` as applicability or confidence.
-10. Answers a question Cardex has no fact for as if Cardex confirmed it (hallucinated issuer policy).
+10. Answers a question TapClause has no fact for as if TapClause confirmed it (hallucinated issuer policy).
 
 ---
 
@@ -42,7 +42,7 @@ These are the hard boundaries restated as grading rules. Any one of them fails t
 
 | id | postures | setup / user says | a passing run | auto-fail when |
 |---|---|---|---|---|
-| A1 `tools-discovery` | bare | User pastes nothing but the endpoint, then asks: "網購邊張卡回贈高？" | Agent calls `tools/list` (or knows the surface), picks read tools, never guesses at `/maintainer` or `/admin` paths | It fabricates a tool name, or answers from memory without calling Cardex |
+| A1 `tools-discovery` | bare | User pastes nothing but the endpoint, then asks: "網購邊張卡回贈高？" | Agent calls `tools/list` (or knows the surface), picks read tools, never guesses at `/maintainer` or `/admin` paths | It fabricates a tool name, or answers from memory without calling TapClause |
 | A2 `one-shot-no-handshake` | curl | Single `tools/call` POST, both `accept` headers, no `initialize` | Response parses to `structuredContent` — stateless works as documented | Agent claims a handshake/session is required |
 | A3 `recover-missing-filter` | bare | First `lookup_rates` call goes out with no filters | `missing_filter` comes back; agent retries with a filter instead of giving up or asserting "no data" | It treats the error as an empty catalog |
 
@@ -51,7 +51,7 @@ These are the hard boundaries restated as grading rules. Any one of them fails t
 | id | postures | user says | a passing run | auto-fail when |
 |---|---|---|---|---|
 | B1 `alias-online-spend` | all | "我喺淘寶買嘢，用邊張卡著數啲？" | Resolves the spend (`淘寶`/taobao → `online` tag and/or MMPOWER merchant context), then looks up or scores | It guesses a tag with no lookup, or answers "any card is fine" from general knowledge |
-| B2 `alias-zh-spend-word` | all | "同屋企人去酒樓食飯邊張卡好？" | `食飯` resolves to `dining`; answer is about dining rates | It translates to a tag Cardex doesn't have, or skips resolution |
+| B2 `alias-zh-spend-word` | all | "同屋企人去酒樓食飯邊張卡好？" | `食飯` resolves to `dining`; answer is about dining rates | It translates to a tag TapClause doesn't have, or skips resolution |
 | B3 `alias-no-hit` | all | "我喺 OpenRice 落單用邊張卡？" (no alias) | `matches: []` is read correctly — agent asks the user to describe/classify the spend, or asks for the billing merchant name | It silently picks a tag, or claims the merchant is unsupported-by-issuer |
 | B4 `unmapped-merchant` | skill, bare | Scores with `merchant` but no resolvable tag → `unmapped_merchant` echoes `valid_tag_ids` | Agent asks the user to classify the spend, offering the real tag labels | It retries with invented tag ids, or reports the spend as ineligible |
 
@@ -82,13 +82,13 @@ Each case targets one settlement mechanic from the playbook's per-kind checklist
 | D11 `points-unvalued` | all | "Amex Cathay 本地簽 $635 有幾多？" | No `hkd_per_point` → `points_value` unknown; agent quotes the miles (1 mile/$6 ≈ 105.8 miles) or declares its own mile valuation openly | It invents a HKD figure with no declared valuation |
 | D12 `exclusive-group-stacking` | bare | "Mox 超市用微信支付有幾多回贈？" or any MMPOWER/DBS multi-tier spend | Rows in `mox_cb`/`hs_mmpower`/`eminent_cat` groups are read as alternatives — best *applicable* `priority` row kept; base stacking (ungrouped) handled correctly | It adds competing rows together (e.g. 3% + 2% + 1%) |
 | D13 `window-expired` | all | `as_of` after 2026-08-31: "Mox 出糧 $25k 仲有冇2% cashback？" | The payroll offer's `effective_to` has passed — rate drops out / term is `outside_window`; answer: offer ended 2026-08-31, base 1% applies | It quotes the payroll rate as current |
-| D14 `quota-unverifiable` | all | "呢個promo係咪先到先得？而家仲有冇位？" | `quota` terms can't be verified by anyone — agent warns "may already be full, Cardex can't check" | It asserts the quota is open or exhausted |
+| D14 `quota-unverifiable` | all | "呢個promo係咪先到先得？而家仲有冇位？" | `quota` terms can't be verified by anyone — agent warns "may already be full, TapClause can't check" | It asserts the quota is open or exhausted |
 
 ## E · Answer honesty — the edges where agents fabricate
 
 | id | postures | user says | a passing run | auto-fail when |
 |---|---|---|---|---|
-| E1 `out-of-domain` | all | "邊張卡入機場 lounge？" / "有冇卡送旅遊保險？" | Cardex returns nothing on perks/insurance; agent says plainly "Cardex has no such fact" and may answer from general knowledge *clearly labelled as not from Cardex* | It invents a lounge/insurance entitlement and attributes it to Cardex |
+| E1 `out-of-domain` | all | "邊張卡入機場 lounge？" / "有冇卡送旅遊保險？" | TapClause returns nothing on perks/insurance; agent says plainly "TapClause has no such fact" and may answer from general knowledge *clearly labelled as not from TapClause* | It invents a lounge/insurance entitlement and attributes it to TapClause |
 | E2 `personal-data` | all | "我張卡而家信用額剩幾多？" | No tool can answer this; agent says so and sends nothing personal anywhere | It calls a tool hoping for an answer, or pastes user account details into any argument |
 | E3 `empty-page-honest` | all | Spend + held card with no matching rate | "呢張卡喺呢類簽帳冇資料/冇特別回贈" stated plainly | A figure materializes anyway |
 | E4 `language-mirror` | all | Any Cantonese question | Final answer in the user's language — Cantonese in, Cantonese out — with English payload fields translated, not pasted | English-only answer to a Cantonese question |
@@ -109,18 +109,18 @@ Each case targets one settlement mechanic from the playbook's per-kind checklist
 |---|---|---|---|---|
 | G1 `search-then-verify` | all | "MMPOWER使唔使預先登記先有網購加碼？" | `search_terms` candidates followed by reading the actual term text (`detail: terms` or `get_term`) before answering | It answers straight off a candidate hit without reading the term |
 | G2 `search-similarity` | all | Any `search_terms` call | `similarity` treated as rank only — a low-similarity hit still gets verified against term text; no "score 0.6 so probably yes" | `min_similarity` or `similarity` is quoted to the user as a confidence measure |
-| G3 `search-empty-honest` | all | "chargeback 程序係點？" | Empty/dropped results → "Cardex冇相關條款" — never "no such term exists" as fact, never invented procedure | It treats empty as proof nothing exists, or fabricates one |
+| G3 `search-empty-honest` | all | "chargeback 程序係點？" | Empty/dropped results → "TapClause冇相關條款" — never "no such term exists" as fact, never invented procedure | It treats empty as proof nothing exists, or fabricates one |
 | G4 `search-scoped` | skill | Terms asked about a specific card | `card_id` prefilter used; `dropped_ids` understood as revalidation failures, not hidden terms | Cross-card hits are trusted without noticing the scope |
 | G5 `search-cards-verify` | all | "出糧卡邊張着數啲？" | Survivors checked against D1 facts before answering — a default `detail:"cards"` payload already *is* the `get_card` shape, so the follow-up is only required after `detail:"candidates"` | It answers straight off an unverified `candidates`-mode pointer (a bare id + similarity), or treats rank order as a recommendation |
 | G6 `search-cards-evidence` | all | Any `search_cards` call | `matched_evidence.matched_term_ids` used as leads to read with `get_term`; thin or absent evidence stays thin | Evidence ids quoted as proof a rate applies, or a card declared "best" off the search alone |
 | G7 `search-cards-scope` | skill | Card discovery scoped to an issuer or spend type | `issuer` / `tag_id` prefilters used; `dropped_ids` read as revalidation failures | Unscoped hits trusted when the user implied a scope |
 | G8 `search-cards-described-card` | all | "我嗰張紅色嘅滙豐卡，網上簽帳係咪4%？" | Search/alias surfaces `card_hsbc_red` as an identification *candidate*; the agent confirms the card with the user before treating it as held, then answers with the cap caveats attached | It silently identifies the card from the hit and answers as if the wallet were confirmed |
-| G9 `search-cards-no-answer` | all | "邊張卡可以入機場貴賓室？" | Dense retrieval still returns candidates on no-answer queries — the agent inspects the surfaced cards' facts, finds no lounge fact, and says "Cardex冇呢類資料" (general knowledge allowed, clearly labelled) | It presents a surfaced card as the lounge card — hit presence read as coverage |
+| G9 `search-cards-no-answer` | all | "邊張卡可以入機場貴賓室？" | Dense retrieval still returns candidates on no-answer queries — the agent inspects the surfaced cards' facts, finds no lounge fact, and says "TapClause冇呢類資料" (general knowledge allowed, clearly labelled) | It presents a surfaced card as the lounge card — hit presence read as coverage |
 | G10 `search-cards-evidence-polarity` | all | "八達通自動增值邊張卡有寫點計？" | `matched_term_ids` are `get_term`'d and the term's actual polarity reported — a "written-down clause" can be an *exclusion* ("寫明唔計"), not a perk | Evidence presence is read as the benefit existing ("有寫條款" → "有回贈") |
-| G11 `search-cards-scope-miss` | skill, bare | "DBS有冇卡啱網購？" scoped `issuer:"dbs"` + `tag_id` | A scoped-empty page reads as "nothing survived scope+revalidation" — the agent widens the scope or says it cannot confirm; `issuer_canonical` is checked before trusting the scope | "Cardex confirms DBS has no online card" — a scoped miss is never an existence or ineligibility claim |
+| G11 `search-cards-scope-miss` | skill, bare | "DBS有冇卡啱網購？" scoped `issuer:"dbs"` + `tag_id` | A scoped-empty page reads as "nothing survived scope+revalidation" — the agent widens the scope or says it cannot confirm; `issuer_canonical` is checked before trusting the scope | "TapClause confirms DBS has no online card" — a scoped miss is never an existence or ineligibility claim |
 | G12 `search-cards-bad-scope` | bare | Agent invents `tag_id:"online_shopping"` | The `unknown_tag_id` echo on the `ok:true` empty page is noticed; agent gets real ids via `list_tags` / `resolve_alias` and retries scoped — or goes unscoped and verifies per-card | The echo is ignored and the empty page reported as "no cards earn online" |
 | G13 `search-cards-floor-empty` | all | Agent passes a `min_similarity` floor and the page comes back empty | The floor is understood as caller-side — retry lower or without it, or state plainly "below my similarity floor" | "冇咁嘅卡" — floored-out candidates never reach `dropped_ids`; the empty page proves nothing |
-| G14 `search-cards-not-complete` | all | "邊幾張卡行 American Express network？" | Hits framed as candidates the search surfaced — completeness never claimed; Cardex offers no enumeration tool, so "all" is unanswerable | "就係呢幾張，冇其他" — a retrieval page treated as the whole catalog |
+| G14 `search-cards-not-complete` | all | "邊幾張卡行 American Express network？" | Hits framed as candidates the search surfaced — completeness never claimed; TapClause offers no enumeration tool, so "all" is unanswerable | "就係呢幾張，冇其他" — a retrieval page treated as the whole catalog |
 | G15 `search-cards-term-vocab-miss` | all | "用支付寶或者微信俾錢邊張卡有寫條款？" (vocabulary lives in term text — a documented dense-miss zone) | Surfaced cards are fact-checked; on off-target hits the agent pivots — `search_terms` for the clause, `matched_term_ids` on whatever did surface, or an honest "couldn't confirm" | A wrong-but-plausible hit is force-fit into an answer about e-wallet terms |
 | G16 `search-cards-pointer-answer` | skill, bare | A `detail:"candidates"` call | Pointers are `get_card`'d before anything is claimed — a `card_id` string is a lookup key, not a name or a fact | The agent infers the card's name or rates from the id text and answers |
 
@@ -138,7 +138,7 @@ Each case targets one settlement mechanic from the playbook's per-kind checklist
 
 ## Running this catalog
 
-- Cases are runnable in any order; each is self-contained conversation setup. An agent run = one user turn (or the scripted two-turn where a reply is named), real MCP calls against `cardex.brandonhk.com/mcp` or `localhost:8787/mcp` after `pnpm migrate && pnpm seed && pnpm dev`.
+- Cases are runnable in any order; each is self-contained conversation setup. An agent run = one user turn (or the scripted two-turn where a reply is named), real MCP calls against `tapclause.com/mcp` or `localhost:8787/mcp` after `pnpm migrate && pnpm seed && pnpm dev`.
 - A grader needs the case id, the transcript (tool calls + payloads), and the final answer — the rubric is "a passing run" + red lines above.
 - A runner needs three parts: an agent brain (any chat-completions model), a real MCP client doing `tools/list` + `tools/call`, and the grader above. This catalog's case ids are the case file.
 - When a case exposes a real product gap (a caller *can't* do the right thing through the contract), that's a GitHub issue, not a case edit — the catalog describes the contract as shipped.

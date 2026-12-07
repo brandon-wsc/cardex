@@ -10,9 +10,9 @@ last_reviewed_at: 2026-12-05
 
 Hong Kong credit cards do not all pay in straight HKD statement credit. Comparing rates across issuers requires knowing what currency a rate actually earns, how it redeems, and what friction sits between earning and spending it.
 
-## Two earning shapes in Cardex (`rates.kind`)
+## Two earning shapes in TapClause (`rates.kind`)
 
-Every rate row in Cardex uses one of two `kind` values:
+Every rate row in TapClause uses one of two `kind` values:
 
 | `kind` | What the card earns | How `score_candidates` values it |
 |---|---|---|
@@ -40,7 +40,7 @@ Hong Kong miles earners mainly target **Asia Miles (亞洲萬里通)**, **Avios*
 
 ## Setting `assumptions.hkd_per_point`
 
-Cardex never invents a point valuation because value depends on both the cardholder's goal and the rate's `unit`:
+TapClause never invents a point valuation because value depends on both the cardholder's goal and the rate's `unit`:
 
 - **Cash-out goal:** Value `hkd_per_point` at the issuer's cash-offset redemption rate for one point of that card's currency.
 - **Miles goal (`hkd_per_mile`):** Pass the cardholder's HKD-per-mile valuation directly (`score_candidates` computes `amount / value × hkd_per_point`).

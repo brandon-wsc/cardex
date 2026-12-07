@@ -23,4 +23,4 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Smoke check prod
         working-directory: packages/mcp-worker
-        run: pnpm smoke https://cardex.brandonhk.com
+        run: pnpm smoke https://tapclause.com

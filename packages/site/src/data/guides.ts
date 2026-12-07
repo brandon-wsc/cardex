@@ -15,7 +15,7 @@ export interface SiteGuide {
 }
 
 const rawModules = import.meta.glob<string>(
-  "../../../../skills/cardex/references/*.md",
+  "../../../../skills/tapclause/references/*.md",
   { query: "?raw", import: "default", eager: true },
 );
 

@@ -1,22 +1,22 @@
 ---
-name: cardex
-description: Query the Cardex remote MCP for Hong Kong credit-card rebate facts — rates, caps, exclusions, spend tags, merchant aliases, and promo conditions. Use when an agent needs to look up what a HK credit card earns on a spend, check a cap or exclusion, verify whether a promo applies, or report a stale figure. Facts only — Cardex never names a best card.
+name: tapclause
+description: Query the TapClause remote MCP for Hong Kong credit-card rebate facts — rates, caps, exclusions, spend tags, merchant aliases, and promo conditions. Use when an agent needs to look up what a HK credit card earns on a spend, check a cap or exclusion, verify whether a promo applies, or report a stale figure. Facts only — TapClause never names a best card.
 ---
 
-# Cardex
+# TapClause
 
-Remote MCP of structured Hong Kong credit-card facts. You connect, ask narrow questions, and do your own ranking. Cardex returns records; it never recommends a card — **you** own the judgment and the user conversation.
+Remote MCP of structured Hong Kong credit-card facts. You connect, ask narrow questions, and do your own ranking. TapClause returns records; it never recommends a card — **you** own the judgment and the user conversation.
 
 ## Connect
 
 - **Endpoint:** `POST {BASE_URL}/mcp` — streamable HTTP transport, stateless, no auth.
-- **Local dev:** `http://localhost:8787/mcp` after `pnpm migrate && pnpm seed && pnpm dev` in the cardex repo.
-- **Hosted:** `https://cardex.brandonhk.com/mcp` (custom domain; workers.dev is disabled).
+- **Local dev:** `http://localhost:8787/mcp` after `pnpm migrate && pnpm seed && pnpm dev` in the tapclause repo.
+- **Hosted:** `https://tapclause.com/mcp` (custom domain; workers.dev is disabled).
 
 Example client config:
 
 ```json
-{ "mcpServers": { "cardex": { "url": "https://cardex.brandonhk.com/mcp" } } }
+{ "mcpServers": { "tapclause": { "url": "https://tapclause.com/mcp" } } }
 ```
 
 ### No MCP client?
@@ -63,7 +63,7 @@ Discovery tools nominate; D1 answers. A `search_cards` / `search_terms` hit or a
 
 ## Suggest, then confirm the wallet
 
-Cardex never learns which cards the user holds — there is no wallet endpoint.
+TapClause never learns which cards the user holds — there is no wallet endpoint.
 
 1. To **compare held cards**: ask the user which cards they have, map each name through `resolve_alias` or `search_cards`, and confirm any ambiguous hit with the user *before* using it. Then pass the confirmed ids as `card_ids` to `lookup_rates` / `score_candidates`.
 2. To **suggest cards they don't hold**: `search_cards` the use case, rank the results yourself, and present candidates. A suggestion is not a claim the user owns the card — phrase it as "cards that earn well here include…".
@@ -76,10 +76,10 @@ Each `score_candidates` row has three lists-worth of signals. Read all of them b
 
 - `calculated_rebate_hkd` — the math, or `null`. Null is not "zero"; check why.
 - `failed_terms` — **dead** conditions: the spend deterministically fails (e.g. `min_spend_unmet:<term id>`). Do not present that rate as available. Distinct from unknowns — failed means settled-and-false.
-- `unknown_exclusions` — conditions Cardex **cannot verify**: `<kind>:<term id>` entries, `cap_remaining:<id>`, `points_value`, `term_outside_window:<id>`. These mean "verify before you quote," not "the rate fails."
+- `unknown_exclusions` — conditions TapClause **cannot verify**: `<kind>:<term id>` entries, `cap_remaining:<id>`, `points_value`, `term_outside_window:<id>`. These mean "verify before you quote," not "the rate fails."
 - `exclusive_group` + `priority` — rows sharing an `exclusive_group` cannot stack: one spend earns at most one row per group. Keep the applicable row with the best `priority` (1 is highest precedence); rows tied on `priority` still do not stack — pick one (the higher `calculated_rebate_hkd`). A `null` group means the rate is in no set and stacks with anything. Never add competing rows together.
 - `merchant_checked` — echoes the `merchant` you passed, so the user can see what was checked.
-- `currency` / `fx_rate` / `amount_hkd` — the payload echoes the billing currency, the `hkd_per_foreign_unit` used, and the effective HKD spend. Non-HKD spends convert as `amount × hkd_per_foreign_unit`; Cardex never picks an FX rate — you declare it. **`amount_hkd` states the amount, not the billing currency** — when the user says the bill lands in HKD (incl. HKD-settled overseas websites), pass `currency: "HKD"` explicitly, or `settlement`-class terms stay `unknown` instead of failing deterministically.
+- `currency` / `fx_rate` / `amount_hkd` — the payload echoes the billing currency, the `hkd_per_foreign_unit` used, and the effective HKD spend. Non-HKD spends convert as `amount × hkd_per_foreign_unit`; TapClause never picks an FX rate — you declare it. **`amount_hkd` states the amount, not the billing currency** — when the user says the bill lands in HKD (incl. HKD-settled overseas websites), pass `currency: "HKD"` explicitly, or `settlement`-class terms stay `unknown` instead of failing deterministically.
 
 ## Settling terms
 
@@ -87,7 +87,7 @@ Each `score_candidates` row has three lists-worth of signals. Read all of them b
 
 | Kind | What it is | What settles it |
 | --- | --- | --- |
-| `cap` | Rebate ceiling per period | `month_to_date_rebate_hkd` — Cardex clamps automatically when provided |
+| `cap` | Rebate ceiling per period | `month_to_date_rebate_hkd` — TapClause clamps automatically when provided |
 | `min_spend` | Spend floor before the rate applies | Per-transaction floors auto-check against the spend's HKD amount (fail → `min_spend_unmet`). Cumulative floors need `month_to_date_spend_hkd`; without it the term stays unknown |
 | `merchant_list` | Named-merchant whitelist | Pass `merchant`. A hit clears it; **a miss keeps it unknown** — fuzzy matching can prove membership, never non-membership. Check `merchant_checked` and consider asking the user for the receipt name |
 | `exclusion` | A condition that kills the rate | `checked_exclusions` with the `exclusion_key` — only when the user confirms it does not apply |
@@ -109,7 +109,7 @@ A term stays in `unknown_exclusions` until you settle it. Quoting a number with 
 - **Confirm card hits with the user.** A card id from an alias or `search_cards` is a candidate, not an identification — unless the user's words match the alias text exactly. "My HSBC card" surfacing `card_hsbc_red` does not mean they hold the Red card; ask which card they mean.
 - **Issuer-only queries are ambiguous by nature.** If the query is an issuer name and hits land on a specific card, treat the hits as suggestions to confirm, not answers.
 - **Multiple hits are good news,** not noise — they expose the ambiguity. Offer them to the user rather than choosing one.
-- **`matches: []` means Cardex does not know the name.** Fall back to asking the user for a spend description or the card's full name; do not guess a tag.
+- **`matches: []` means TapClause does not know the name.** Fall back to asking the user for a spend description or the card's full name; do not guess a tag.
 
 ## Guides
 

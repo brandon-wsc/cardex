@@ -494,7 +494,7 @@ function renderConsentPage(
   const errHtml = error ? `<p class="err">${escapeHtml(error)}</p>` : "";
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Authorize Cardex Maintainer MCP</title>
+<title>Authorize TapClause Maintainer MCP</title>
 <style>body{font-family:system-ui,sans-serif;max-width:460px;margin:48px auto;padding:0 16px;color:#111}
 .card{border:1px solid #ddd;border-radius:8px;padding:20px}dl{font-size:14px}dt{font-weight:600;margin-top:8px}
 dd{margin:2px 0 0;word-break:break-all;color:#444}input{width:100%;box-sizing:border-box;padding:10px;margin:12px 0;font-size:14px}

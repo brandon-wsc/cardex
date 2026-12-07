@@ -1,5 +1,5 @@
 import seedSql from "../../../../seed/seed.sql?raw";
-import skillMd from "../../../../skills/cardex/SKILL.md?raw";
+import skillMd from "../../../../skills/tapclause/SKILL.md?raw";
 
 export interface CatalogCard {
   name: string;

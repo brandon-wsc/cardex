@@ -1,12 +1,5 @@
 name: Deploy
 
-# Deploy the worker to prod on every merge to main that touches
-# packages/mcp-worker, packages/site (its static assets, ADR 0004), or
-# skills/cardex (served as /skill.md and /guides/<slug>.md, and bundled into
-# get_guide, ADR 0037). Migrations are applied to prod D1 first — additive
-# only, and the PR review is the schema gate (AGENTS.md). Manual trigger
-# redeploys the current main without a merge.
-#
 # Required repo secrets:
 #   CLOUDFLARE_API_TOKEN   - user API token with Account -> Workers Scripts
 #                          -> Edit *and* Account -> D1 -> Edit (same secret
@@ -17,7 +10,7 @@ name: Deploy
 on:
   push:
     branches: [main]
-    paths: ["packages/mcp-worker/**", "packages/site/**", "skills/cardex/**"]
+    paths: ["packages/mcp-worker/**", "packages/site/**", "skills/tapclause/**"]
   workflow_dispatch: {}
 
 concurrency:
@@ -53,4 +46,4 @@ jobs:
         run: pnpm wrangler deploy
       - name: Smoke check prod
         working-directory: packages/mcp-worker
-        run: pnpm smoke https://cardex.brandonhk.com
+        run: pnpm smoke https://tapclause.com

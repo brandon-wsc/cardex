@@ -10,7 +10,7 @@ last_reviewed_at: 2026-12-05
 
 Many Hong Kong credit cards publish a headline annual fee (`fee_hkd`) that cardholders rarely pay in practice — while a smaller group of premium or miles cards enforce hard annual fees. Distinguishing official issuer waivers from community-reported goodwill waivers prevents misleading advice.
 
-## Cardex `card_fees` and `waiver_policy` vocabulary
+## TapClause `card_fees` and `waiver_policy` vocabulary
 
 Annual fees live in `card_fees` (returned by `get_card`), separate from rate `terms`. Each fee record carries two distinct citations: `source_url` (the issuer's official fee schedule) and `waiver_source_url` (evidence for the waiver claim, which may be an issuer page or a community report).
 
