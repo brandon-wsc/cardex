@@ -1,11 +1,37 @@
 import { type Locale, localePath, locales, t } from "../i18n";
-import { tools } from "./catalog";
-import type { SiteGuide } from "./guides";
+import { catalog, tools } from "./catalog";
+import { guideCopy, guidePageUrl, type SiteGuide } from "./guides";
 import { links, SITE, VERSION } from "./links";
+
+function mcpWebApiNode(): object {
+  return {
+    "@context": "https://schema.org",
+    "@type": "WebAPI",
+    "@id": `${SITE}/#mcp`,
+    name: "TapClause Remote MCP",
+    url: links.mcp,
+    documentation: links.serverCard,
+    subjectOf: links.skill,
+    provider: { "@id": `${SITE}/#software` },
+    isAccessibleForFree: true,
+    areaServed: { "@type": "AdministrativeArea", name: "Hong Kong" },
+    potentialAction: {
+      "@type": "SearchAction",
+      name: "Query Hong Kong credit-card facts via TapClause MCP",
+      target: {
+        "@type": "EntryPoint",
+        urlTemplate: links.mcp,
+        httpMethod: "POST",
+        contentType: "application/json",
+      },
+    },
+  };
+}
 
 export function homeJsonLd(locale: Locale): object[] {
   const ui = t(locale);
   const pageUrl = `${SITE}${localePath(locale)}`;
+  const faqUrl = `${SITE}${localePath(locale, "/faq")}`;
   return [
     {
       "@context": "https://schema.org",
@@ -18,7 +44,7 @@ export function homeJsonLd(locale: Locale): object[] {
       hasPart: [
         { "@id": `${SITE}/#software` },
         { "@id": `${SITE}/#mcp` },
-        { "@id": `${pageUrl}#faq` },
+        { "@id": `${faqUrl}#faq` },
       ],
     },
     {
@@ -53,79 +79,141 @@ export function homeJsonLd(locale: Locale): object[] {
       ],
       featureList: tools.map((tool) => tool.name),
     },
+    mcpWebApiNode(),
+  ];
+}
+
+export function cardsIndexJsonLd(locale: Locale): object[] {
+  const ui = t(locale);
+  const pageUrl = `${SITE}${localePath(locale, "/cards")}`;
+  const homeUrl = `${SITE}${localePath(locale)}`;
+  return [
     {
       "@context": "https://schema.org",
-      "@type": "WebAPI",
-      "@id": `${SITE}/#mcp`,
-      name: "TapClause Remote MCP",
-      url: links.mcp,
-      documentation: links.skill,
-      provider: { "@id": `${SITE}/#software` },
-      isAccessibleForFree: true,
-      areaServed: { "@type": "AdministrativeArea", name: "Hong Kong" },
+      "@type": "CollectionPage",
+      "@id": `${pageUrl}#collection`,
+      name: ui.cardsPage.metaTitle,
+      description: ui.cardsPage.metaDescription,
+      url: pageUrl,
+      inLanguage: locale,
+      isPartOf: { "@id": `${SITE}/#website` },
+      mentions: { "@id": `${SITE}/#mcp` },
+      mainEntity: {
+        "@type": "ItemList",
+        itemListElement: catalog.cards.map((card, i) => ({
+          "@type": "ListItem",
+          position: i + 1,
+          name: `${card.issuer} ${card.name}`,
+        })),
+      },
     },
+    mcpWebApiNode(),
+    {
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        { "@type": "ListItem", position: 1, name: "TapClause", item: homeUrl },
+        { "@type": "ListItem", position: 2, name: ui.cardsPage.eyebrow, item: pageUrl },
+      ],
+    },
+  ];
+}
+
+export function faqPageJsonLd(locale: Locale): object[] {
+  const ui = t(locale);
+  const pageUrl = `${SITE}${localePath(locale, "/faq")}`;
+  const homeUrl = `${SITE}${localePath(locale)}`;
+  return [
     {
       "@context": "https://schema.org",
       "@type": "FAQPage",
       "@id": `${pageUrl}#faq`,
-      url: `${pageUrl}#faq`,
+      name: ui.faq.metaTitle,
+      description: ui.faq.metaDescription,
+      url: pageUrl,
       inLanguage: locale,
       isPartOf: { "@id": `${SITE}/#website` },
+      mentions: { "@id": `${SITE}/#mcp` },
       mainEntity: ui.faq.items.map((item) => ({
         "@type": "Question",
         name: item.q,
         acceptedAnswer: { "@type": "Answer", text: item.a },
       })),
     },
-  ];
-}
-
-export function guidesIndexJsonLd(guides: SiteGuide[]): object[] {
-  return [
-    {
-      "@context": "https://schema.org",
-      "@type": "CollectionPage",
-      "@id": `${links.guides}#collection`,
-      name: "Hong Kong Credit-Card Guides — TapClause",
-      url: links.guides,
-      inLanguage: "en",
-      isPartOf: { "@id": `${SITE}/#website` },
-      mainEntity: {
-        "@type": "ItemList",
-        itemListElement: guides.map((g, i) => ({
-          "@type": "ListItem",
-          position: i + 1,
-          name: g.title,
-          description: g.summary,
-          url: g.htmlUrl,
-        })),
-      },
-    },
+    mcpWebApiNode(),
     {
       "@context": "https://schema.org",
       "@type": "BreadcrumbList",
       itemListElement: [
-        { "@type": "ListItem", position: 1, name: "TapClause", item: `${SITE}/` },
-        { "@type": "ListItem", position: 2, name: "Guides", item: links.guides },
+        { "@type": "ListItem", position: 1, name: "TapClause", item: homeUrl },
+        { "@type": "ListItem", position: 2, name: ui.faq.eyebrow, item: pageUrl },
       ],
     },
   ];
 }
 
-export function guideJsonLd(guide: SiteGuide): object[] {
+export function guidesIndexJsonLd(locale: Locale, guides: SiteGuide[]): object[] {
+  const ui = t(locale);
+  const indexUrl = guidePageUrl(locale);
+  const homeUrl = `${SITE}${localePath(locale)}`;
   return [
     {
       "@context": "https://schema.org",
+      "@type": "CollectionPage",
+      "@id": `${indexUrl}#collection`,
+      name: ui.guides.metaTitle,
+      description: ui.guides.metaDescription,
+      url: indexUrl,
+      inLanguage: locale,
+      isPartOf: { "@id": `${SITE}/#website` },
+      mentions: { "@id": `${SITE}/#mcp` },
+      mainEntity: {
+        "@type": "ItemList",
+        itemListElement: guides.map((g, i) => {
+          const copy = guideCopy(locale, g);
+          return {
+            "@type": "ListItem",
+            position: i + 1,
+            name: copy.title,
+            description: copy.summary,
+            url: guidePageUrl(locale, g.slug),
+          };
+        }),
+      },
+    },
+    mcpWebApiNode(),
+    {
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        { "@type": "ListItem", position: 1, name: "TapClause", item: homeUrl },
+        { "@type": "ListItem", position: 2, name: ui.guides.eyebrow, item: indexUrl },
+      ],
+    },
+  ];
+}
+
+export function guideJsonLd(locale: Locale, guide: SiteGuide): object[] {
+  const ui = t(locale);
+  const copy = guideCopy(locale, guide);
+  const pageUrl = guidePageUrl(locale, guide.slug);
+  const indexUrl = guidePageUrl(locale);
+  const homeUrl = `${SITE}${localePath(locale)}`;
+
+  const nodes: object[] = [
+    {
+      "@context": "https://schema.org",
       "@type": "TechArticle",
-      "@id": `${guide.htmlUrl}#article`,
-      headline: guide.title,
-      description: guide.summary,
-      url: guide.htmlUrl,
+      "@id": `${pageUrl}#article`,
+      headline: copy.title,
+      description: copy.summary,
+      url: pageUrl,
       dateModified: guide.last_reviewed_at,
-      inLanguage: "en",
+      inLanguage: locale,
       keywords: guide.keywords,
       isPartOf: { "@id": `${SITE}/#website` },
       publisher: { "@id": `${SITE}/#software` },
+      mentions: { "@id": `${SITE}/#mcp` },
       about: { "@type": "AdministrativeArea", name: "Hong Kong" },
       encoding: {
         "@type": "MediaObject",
@@ -133,14 +221,33 @@ export function guideJsonLd(guide: SiteGuide): object[] {
         contentUrl: guide.url,
       },
     },
+    mcpWebApiNode(),
     {
       "@context": "https://schema.org",
       "@type": "BreadcrumbList",
       itemListElement: [
-        { "@type": "ListItem", position: 1, name: "TapClause", item: `${SITE}/` },
-        { "@type": "ListItem", position: 2, name: "Guides", item: links.guides },
-        { "@type": "ListItem", position: 3, name: guide.title, item: guide.htmlUrl },
+        { "@type": "ListItem", position: 1, name: "TapClause", item: homeUrl },
+        { "@type": "ListItem", position: 2, name: ui.guides.eyebrow, item: indexUrl },
+        { "@type": "ListItem", position: 3, name: copy.title, item: pageUrl },
       ],
     },
   ];
+
+  if (copy.faqs.length > 0) {
+    nodes.push({
+      "@context": "https://schema.org",
+      "@type": "FAQPage",
+      "@id": `${pageUrl}#faq`,
+      url: `${pageUrl}#faq`,
+      inLanguage: locale,
+      isPartOf: { "@id": `${pageUrl}#article` },
+      mainEntity: copy.faqs.map((item) => ({
+        "@type": "Question",
+        name: item.q,
+        acceptedAnswer: { "@type": "Answer", text: item.a },
+      })),
+    });
+  }
+
+  return nodes;
 }

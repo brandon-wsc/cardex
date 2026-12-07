@@ -1,0 +1,70 @@
+---
+import McpCallout from "./McpCallout.astro";
+import SiteFooter from "./SiteFooter.astro";
+import SiteHeader from "./SiteHeader.astro";
+import { catalog } from "../data/catalog";
+import { cardsIndexJsonLd } from "../data/jsonld";
+import { type Locale, localePath, t } from "../i18n";
+import Base from "../layouts/Base.astro";
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const ui = t(locale);
+const home = localePath(locale);
+const cardsByIssuer = catalog.issuers.map((issuer) => ({
+  issuer,
+  cards: catalog.cards.filter((c) => c.issuer === issuer),
+}));
+---
+
+<Base
+  locale={locale}
+  path="/cards"
+  bilingual={true}
+  title={ui.cardsPage.metaTitle}
+  description={ui.cardsPage.metaDescription}
+  jsonLd={cardsIndexJsonLd(locale)}
+>
+  <SiteHeader locale={locale} path="/cards" />
+  <main id="main">
+    <section class="guides-hero">
+      <div class="wrap">
+        <p class="eyebrow"><a href={home}>TapClause</a> / {ui.cardsPage.eyebrow}</p>
+        <h1>{ui.cardsPage.heading}</h1>
+        <p class="lede">{ui.cardsPage.lede}</p>
+      </div>
+    </section>
+
+    <section class="band">
+      <div class="wrap">
+        <div class="coverage">
+          <div>
+            <h2>{ui.coverage.issuersLabel}</h2>
+            <ul class="cov-cards">
+              {
+                cardsByIssuer.map((row) => (
+                  <li>
+                    <b>{row.issuer}</b>
+                    <span>{row.cards.map((c) => c.name).join(" · ")}</span>
+                  </li>
+                ))
+              }
+            </ul>
+          </div>
+          <div>
+            <h2>{ui.coverage.tagsLabel}</h2>
+            <div class="cov-tags">
+              {catalog.tags.map((tag) => <span>{tag.label}</span>)}
+            </div>
+          </div>
+        </div>
+
+        <McpCallout locale={locale} wide />
+      </div>
+    </section>
+  </main>
+  <SiteFooter locale={locale} />
+</Base>

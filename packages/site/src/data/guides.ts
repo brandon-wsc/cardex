@@ -1,4 +1,11 @@
-import { SITE } from "./links";
+import { type Locale, localePath, t } from "../i18n";
+import { catalog } from "./catalog";
+import { links, SITE } from "./links";
+
+export interface GuideFaq {
+  q: string;
+  a: string;
+}
 
 export interface SiteGuide {
   slug: string;
@@ -8,7 +15,6 @@ export interface SiteGuide {
   related_term_kinds: string[];
   last_reviewed_at: string;
   htmlPath: string;
-  htmlUrl: string;
   url: string;
   body: string;
   raw: string;
@@ -78,7 +84,6 @@ export const guides: SiteGuide[] = Object.entries(rawModules)
       slug,
       ...meta,
       htmlPath: `/guides/${slug}`,
-      htmlUrl: `${SITE}/guides/${slug}`,
       url: `${SITE}/guides/${slug}.md`,
       raw,
     };
@@ -90,3 +95,45 @@ export const latestGuideReviewDate: string = guides
   .filter(Boolean)
   .sort()
   .at(-1) ?? "";
+
+export function guidePagePath(locale: Locale, slug?: string): string {
+  return localePath(locale, slug ? `/guides/${slug}` : "/guides");
+}
+
+export function guidePageUrl(locale: Locale, slug?: string): string {
+  return `${SITE}${guidePagePath(locale, slug)}`;
+}
+
+export function guideCopy(
+  locale: Locale,
+  guide: SiteGuide,
+): { title: string; summary: string; faqs: GuideFaq[] } {
+  const items = t(locale).guides.items as Record<
+    string,
+    { title: string; summary: string; faqs: GuideFaq[] } | undefined
+  >;
+  const localized = items[guide.slug];
+  return {
+    title: localized?.title ?? guide.title,
+    summary: localized?.summary ?? guide.summary,
+    faqs: localized?.faqs ?? [],
+  };
+}
+
+export function guideMarkdownWithMcpFooter(guide: SiteGuide): string {
+  const snapshot = catalog.seedAsOf ? ` (seed snapshot as of ${catalog.seedAsOf})` : "";
+  return `${guide.raw.trimEnd()}
+
+---
+
+## Live Card Facts (TapClause MCP)
+
+This guide covers Hong Kong market mechanics${snapshot}, not live per-card rates.
+For live card terms, wallet filtering, and net-rebate calculations, connect to TapClause's public, no-auth Remote MCP server:
+
+- MCP endpoint: \`POST ${links.mcp}\` (streamable HTTP, stateless, no auth)
+- MCP Server Card: ${links.serverCard}
+- Agent Skill: ${links.skill}
+- Tools: \`score_candidates\`, \`lookup_rates\`, \`get_card\`, \`get_term\`, \`search_cards\`, \`search_terms\`, \`get_guide("${guide.slug}")\`
+`;
+}

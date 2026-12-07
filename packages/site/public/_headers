@@ -4,10 +4,34 @@
   Referrer-Policy: strict-origin-when-cross-origin
 
 /
-  Link: </llms.txt>; rel="alternate"; type="text/plain", </skill.md>; rel="describedby"; type="text/markdown"
+  Link: </llms.txt>; rel="alternate"; type="text/plain", </skill.md>; rel="describedby"; type="text/markdown", </.well-known/mcp/server-card.json>; rel="service-desc"; type="application/json", </mcp>; rel="service"; type="application/json"
 
 /en
-  Link: </llms.txt>; rel="alternate"; type="text/plain", </skill.md>; rel="describedby"; type="text/markdown"
+  Link: </llms.txt>; rel="alternate"; type="text/plain", </skill.md>; rel="describedby"; type="text/markdown", </.well-known/mcp/server-card.json>; rel="service-desc"; type="application/json", </mcp>; rel="service"; type="application/json"
+
+/cards
+  Link: </llms.txt>; rel="alternate"; type="text/plain", </skill.md>; rel="describedby"; type="text/markdown", </.well-known/mcp/server-card.json>; rel="service-desc"; type="application/json", </mcp>; rel="service"; type="application/json"
+
+/en/cards
+  Link: </llms.txt>; rel="alternate"; type="text/plain", </skill.md>; rel="describedby"; type="text/markdown", </.well-known/mcp/server-card.json>; rel="service-desc"; type="application/json", </mcp>; rel="service"; type="application/json"
+
+/faq
+  Link: </llms.txt>; rel="alternate"; type="text/plain", </skill.md>; rel="describedby"; type="text/markdown", </.well-known/mcp/server-card.json>; rel="service-desc"; type="application/json", </mcp>; rel="service"; type="application/json"
+
+/en/faq
+  Link: </llms.txt>; rel="alternate"; type="text/plain", </skill.md>; rel="describedby"; type="text/markdown", </.well-known/mcp/server-card.json>; rel="service-desc"; type="application/json", </mcp>; rel="service"; type="application/json"
+
+/guides
+  Link: </llms.txt>; rel="alternate"; type="text/plain", </skill.md>; rel="describedby"; type="text/markdown", </.well-known/mcp/server-card.json>; rel="service-desc"; type="application/json", </mcp>; rel="service"; type="application/json"
+
+/en/guides
+  Link: </llms.txt>; rel="alternate"; type="text/plain", </skill.md>; rel="describedby"; type="text/markdown", </.well-known/mcp/server-card.json>; rel="service-desc"; type="application/json", </mcp>; rel="service"; type="application/json"
+
+/guides/*
+  Link: </llms.txt>; rel="alternate"; type="text/plain", </skill.md>; rel="describedby"; type="text/markdown", </.well-known/mcp/server-card.json>; rel="service-desc"; type="application/json", </mcp>; rel="service"; type="application/json"
+
+/en/guides/*
+  Link: </llms.txt>; rel="alternate"; type="text/plain", </skill.md>; rel="describedby"; type="text/markdown", </.well-known/mcp/server-card.json>; rel="service-desc"; type="application/json", </mcp>; rel="service"; type="application/json"
 
 /admin
   Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'
