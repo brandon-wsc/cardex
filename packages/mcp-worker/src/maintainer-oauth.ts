@@ -494,12 +494,15 @@ const CONSENT_HEADERS = {
 // to: the allowlist plus this request's (already validated) redirect_uri,
 // which is what covers loopback callbacks on dev hosts. The directive polices
 // the whole post-submit redirect chain, so each www.* origin also contributes
-// its apex — Cursor's www.cursor.com callback 308s to cursor.com.
+// its apex — Cursor's www.cursor.com callback 308s to cursor.com. Cursor's
+// official callback may in turn 302 the browser to the agent's loopback
+// listener, so http://localhost:8787 is listed as well; without it the chain
+// stops at that hop.
 function consentFormAction(
   extraCsv: string | undefined,
   redirectUri: string,
 ): string {
-  const sources = new Set<string>(["'self'"]);
+  const sources = new Set<string>(["'self'", "http://localhost:8787"]);
   for (const uri of [...allowedRedirectUris(extraCsv), redirectUri]) {
     const url = URL.parse(uri);
     if (!url || url.origin === "null") continue;

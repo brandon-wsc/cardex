@@ -418,6 +418,7 @@ describe("maintainer OAuth /authorize and /token PKCE flow", () => {
     expect(wrongToken.headers.get("Location")).toBeNull();
     expect(formActionSources(wrongToken)).toContain("https://www.cursor.com");
     expect(formActionSources(wrongToken)).toContain("https://cursor.com");
+    expect(formActionSources(wrongToken)).toContain("http://localhost:8787");
 
     const denied = await call("/authorize", {
       method: "POST",
@@ -550,7 +551,12 @@ describe("maintainer OAuth consent page CSP form-action", () => {
   it("lists 'self' and the allowlisted redirect origins so browsers follow the post-submit 302", async () => {
     const res = await getConsentPage({});
     expect(new Set(formActionSources(res))).toEqual(
-      new Set(["'self'", "https://www.cursor.com", "https://cursor.com"]),
+      new Set([
+        "'self'",
+        "https://www.cursor.com",
+        "https://cursor.com",
+        "http://localhost:8787",
+      ]),
     );
     expect(res.headers.get("Content-Security-Policy")).toContain(
       "frame-ancestors 'none'",
@@ -573,6 +579,7 @@ describe("maintainer OAuth consent page CSP form-action", () => {
         "https://claude.ai",
         "https://www.other.example",
         "https://other.example",
+        "http://localhost:8787",
       ]),
     );
   });
