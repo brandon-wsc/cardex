@@ -1,4 +1,4 @@
-# Cardex — Project status
+# TapClause — Project status
 
 > **Last updated:** 2026-12-07
 > **Overall:** v1.3.0 released. Live at `tapclause.com` over a cited-seeded prod D1; `wrangler dev` serves the same stack locally.

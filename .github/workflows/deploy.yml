@@ -1,12 +1,5 @@
 name: Deploy
 
-# Deploy the worker to prod on every merge to main that touches
-# packages/mcp-worker, packages/site (its static assets, ADR 0004), or
-# skills/tapclause (served as /skill.md and /guides/<slug>.md, and bundled into
-# get_guide, ADR 0037). Migrations are applied to prod D1 first — additive
-# only, and the PR review is the schema gate (AGENTS.md). Manual trigger
-# redeploys the current main without a merge.
-#
 # Required repo secrets:
 #   CLOUDFLARE_API_TOKEN   - user API token with Account -> Workers Scripts
 #                          -> Edit *and* Account -> D1 -> Edit (same secret

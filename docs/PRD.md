@@ -113,8 +113,8 @@ Inputs:
 
 - `amount_hkd` or `amount` — exactly one is required and must be a finite number > 0, else `invalid_amount`. `amount_hkd` is already in HKD; `amount` is denominated in `currency` ([ADR 0006](adr/0006-score-currency.md)).
 - `currency` — an ISO 4217 three-letter code, normalized to upper case. Absent means the caller asserted nothing about billing currency; the spend is still treated as HKD units. A value that is not three letters → `invalid_currency`. `assumptions.hkd_per_foreign_unit` — HKD per one unit of `currency`; required when `amount` is given with a non-HKD `currency`, else `missing_fx_rate`. The spend converts as `amount × rate`, rounded half-up to cents, before any scoring. `amount_hkd` with a non-HKD `currency` means the caller converted the amount itself.
-- `card_ids?` — restricts scoring to those cards. This is the held-set path after the user confirms their wallet; Cardex never learns why the set was chosen. Alias hits contribute their `card_ids` to the same scope.
-- Tags come from `tag_ids` and from `alias` (via the same match as `resolve_alias`). No tags at all → `missing_spend`, or `unmapped_merchant` when `merchant` was passed — that failure echoes the merchant and lists `valid_tag_ids`, so the caller can ask its user to classify the spend; Cardex never guesses the category from the merchant name. Resolved tag ids that do not exist are echoed as `unknown_tag_ids` — the call still scores the tags that resolved, and an all-unknown list returns `ok` with empty `candidates`. Same ok-plus-flag contract as `lookup_rates`' `unknown_tag_id`.
+- `card_ids?` — restricts scoring to those cards. This is the held-set path after the user confirms their wallet; TapClause never learns why the set was chosen. Alias hits contribute their `card_ids` to the same scope.
+- Tags come from `tag_ids` and from `alias` (via the same match as `resolve_alias`). No tags at all → `missing_spend`, or `unmapped_merchant` when `merchant` was passed — that failure echoes the merchant and lists `valid_tag_ids`, so the caller can ask its user to classify the spend; TapClause never guesses the category from the merchant name. Resolved tag ids that do not exist are echoed as `unknown_tag_ids` — the call still scores the tags that resolved, and an all-unknown list returns `ok` with empty `candidates`. Same ok-plus-flag contract as `lookup_rates`' `unknown_tag_id`.
 - `as_of` — filters windowed terms. A Hong Kong business date; default the current Hong Kong business date.
 - `merchant?` — a merchant name to check `merchant_list` whitelists against. Members carry every known name form (en/zh), so the caller passes the name as the user said it. A hit clears the term; a miss keeps it unknown (a fuzzy match can prove membership, never non-membership). The payload echoes `merchant_checked`.
 - `merchant_outside_hk?` — the caller asserts the merchant is located or registered outside Hong Kong (an overseas site settling in HKD counts). With `currency` it derives the transaction's settlement class, which `settlement` and `hkd_outside_hk`-scoped `fx_fee` terms are evaluated against; the payload echoes it. It says nothing about `merchant_list` whitelists — a name and a location are different assertions.
@@ -170,7 +170,7 @@ Each row also carries `conditions` — one entry per term the rate cites, in `te
 
 When `checked_exclusions` contains keys that matched no term on any scored rate, the envelope lists them as `unmatched_checked_exclusions` — a mistyped or stale key is surfaced, never silently ignored. The field is omitted when every asserted key was consumed.
 
-A cleared exclusion is the caller saying "this does not apply", not Cardex deciding the spend is eligible — `caller_settled` records an assertion, not a verification.
+A cleared exclusion is the caller saying "this does not apply", not TapClause deciding the spend is eligible — `caller_settled` records an assertion, not a verification.
 
 ## 6. States
 

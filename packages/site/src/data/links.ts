@@ -2,7 +2,7 @@ export const SITE = "https://tapclause.com";
 export const VERSION = "1.3.0";
 
 export const links = {
-  github: "https://github.com/brandon-wsc/tapclause",
+  github: "https://github.com/brandon-wsc/cardex",
   mcp: `${SITE}/mcp`,
   skill: `${SITE}/skill.md`,
   llms: `${SITE}/llms.txt`,
