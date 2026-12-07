@@ -228,16 +228,16 @@ function isLoopbackHttp(uri: string): boolean {
   );
 }
 
+function allowedRedirectUris(extraCsv: string | undefined): string[] {
+  return [...DEFAULT_REDIRECT_URIS, ...parseExtraRedirectUris(extraCsv)];
+}
+
 function allowedRedirectUri(
   uri: string,
   allowLoopback: boolean,
   extraCsv: string | undefined,
 ): boolean {
-  const allowed = new Set([
-    ...DEFAULT_REDIRECT_URIS,
-    ...parseExtraRedirectUris(extraCsv),
-  ]);
-  if (allowed.has(uri)) return true;
+  if (allowedRedirectUris(extraCsv).includes(uri)) return true;
   return allowLoopback && isLoopbackHttp(uri);
 }
 
@@ -485,13 +485,30 @@ const CONSENT_HEADERS = {
   "Cache-Control": "no-store",
   "X-Frame-Options": "DENY",
   "Referrer-Policy": "no-referrer",
-  "Content-Security-Policy":
-    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
 };
+
+// Chrome and Safari block a cross-origin 302 that answers a form POST when
+// form-action only names 'self' — the consent submit then looks like a no-op
+// and the client never reaches its callback with the auth code. form-action
+// therefore lists every origin an approved /authorize request may redirect
+// to: the allowlist plus this request's (already validated) redirect_uri,
+// which is what covers loopback callbacks on dev hosts.
+function consentFormAction(
+  extraCsv: string | undefined,
+  redirectUri: string,
+): string {
+  const sources = new Set<string>(["'self'"]);
+  for (const uri of [...allowedRedirectUris(extraCsv), redirectUri]) {
+    const origin = URL.parse(uri)?.origin;
+    if (origin && origin !== "null") sources.add(origin);
+  }
+  return [...sources].join(" ");
+}
 
 function renderConsentPage(
   params: AuthorizeParams,
   tx: string,
+  extraCsv: string | undefined,
   status = 200,
   error?: string,
 ): Response {
@@ -514,12 +531,19 @@ dd{margin:2px 0 0;word-break:break-all;color:#444}input{width:100%;box-sizing:bo
 <div class="row"><button type="submit" name="action" value="approve">Authorize</button>
 <button type="submit" name="action" value="deny" formnovalidate>Cancel</button></div>
 </form></div></body></html>`;
-  return new Response(html, { status, headers: CONSENT_HEADERS });
+  return new Response(html, {
+    status,
+    headers: {
+      ...CONSENT_HEADERS,
+      "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; form-action ${consentFormAction(extraCsv, params.redirectUri)}; frame-ancestors 'none'`,
+    },
+  });
 }
 
 async function respondWithConsent(
   checked: AuthorizeValidation,
   secret: string,
+  extraCsv: string | undefined,
 ): Promise<Response> {
   if (checked.kind === "bad") {
     return new Response(checked.message, {
@@ -537,7 +561,7 @@ async function respondWithConsent(
     state: checked.params.state,
     exp: Date.now() + TX_TTL_MS,
   } satisfies TxPayload);
-  return renderConsentPage(checked.params, tx);
+  return renderConsentPage(checked.params, tx, extraCsv);
 }
 
 async function handleAuthorizeGet(
@@ -552,7 +576,7 @@ async function handleAuthorizeGet(
     opts.allowLoopback,
     env.OAUTH_REDIRECT_URIS,
   );
-  return respondWithConsent(checked, secret);
+  return respondWithConsent(checked, secret, env.OAUTH_REDIRECT_URIS);
 }
 
 async function issueAuthCodeRedirect(
@@ -586,6 +610,7 @@ function authorizeApprovalResponse(
   txRaw: string,
   secret: string,
   opts: OAuthHandlerOptions,
+  extraCsv: string | undefined,
 ): Promise<Response> | Response {
   const authKey = `maint-auth:${opts.ip}`;
   if (overLimit(authKey, opts.authRateLimit)) {
@@ -605,6 +630,7 @@ function authorizeApprovalResponse(
       aud: tx.aud,
     },
     txRaw,
+    extraCsv,
     401,
     "Invalid maintainer token.",
   );
@@ -641,7 +667,7 @@ function handleAuthorizeInitialPost(
     opts.allowLoopback,
     env.OAUTH_REDIRECT_URIS,
   );
-  return respondWithConsent(checked, secret);
+  return respondWithConsent(checked, secret, env.OAUTH_REDIRECT_URIS);
 }
 
 async function handleAuthorizePost(
@@ -657,7 +683,7 @@ async function handleAuthorizePost(
   if (!consentPostOriginAllowed(request, url)) {
     return oauthJson({ error: "forbidden" }, 403);
   }
-  return handleConsentSubmit(form, txRaw, secret, opts);
+  return handleConsentSubmit(form, txRaw, secret, opts, env.OAUTH_REDIRECT_URIS);
 }
 
 async function handleConsentSubmit(
@@ -665,6 +691,7 @@ async function handleConsentSubmit(
   txRaw: string,
   secret: string,
   opts: OAuthHandlerOptions,
+  extraCsv: string | undefined,
 ): Promise<Response> {
   const tx = await verifyPayload<TxPayload>(secret, KEY_TX, txRaw);
   if (!tx || tx.typ !== "tx") {
@@ -676,7 +703,7 @@ async function handleConsentSubmit(
   if (form.get("action") === "deny") {
     return oauthErrorRedirect(tx.ruri, "access_denied", tx.state);
   }
-  return authorizeApprovalResponse(form, tx, txRaw, secret, opts);
+  return authorizeApprovalResponse(form, tx, txRaw, secret, opts, extraCsv);
 }
 
 function pruneConsumedCodes(nowMs: number): void {
