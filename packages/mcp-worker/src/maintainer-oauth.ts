@@ -209,29 +209,24 @@ export function bearerChallengeHeader(url: URL): string {
   return `Bearer resource_metadata="${url.origin}/.well-known/oauth-protected-resource/maintainer"`;
 }
 
+function parseHttpsUri(raw: string): string | null {
+  const trimmed = raw.trim();
+  const parsed = trimmed ? URL.parse(trimmed) : null;
+  return parsed?.protocol === "https:" ? trimmed : null;
+}
+
 function parseExtraRedirectUris(csv: string | undefined): string[] {
   if (!csv) return [];
-  const valid: string[] = [];
-  for (const part of csv.split(",")) {
-    const trimmed = part.trim();
-    if (!trimmed) continue;
-    try {
-      const parsed = new URL(trimmed);
-      if (parsed.protocol === "https:") valid.push(trimmed);
-    } catch {
-      continue;
-    }
-  }
-  return valid;
+  return csv.split(",").map(parseHttpsUri).filter((u): u is string => u !== null);
 }
 
 function isLoopbackHttp(uri: string): boolean {
-  try {
-    const parsed = new URL(uri);
-    return parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname);
-  } catch {
-    return false;
-  }
+  const parsed = URL.parse(uri);
+  return (
+    parsed !== null &&
+    parsed.protocol === "http:" &&
+    LOOPBACK_HOSTS.has(parsed.hostname)
+  );
 }
 
 function allowedRedirectUri(
