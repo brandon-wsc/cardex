@@ -15,7 +15,7 @@ import { PUBLIC_TOOLS } from "./public-tools";
 const BASE = (
   process.argv[2] ??
   process.env.CARDEX_SMOKE_URL ??
-  "https://cardex.brandonhk.com"
+  "https://tapclause.com"
 ).replace(/\/$/, "");
 
 const PROBE = { headers: { "x-cardex-probe": "1" } };

@@ -1,8 +1,8 @@
-export const SITE = "https://cardex.brandonhk.com";
+export const SITE = "https://tapclause.com";
 export const VERSION = "1.3.0";
 
 export const links = {
-  github: "https://github.com/brandon-wsc/cardex",
+  github: "https://github.com/brandon-wsc/tapclause",
   mcp: `${SITE}/mcp`,
   skill: `${SITE}/skill.md`,
   llms: `${SITE}/llms.txt`,
@@ -11,4 +11,4 @@ export const links = {
   serverCard: `${SITE}/.well-known/mcp/server-card.json`,
 } as const;
 
-export const mcpConfig = `{ "mcpServers": { "cardex": { "url": "${links.mcp}" } } }`;
+export const mcpConfig = `{ "mcpServers": { "tapclause": { "url": "${links.mcp}" } } }`;

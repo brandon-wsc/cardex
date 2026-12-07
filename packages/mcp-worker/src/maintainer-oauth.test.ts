@@ -8,7 +8,7 @@ import { resetJwksCache } from "./access";
 import worker from "./index";
 
 const CURSOR_CALLBACK = "https://www.cursor.com/agents/mcp/oauth/callback";
-const HOST = "cardex.brandonhk.com";
+const HOST = "tapclause.com";
 
 beforeEach(async () => {
   resetJwksCache();

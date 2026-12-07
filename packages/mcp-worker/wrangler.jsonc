@@ -9,7 +9,7 @@
   // newest date the pinned workerd binary supports.
   "compatibility_date": "2026-10-26",
   "compatibility_flags": ["nodejs_compat"],
-  // ADR 0037: bundle curated domain Guides from skills/cardex/references/*.md
+  // ADR 0037: bundle curated domain Guides from skills/tapclause/references/*.md
   // directly as text modules — single source of truth across Skill, HTTP, MCP.
   "rules": [{ "type": "Text", "globs": ["**/*.md"], "fallthrough": true }],
   // Preview hostnames would bypass the Access app fronting /admin — off.
@@ -17,9 +17,9 @@
   // The workers.dev hostname is likewise a route around Access — routes
   // already imply off, and this pins it so a routes edit cannot re-open it.
   "workers_dev": false,
-  // Custom domain on the brandonhk.com zone; Access fronts /admin on it.
+  // Custom domain on the tapclause.com zone; Access fronts /admin on it.
   "routes": [
-    { "pattern": "cardex.brandonhk.com", "custom_domain": true }
+    { "pattern": "tapclause.com", "custom_domain": true }
   ],
   "observability": {
     "enabled": true,

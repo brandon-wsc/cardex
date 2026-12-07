@@ -66,7 +66,7 @@ describe("get_guide (ADR 0037)", () => {
     expect(pilot?.summary).toBeTruthy();
     expect(Array.isArray(pilot?.keywords)).toBe(true);
     expect(pilot?.url).toBe(
-      "https://cardex.brandonhk.com/guides/settlement-and-fx.md",
+      "https://tapclause.com/guides/settlement-and-fx.md",
     );
     expect(pilot?.body).toBeUndefined();
   });
@@ -105,7 +105,7 @@ describe("get_guide (ADR 0037)", () => {
     expect(text).toContain("slug");
   });
 
-  it("stays in sync with skills/cardex/references/*.md and validates frontmatter", () => {
+  it("stays in sync with skills/tapclause/references/*.md and validates frontmatter", () => {
     const diskSlugs = Object.keys(env.GUIDE_FILES).sort();
     const bundled = listGuides();
     const bundledSlugs = bundled.map((g) => g.slug).sort();
@@ -132,7 +132,7 @@ describe("get_guide (ADR 0037)", () => {
     }
   });
 
-  it("keeps SKILL.md ## Guides table in sync with skills/cardex/references/*.md", () => {
+  it("keeps SKILL.md ## Guides table in sync with skills/tapclause/references/*.md", () => {
     const diskSlugs = Object.keys(env.GUIDE_FILES).sort();
     const skillSlugs = claimedGuideSlugs(env.CARDEX_SKILL).sort();
     expect(skillSlugs).toEqual(diskSlugs);

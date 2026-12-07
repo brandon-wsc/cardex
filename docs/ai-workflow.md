@@ -41,7 +41,7 @@ Everything merged after `v0.4.0` — `score_candidates`, the maintenance-surface
 
 - **Automated** — vitest inside workerd against real D1, one spec per PRD §5/§6 table row; wire-level tests through a real MCP `Client`; typecheck; the CI conventions gate. `pnpm demo` exercises the live tool surface end-to-end. Policy: [TESTING.md](TESTING.md).
 - **Manager review** — Grok Bot reviewed every PR and ran the suite; because it never commits, "the agent approved its own work" never enters the trail.
-- **Live deploy** — the checkable artifact is the real Cloudflare Workers deployment, not a staging mock: `deploy.yml` builds the site, applies prod D1 migrations, then `wrangler deploy`s on every merge to `main`. Any reviewer can `curl https://cardex.brandonhk.com/mcp` zero-install and get the same payload shape the tests assert.
+- **Live deploy** — the checkable artifact is the real Cloudflare Workers deployment, not a staging mock: `deploy.yml` builds the site, applies prod D1 migrations, then `wrangler deploy`s on every merge to `main`. Any reviewer can `curl https://tapclause.com/mcp` zero-install and get the same payload shape the tests assert.
 - **Owner gates, the honest version:**
   - *Schema review* (migrations, wrangler DB config): **real.** Every schema change got a personal read before merge.
   - *UI review* (admin portal, landing page): **real.**

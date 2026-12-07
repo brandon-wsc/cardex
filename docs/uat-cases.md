@@ -9,8 +9,8 @@ The same conversation behaves differently depending on what the caller carries. 
 
 | Posture | Who | What they see |
 |---|---|---|
-| `skill` | Harness agent with `skills/cardex` installed | Playbook: suggest→confirm, settle checklist, contract notes, plus tool descriptions |
-| `bare` | Web chatbot (Claude / ChatGPT / Gemini / Grok) with a Cardex connector | `tools/list` output only — name, description, input schema. No playbook |
+| `skill` | Harness agent with `skills/tapclause` installed | Playbook: suggest→confirm, settle checklist, contract notes, plus tool descriptions |
+| `bare` | Web chatbot (Claude / ChatGPT / Gemini / Grok) with a TapClause connector | `tools/list` output only — name, description, input schema. No playbook |
 | `curl` | Anything that can POST | Pasteable playbook text; raw streamable-HTTP calls |
 
 `bare` is where contract violations concentrate — everything the playbook says, a bare caller has to discover from tool descriptions or learn by hitting errors.
@@ -138,7 +138,7 @@ Each case targets one settlement mechanic from the playbook's per-kind checklist
 
 ## Running this catalog
 
-- Cases are runnable in any order; each is self-contained conversation setup. An agent run = one user turn (or the scripted two-turn where a reply is named), real MCP calls against `cardex.brandonhk.com/mcp` or `localhost:8787/mcp` after `pnpm migrate && pnpm seed && pnpm dev`.
+- Cases are runnable in any order; each is self-contained conversation setup. An agent run = one user turn (or the scripted two-turn where a reply is named), real MCP calls against `tapclause.com/mcp` or `localhost:8787/mcp` after `pnpm migrate && pnpm seed && pnpm dev`.
 - A grader needs the case id, the transcript (tool calls + payloads), and the final answer — the rubric is "a passing run" + red lines above.
 - A runner needs three parts: an agent brain (any chat-completions model), a real MCP client doing `tools/list` + `tools/call`, and the grader above. This catalog's case ids are the case file.
 - When a case exposes a real product gap (a caller *can't* do the right thing through the contract), that's a GitHub issue, not a case edit — the catalog describes the contract as shipped.

@@ -1,4 +1,4 @@
-# Agent brief — Cardex
+# Agent brief — TapClause
 
 Short map for coding agents. Prefer these sources over inventing parallel docs or shapes.
 
@@ -6,7 +6,7 @@ Execution conventions (commits, branches, pull requests) live in [`docs/EXECUTIO
 
 ## What this is
 
-Remote MCP server of structured Hong Kong credit-card facts. Callers are other agents. Cardex returns records; the caller ranks them.
+Remote MCP server of structured Hong Kong credit-card facts. Callers are other agents. TapClause returns records; the caller ranks them.
 
 Code lives in `packages/mcp-worker` (remote MCP endpoint + D1) and `packages/site` (Astro static; its `dist/` is the Worker's assets). Each package has its own `AGENTS.md` with package detail — read it before working there.
 
@@ -24,14 +24,14 @@ Code lives in `packages/mcp-worker` (remote MCP endpoint + D1) and `packages/sit
 | Test policy | [`docs/TESTING.md`](docs/TESTING.md) | `pnpm test` — vitest in workerd on real D1; `pnpm demo` is the e2e check |
 | UAT cases | [`docs/uat-cases.md`](docs/uat-cases.md) | Caller-journey scenarios for personal-agent acceptance — outcomes + red lines, not call order |
 | Site copy | [`packages/site/src/i18n/`](packages/site/src/i18n/) | Shape rules in the site AGENTS.md; README prompts mirror `prompt.text` ([ADR 0004](docs/adr/0004-public-site.md)) |
-| Domain guides | [`skills/cardex/references/`](skills/cardex/references/) | Single source of truth for `get_guide` and `/guides/<slug>.md` ([ADR 0037](docs/adr/0037-domain-guides-sot.md)) |
+| Domain guides | [`skills/tapclause/references/`](skills/tapclause/references/) | Single source of truth for `get_guide` and `/guides/<slug>.md` ([ADR 0037](docs/adr/0037-domain-guides-sot.md)) |
 | Worker package | [`packages/mcp-worker/AGENTS.md`](packages/mcp-worker/AGENTS.md) | Runtime, D1 seed, TypeScript — read before working in the package |
 | Site package | [`packages/site/AGENTS.md`](packages/site/AGENTS.md) | Copy rules, Astro/TS versions — read before working in the package |
 | Work items | GitHub Issues | What gets worked — findings and planned changes |
 
 ## Hard boundaries
 
-1. **Facts only** — Tools return cards, rates, terms, tags, and aliases. Cardex does not name a best card. `score_candidates` calculates under the caller's `assumptions` and lists `unknown_exclusions` ([ADR 0001](docs/adr/0001-product-shape.md)).
+1. **Facts only** — Tools return cards, rates, terms, tags, and aliases. TapClause does not name a best card. `score_candidates` calculates under the caller's `assumptions` and lists `unknown_exclusions` ([ADR 0001](docs/adr/0001-product-shape.md)).
 2. **Curated facts** — Query data lives in D1 and changes only through the propose→approve→apply loop (procedure: `.agents/skills/fact-proposal`); `seed.sql` is a generated dev snapshot, not the truth. Lookups are structured, with one bounded exception family: `search_terms`/`search_cards` do semantic *candidate discovery* over a derived vector index and revalidate every hit against D1 before returning ([ADR 0014](docs/adr/0014-semantic-term-search.md), [0024](docs/adr/0024-card-discovery.md)). Request-time scraping stays out; the index never serves facts.
 3. **No personal data** — No PANs, saved user cards, transactions, or other personal data ([ADR 0001](docs/adr/0001-product-shape.md)).
 4. **Compact results** — Every list tool takes filters and `limit`. Callers follow up with `get_card` / `get_term` by `id`. A tool does not return the whole catalog.

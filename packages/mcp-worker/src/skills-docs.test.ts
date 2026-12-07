@@ -44,9 +44,9 @@ function claimedTools(skillMd: string): string[] {
 }
 
 describe.each([
-  ["cardex", () => buildServer(env.DB), () => env.CARDEX_SKILL],
+  ["tapclause", () => buildServer(env.DB), () => env.CARDEX_SKILL],
   [
-    "cardex-maintainer",
+    "tapclause-maintainer",
     () => buildMaintainerServer(env.DB),
     () => env.MAINTAINER_SKILL,
   ],

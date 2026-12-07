@@ -32,7 +32,7 @@ Exact inclusions and exclusions vary by issuer and card — never assume a categ
 
 ## Mapping to `unknown_exclusions` and `checked_exclusions`
 
-Cardex cannot observe the final acquirer MCC or payment rail from a spend amount alone, so `channel`, `mcc`, `exclusion`, and `merchant_list` terms remain in `unknown_exclusions` on `score_candidates`:
+TapClause cannot observe the final acquirer MCC or payment rail from a spend amount alone, so `channel`, `mcc`, `exclusion`, and `merchant_list` terms remain in `unknown_exclusions` on `score_candidates`:
 
 - Pass `merchant` when a `merchant_list` term is present — a hit settles membership, while a miss keeps it unknown because receipt/acquirer names vary.
 - Only pass an `exclusion_key` or `<kind>:<term id>` in `assumptions.checked_exclusions` after confirming the spend's rail and category with the cardholder.

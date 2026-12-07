@@ -429,7 +429,7 @@ export default function AdminApp() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `cardex-reports-${localDate(new Date())}.json`;
+      a.download = `tapclause-reports-${localDate(new Date())}.json`;
       a.click();
       URL.revokeObjectURL(url);
     } catch (e) {
@@ -702,7 +702,7 @@ export default function AdminApp() {
     <>
       <div class="topbar">
         <div class="brand">
-          <span class="dot"></span>Cardex Admin
+          <span class="dot"></span>TapClause Admin
         </div>
         <div class="tabs">
           <button

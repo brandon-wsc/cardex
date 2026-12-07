@@ -1,13 +1,13 @@
-# Cardex — Roadmap
+# TapClause — Roadmap
 
 > **Stack:** Cloudflare Workers · TypeScript · D1 (SQLite) · remote MCP
-> **Status:** v1.3.0 released. Live at `cardex.brandonhk.com` over a cited-seeded D1; `wrangler dev` for local work.
+> **Status:** v1.3.0 released. Live at `tapclause.com` over a cited-seeded D1; `wrangler dev` for local work.
 
 Language for the nouns below is [`CONTEXT.md`](../CONTEXT.md). Locked trade-offs are [`docs/adr/`](adr/).
 
 ## Vision
 
-Any personal agent can answer "which card" well. Cardex is the pair that makes that possible: a **playbook** (shipped as `skills/cardex`) that teaches the reasoning — registration windows, foreign-currency fees, caps, exclusions — and a **facts backend** (remote MCP over D1) that returns compact, structured records. The caller does its own ranking; Cardex never sees a wallet.
+Any personal agent can answer "which card" well. TapClause is the pair that makes that possible: a **playbook** (shipped as `skills/tapclause`) that teaches the reasoning — registration windows, foreign-currency fees, caps, exclusions — and a **facts backend** (remote MCP over D1) that returns compact, structured records. The caller does its own ranking; TapClause never sees a wallet.
 
 ## Architecture principles
 
@@ -48,8 +48,8 @@ Tool behavior is specified in [`docs/PRD.md`](PRD.md) and implemented in `packag
 1. **Prototype + PRD** — done. In-memory fixture + stdio MCP explored the tool contract; retired by phase 2.
 2. **v1 Worker + synthetic seed** — done. D1 schema, `seed/seed.sql`, remote MCP via `createMcpHandler`, `wrangler dev` + `pnpm demo`.
 3. **Contract deltas + tests** — done. `card_ids`, `as_of`, `limit` → 100, rate `unit`, `last_verified_at`, `seed_as_of`, `reports` + `report_issue`, term-kind audit → expanded term kinds; vitest + CI job.
-4. **Cited seed + deploy** — done. ~15 most-held HK cards with real `source_url`s + `last_verified_at`; live on the `cardex.brandonhk.com` custom domain (`workers_dev: false` instead of a workers.dev route).
-5. **Playbook + maintenance live** — done. `skills/cardex` + `skills/cardex-maintainer` published; `/maintainer` endpoint, `proposals` table, `/admin` portal behind Access, monthly seed-export workflow ([ADR 0002](adr/0002-maintenance-surface.md)).
+4. **Cited seed + deploy** — done. ~15 most-held HK cards with real `source_url`s + `last_verified_at`; live on the `tapclause.com` custom domain (`workers_dev: false` instead of a workers.dev route).
+5. **Playbook + maintenance live** — done. `skills/tapclause` + `skills/tapclause-maintainer` published; `/maintainer` endpoint, `proposals` table, `/admin` portal behind Access, monthly seed-export workflow ([ADR 0002](adr/0002-maintenance-surface.md)).
 
 Post-v1 work is ADR-gated, not phased — e.g. `search_terms` ([ADR 0014](adr/0014-semantic-term-search.md)) and its index sync ([ADR 0015](adr/0015-term-index-sync.md)) landed after the phases above.
 
