@@ -18,6 +18,12 @@ import {
 } from "./maintain.js";
 import { buildMaintainerServer } from "./maintainer-server.js";
 import {
+  bearerChallengeHeader,
+  handleMaintainerOAuth,
+  OAUTH_PATHS,
+  verifyMaintainerAccessToken,
+} from "./maintainer-oauth.js";
+import {
   buildServer,
   cardSearchDeps,
   termIndexDeps,
@@ -56,6 +62,7 @@ declare global {
     ACCESS_TEAM: string;
     ACCESS_AUD: string;
     ACCESS_MAINTAINER_AUD: string;
+    OAUTH_REDIRECT_URIS: string;
   }
 }
 
@@ -381,15 +388,26 @@ function handleMcp(
   );
 }
 
+async function maintainerBearerOk(
+  request: Request,
+  env: Env,
+  url: URL,
+): Promise<boolean> {
+  const auth = request.headers.get("Authorization");
+  if (secretEqual(auth, `Bearer ${env.MAINTAINER_TOKEN}`)) return true;
+  return verifyMaintainerAccessToken(
+    auth,
+    env.MAINTAINER_TOKEN,
+    `${url.origin}/maintainer`,
+  );
+}
+
 async function maintainerAuthorized(
   request: Request,
   env: Env,
+  url: URL,
 ): Promise<boolean> {
-  const bearerOk = secretEqual(
-    request.headers.get("Authorization"),
-    `Bearer ${env.MAINTAINER_TOKEN}`,
-  );
-  if (!bearerOk) return false;
+  if (!(await maintainerBearerOk(request, env, url))) return false;
   if (env.ACCESS_MAINTAINER_AUD || env.ACCESS_TEAM) {
     return accessServiceToken(request, env);
   }
@@ -399,6 +417,7 @@ async function maintainerAuthorized(
 async function handleMaintainer(
   request: Request,
   env: Env,
+  url: URL,
   usage: ToolUsage,
   body: McpBody,
 ): Promise<Response> {
@@ -409,13 +428,19 @@ async function handleMaintainer(
   if (overLimit(authKey, RATE.maintainerAuth.limit)) {
     return new Response("Too many requests", { status: 429 });
   }
-  if (!(await maintainerAuthorized(request, env))) {
+  if (!(await maintainerAuthorized(request, env, url))) {
     rateLimited(
       authKey,
       RATE.maintainerAuth.limit,
       RATE.maintainerAuth.windowMs,
     );
-    return json({ error: "unauthorized" }, 401);
+    return Response.json(
+      { error: "unauthorized" },
+      {
+        status: 401,
+        headers: { "WWW-Authenticate": bearerChallengeHeader(url) },
+      },
+    );
   }
   const mcp = createMcpHandler(
     () =>
@@ -475,7 +500,17 @@ async function route(
   }
 
   if (url.pathname === "/maintainer") {
-    return handleMaintainer(request, env, usage, body);
+    return handleMaintainer(request, env, url, usage, body);
+  }
+
+  if (OAUTH_PATHS.has(url.pathname)) {
+    return handleMaintainerOAuth(request, env, url, {
+      ip: clientIp(request),
+      allowLoopback: devIdentityAllowed(request, env),
+      sameOrigin: portalFetchAllowed(request, url),
+      authRateLimit: RATE.maintainerAuth.limit,
+      authRateWindowMs: RATE.maintainerAuth.windowMs,
+    });
   }
 
   return handleAdmin(request, env, url);
@@ -484,14 +519,14 @@ async function route(
 const surfaceOf = (pathname: string): Surface =>
   pathname === "/mcp"
     ? "mcp"
-    : pathname === "/maintainer"
+    : pathname === "/maintainer" || OAUTH_PATHS.has(pathname)
       ? "maintainer"
       : ADMIN_PAGES.has(pathname) || pathname.startsWith("/admin/api/")
         ? "admin"
         : "asset_miss";
 
-const mcpBodyOf = (request: Request, surface: Surface): Promise<McpBody> =>
-  surface === "mcp" || surface === "maintainer"
+const mcpBodyOf = (request: Request, pathname: string): Promise<McpBody> =>
+  pathname === "/mcp" || pathname === "/maintainer"
     ? parseMcpBody(request)
     : Promise.resolve({ parsed: false, value: undefined });
 
@@ -505,7 +540,7 @@ export default {
     const surface = surfaceOf(url.pathname);
     const usage = beginUsage(request, env.USAGE, surface);
     const t0 = Date.now();
-    const body = await mcpBodyOf(request, surface);
+    const body = await mcpBodyOf(request, url.pathname);
     usage.observe(body.value);
     try {
       const res = await route(request, env, url, usage.tool, body);
