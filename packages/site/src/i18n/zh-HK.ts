@@ -185,7 +185,7 @@ export const zhHK = {
     sourcesNote: "所有數字都係跟發卡行公開頁面同條款文件對過。信用卡條款隨時更新，簽大額前記得同發卡行確認。",
     fullClausesToggle: "展開全部 {n} 條條款原文（英文）",
     sourceLink: "官方條款",
-    moreFromIssuer: "同發卡行其他卡（{issuer}）",
+    moreFromIssuer: "{issuer} 其他卡",
     allCardsLink: "睇晒全部覆蓋嘅卡 →",
   },
   faq: {
