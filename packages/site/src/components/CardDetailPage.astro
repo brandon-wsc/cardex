@@ -1,0 +1,380 @@
+---
+import SiteFooter from "./SiteFooter.astro";
+import SiteHeader from "./SiteHeader.astro";
+import {
+  cardPagePath,
+  catalog,
+  type CardTerm,
+  type CatalogCard,
+} from "../data/catalog";
+import { cardDetailJsonLd } from "../data/jsonld";
+import { links } from "../data/links";
+import { type Locale, localePath, t } from "../i18n";
+import Base from "../layouts/Base.astro";
+
+interface Props {
+  locale: Locale;
+  card: CatalogCard;
+}
+
+const { locale, card } = Astro.props;
+const ui = t(locale);
+const cd = ui.cardDetail;
+const home = localePath(locale);
+const cardsHome = cardPagePath(locale);
+const networkLabel = card.network.toUpperCase();
+const title = `${card.name} — ${cd.metaTitleSuffix}`;
+const description = cd.metaDescription
+  .replace("{name}", card.name)
+  .replace("{issuer}", card.issuer);
+
+const siblingCards = catalog.cards.filter(
+  (c) => c.issuer === card.issuer && c.id !== card.id,
+);
+
+const waiverMap = cd.waiverPolicies as Record<string, string | undefined>;
+const periodMap = cd.periods as Record<string, string | undefined>;
+const scopeMap = cd.ccyScopes as Record<string, string | undefined>;
+const termKindMap = cd.termKinds as Record<string, string | undefined>;
+const tagLabelMap = cd.tagLabels as Record<string, string | undefined>;
+
+function rateOpenOn(from: string | null, to: string | null, asOf: string): boolean {
+  if (!asOf) return true;
+  if (from && from > asOf) return false;
+  if (to && to < asOf) return false;
+  return true;
+}
+
+const activeRates = card.rates.filter((rate) =>
+  rateOpenOn(rate.effectiveFrom, rate.effectiveTo, catalog.seedAsOf),
+);
+const openTerms = card.terms.filter((term) =>
+  rateOpenOn(term.effectiveFrom, term.effectiveTo, catalog.seedAsOf),
+);
+
+function formatShownRate(value: number, unit: string): string {
+  if (unit === "percent") return `${value}%`;
+  const template = cd.rateUnits[unit as keyof typeof cd.rateUnits];
+  if (template) return template.replace("{value}", String(value));
+  return `${value} ${unit}`;
+}
+
+function minSpendLine(term: CardTerm): string | null {
+  if (term.kind !== "min_spend" || term.thresholdHkd === null) return null;
+  const amount = term.thresholdHkd.toLocaleString("en-US");
+  const period = term.period ? periodMap[term.period] : undefined;
+  if (period) return cd.minSpendPeriod.replace("{amount}", amount).replace("{period}", period);
+  return cd.minSpendSummary.replace("{amount}", amount);
+}
+
+const termById = new Map(card.terms.map((term) => [term.id, term]));
+const primaryFee = card.fees[0] ?? null;
+
+function shortSentence(text: string, maxLen = 155): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  const firstEnd = clean.search(/\.\s/);
+  const candidate = firstEnd > 25 && firstEnd < maxLen ? clean.slice(0, firstEnd + 1) : clean;
+  if (candidate.length <= maxLen) return candidate;
+  return `${candidate.slice(0, maxLen).replace(/\s+\S*$/, "")}…`;
+}
+
+function renderValidity(to: string | null): string {
+  if (to) return cd.untilWindow.replace("{date}", to);
+  return cd.ongoingWindow;
+}
+
+function rateCatchLine(linked: CardTerm[]): string[] {
+  const parts: string[] = [];
+  for (const term of linked) {
+    if (term.capHkd !== null) {
+      const cap = term.capHkd.toLocaleString("en-US");
+      const period = term.period ? periodMap[term.period] : undefined;
+      parts.push(
+        period
+          ? cd.capSummary.replace("{cap}", cap).replace("{period}", period)
+          : cd.capNoPeriod.replace("{cap}", cap),
+      );
+    }
+    const spend = minSpendLine(term);
+    if (spend) parts.push(spend);
+    if (term.kind === "merchant_list" || term.kind === "registration_required") {
+      parts.push(
+        term.kind === "registration_required" && term.registerBy
+          ? cd.registerBySummary.replace("{date}", term.registerBy)
+          : (termKindMap[term.kind] ?? term.kind),
+      );
+    }
+    if (term.kind === "geo" || term.kind === "channel") {
+      parts.push(termKindMap[term.kind] ?? term.kind);
+    }
+  }
+  return [...new Set(parts)];
+}
+
+function rateKeyNote(linked: CardTerm[]): string | null {
+  const priority = ["merchant_list", "cap", "eligibility", "exclusion"];
+  for (const kind of priority) {
+    const found = linked.find((t) => t.kind === kind);
+    if (found) return shortSentence(found.text, 165);
+  }
+  return null;
+}
+
+interface CatchRow {
+  label: string;
+  value: string;
+}
+
+const catchRows: CatchRow[] = [];
+
+if (primaryFee) {
+  const feeAmount =
+    primaryFee.feeHkd === null
+      ? cd.feeUnknown
+      : `HK$${primaryFee.feeHkd.toLocaleString("en-US")}`;
+  const waiver = waiverMap[primaryFee.waiverPolicy] ?? primaryFee.waiverPolicy;
+  catchRows.push({
+    label: cd.annualFeeLabel,
+    value: `${feeAmount} · ${waiver}`,
+  });
+}
+
+for (const term of openTerms.filter((t) => t.kind === "fx_fee")) {
+  const label = (term.ccyScope && scopeMap[term.ccyScope]) || termKindMap.fx_fee || term.kind;
+  const value = locale === "zh-HK" ? cd.seeClausesBelow : shortSentence(term.text, 145);
+  catchRows.push({ label, value });
+}
+
+for (const kind of ["registration_required", "min_spend", "eligibility", "exclusion"] as const) {
+  for (const match of openTerms.filter((t) => t.kind === kind)) {
+    const spend = minSpendLine(match);
+    let value: string;
+    if (spend) {
+      value = spend;
+    } else if (locale === "zh-HK") {
+      value =
+        kind === "registration_required" && match.registerBy
+          ? cd.registerBySummary.replace("{date}", match.registerBy)
+          : cd.seeClausesBelow;
+    } else {
+      value = shortSentence(match.text, 155);
+    }
+    catchRows.push({
+      label: termKindMap[kind] ?? kind,
+      value,
+    });
+  }
+}
+
+function clauseWindow(term: CardTerm): string {
+  if (term.effectiveFrom && term.effectiveTo) {
+    return cd.windowBoth.replace("{from}", term.effectiveFrom).replace("{to}", term.effectiveTo);
+  }
+  if (term.effectiveFrom) return cd.fromWindow.replace("{date}", term.effectiveFrom);
+  if (term.effectiveTo) return cd.untilWindow.replace("{date}", term.effectiveTo);
+  return cd.ongoingWindow;
+}
+
+function sourceLabel(url: string): string {
+  try {
+    const u = new URL(url);
+    const tail = u.pathname.split("/").filter(Boolean).slice(-1)[0] ?? "";
+    return tail ? `${u.hostname} / ${tail}` : u.hostname;
+  } catch {
+    return url;
+  }
+}
+---
+
+<Base
+  locale={locale}
+  path={card.htmlPath}
+  bilingual={true}
+  ogType="article"
+  title={title}
+  description={description}
+  alternateMarkdown={card.mdUrl}
+  jsonLd={cardDetailJsonLd(locale, card)}
+>
+  <SiteHeader locale={locale} path={card.htmlPath} />
+  <main id="main">
+    <article class="guide-page">
+      <div class="wrap">
+        <div class="guide-bar">
+          <p class="eyebrow">
+            <a href={home}>TapClause</a> / <a href={cardsHome}>{ui.cardsPage.eyebrow}</a>
+          </p>
+          <div class="guide-actions">
+            <span>{cd.verifiedLabel} {card.lastVerifiedAt}</span>
+          </div>
+        </div>
+
+        <header class="card-hero">
+          <p class="card-issuer-line">{card.issuer} · {networkLabel}</p>
+          <h1>{card.name}</h1>
+          <p class="lede">
+            {cd.heroNote.replace("{date}", card.lastVerifiedAt).replace("{issuer}", card.issuer)}
+          </p>
+        </header>
+
+        <section class="card-section" aria-labelledby="rates-heading">
+          <h2 id="rates-heading">{cd.ratesHeading}</h2>
+          {
+            activeRates.length === 0 ? (
+              <p class="card-empty">{cd.noRates}</p>
+            ) : (
+              <ul class="card-rates">
+                {
+                  activeRates.map((rate) => {
+                    const linked = rate.termIds
+                      .map((id) => termById.get(id))
+                      .filter((term): term is CardTerm => term !== undefined && term.kind !== "fx_fee");
+                    const catches = rateCatchLine(linked);
+                    const note = rateKeyNote(linked);
+                    return (
+                      <li class="card-rate-row">
+                        <div class="card-rate-figure">
+                          {formatShownRate(rate.value, rate.unit)}
+                        </div>
+                        <div class="card-rate-body">
+                          <div class="card-rate-head">
+                            <h3>
+                              {
+                                rate.tags.length > 0
+                                  ? rate.tags.map((tag) => tagLabelMap[tag.id] ?? tag.label).join(" · ")
+                                  : cd.generalTag
+                              }
+                            </h3>
+                            <span class="card-rate-meta">{renderValidity(rate.effectiveTo)}</span>
+                          </div>
+                          {
+                            catches.length > 0 && (
+                              <p class="card-rate-catches">{catches.join(" · ")}</p>
+                            )
+                          }
+                          {locale === "en" && note && <p class="card-rate-note" lang="en">{note}</p>}
+                        </div>
+                      </li>
+                    );
+                  })
+                }
+              </ul>
+            )
+          }
+        </section>
+
+        {
+          catchRows.length > 0 && (
+            <section class="card-section" aria-labelledby="catch-heading">
+              <h2 id="catch-heading">{cd.beforeYouTapHeading}</h2>
+              <dl class="card-catches">
+                {
+                  catchRows.map((row) => (
+                    <div class="card-catch-row">
+                      <dt>{row.label}</dt>
+                      <dd>{row.value}</dd>
+                    </div>
+                  ))
+                }
+              </dl>
+            </section>
+          )
+        }
+
+        <aside class="card-compare-cta">
+          <h2>{cd.compareHeading}</h2>
+          <p>{cd.compareBody.replace("{name}", card.name)}</p>
+          <p class="card-compare-example">
+            <span>{cd.compareExampleLabel}:</span>{" "}
+            <em>{cd.compareExample.replace("{name}", card.name)}</em>
+          </p>
+          <p class="card-compare-action">
+            <a href={home}>{cd.compareCta}</a>
+          </p>
+          <p class="card-agent-line">
+            {cd.snapshotLag.replace("{id}", card.id)}{" "}
+            {cd.agentNote}{" "}
+            <a href={card.mdUrl}>{cd.agentMdLabel}</a> ·{" "}
+            <a href={links.serverCard}>{cd.agentMcpLabel}</a>
+          </p>
+        </aside>
+
+        <section class="card-section card-sources" aria-labelledby="sources-heading">
+          <h2 id="sources-heading">{cd.sourcesHeading}</h2>
+          <p class="card-sources-note">{cd.sourcesNote}</p>
+          {
+            card.sourceUrls.length > 0 && (
+              <ul class="card-source-list">
+                {
+                  card.sourceUrls.map((url) => (
+                    <li>
+                      <a href={url} rel="noopener noreferrer" target="_blank">
+                        {sourceLabel(url)}
+                      </a>
+                    </li>
+                  ))
+                }
+              </ul>
+            )
+          }
+          {
+            card.terms.length > 0 && (
+              <details class="card-clauses-toggle">
+                <summary>{cd.fullClausesToggle.replace("{n}", String(card.terms.length))}</summary>
+                <div class="card-clauses-list">
+                  {
+                    card.terms.map((term) => (
+                      <div class="card-clause-entry">
+                        <p class="card-clause-label">
+                          {termKindMap[term.kind] ?? term.kind}
+                          {` · ${clauseWindow(term)}`}
+                          {term.lastVerifiedAt && ` · ${term.lastVerifiedAt}`}
+                        </p>
+                        <p class="card-clause-text" lang="en">{term.text}</p>
+                        {
+                          term.sourceUrl && (
+                            <a
+                              class="card-clause-link"
+                              href={term.sourceUrl}
+                              rel="noopener noreferrer"
+                              target="_blank"
+                            >
+                              {cd.sourceLink}
+                            </a>
+                          )
+                        }
+                      </div>
+                    ))
+                  }
+                </div>
+              </details>
+            )
+          }
+        </section>
+
+        <nav class="guide-more" aria-label={cd.moreFromIssuer.replace("{issuer}", card.issuer)}>
+          <h2>
+            {
+              siblingCards.length > 0
+                ? cd.moreFromIssuer.replace("{issuer}", card.issuer)
+                : ui.cardsPage.eyebrow
+            }
+          </h2>
+          {
+            siblingCards.length > 0 && (
+              <ul>
+                {
+                  siblingCards.map((c) => (
+                    <li><a href={cardPagePath(locale, c.slug)}>{c.name}</a></li>
+                  ))
+                }
+              </ul>
+            )
+          }
+          <p class="card-back-all"><a href={cardsHome}>{cd.allCardsLink}</a></p>
+        </nav>
+      </div>
+    </article>
+  </main>
+  <SiteFooter locale={locale} />
+</Base>

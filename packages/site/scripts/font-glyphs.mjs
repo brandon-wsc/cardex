@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 export const siteRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const siteSrc = join(siteRoot, "src");
 const guidesDir = join(siteRoot, "..", "..", "skills", "tapclause", "references");
+const seedFile = join(siteRoot, "..", "..", "seed", "seed.sql");
 
 export const MANIFEST_RELATIVE_PATH = join("src", "data", "font-glyphs.json");
 export const FONT_CSS_RELATIVE_PATH = join("src", "styles", "fonts.generated.css");
@@ -37,6 +38,9 @@ export function glyphUniverse() {
         if (ch.codePointAt(0) > 0x7f) glyphs.add(ch);
       }
     }
+  }
+  for (const ch of readFileSync(seedFile, "utf8")) {
+    if (ch.codePointAt(0) > 0x7f) glyphs.add(ch);
   }
   return [...glyphs].sort();
 }

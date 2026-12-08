@@ -1,5 +1,5 @@
 import { type Locale, localePath, locales, t } from "../i18n";
-import { catalog, tools } from "./catalog";
+import { cardPageUrl, catalog, tools, type CatalogCard } from "./catalog";
 import { guideCopy, guidePageUrl, type SiteGuide } from "./guides";
 import { links, SITE, VERSION } from "./links";
 
@@ -104,6 +104,7 @@ export function cardsIndexJsonLd(locale: Locale): object[] {
           "@type": "ListItem",
           position: i + 1,
           name: `${card.issuer} ${card.name}`,
+          url: cardPageUrl(locale, card.slug),
         })),
       },
     },
@@ -114,6 +115,62 @@ export function cardsIndexJsonLd(locale: Locale): object[] {
       itemListElement: [
         { "@type": "ListItem", position: 1, name: "TapClause", item: homeUrl },
         { "@type": "ListItem", position: 2, name: ui.cardsPage.eyebrow, item: pageUrl },
+      ],
+    },
+  ];
+}
+
+export function cardDetailJsonLd(locale: Locale, card: CatalogCard): object[] {
+  const ui = t(locale);
+  const pageUrl = cardPageUrl(locale, card.slug);
+  const indexUrl = cardPageUrl(locale);
+  const homeUrl = `${SITE}${localePath(locale)}`;
+  const description = ui.cardDetail.metaDescription
+    .replace("{name}", card.name)
+    .replace("{issuer}", card.issuer);
+
+  return [
+    {
+      "@context": "https://schema.org",
+      "@type": "WebPage",
+      "@id": `${pageUrl}#webpage`,
+      name: `${card.name} — ${ui.cardDetail.metaTitleSuffix}`,
+      description,
+      url: pageUrl,
+      inLanguage: locale,
+      dateModified: card.lastVerifiedAt,
+      isPartOf: { "@id": `${SITE}/#website` },
+      mainEntity: { "@id": `${pageUrl}#card` },
+      mentions: { "@id": `${SITE}/#mcp` },
+      encoding: {
+        "@type": "MediaObject",
+        encodingFormat: "text/markdown",
+        contentUrl: card.mdUrl,
+      },
+    },
+    {
+      "@context": "https://schema.org",
+      "@type": "PaymentCard",
+      "@id": `${pageUrl}#card`,
+      name: card.name,
+      ...(card.aliases.length > 0 ? { alternateName: card.aliases } : {}),
+      description,
+      url: pageUrl,
+      provider: {
+        "@type": "BankOrCreditUnion",
+        name: card.issuer,
+      },
+      areaServed: { "@type": "AdministrativeArea", name: "Hong Kong" },
+      ...(card.sourceUrls.length > 0 ? { subjectOf: card.sourceUrls } : {}),
+    },
+    mcpWebApiNode(),
+    {
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        { "@type": "ListItem", position: 1, name: "TapClause", item: homeUrl },
+        { "@type": "ListItem", position: 2, name: ui.cardsPage.eyebrow, item: indexUrl },
+        { "@type": "ListItem", position: 3, name: card.name, item: pageUrl },
       ],
     },
   ];
