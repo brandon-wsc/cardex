@@ -10,6 +10,7 @@ import {
   listReports,
   parsePatch,
   patchStatements,
+  pkTokenFor,
   proposeChange,
   quoteSqlIdent,
   validatePatch,
@@ -40,6 +41,18 @@ async function seedPendingProposal(
     )
     .bind(id, JSON.stringify(patches), new Date().toISOString())
     .run();
+}
+
+function batchFailingDb(db: typeof env.DB): typeof env.DB {
+  return new Proxy(db, {
+    get(target, prop, receiver) {
+      if (prop === "batch") {
+        return () => Promise.reject(new Error("injected batch failure"));
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
 }
 
 describe("validatePatch", () => {
@@ -105,6 +118,41 @@ describe("validatePatch", () => {
     expect(errors).toContain(
       "card_fees row violates fee_hkd/waiver_policy pairing",
     );
+  });
+
+  it("rejects an insert that nulls a required column", async () => {
+    const errors = await validatePatch(env.DB, {
+      op: "insert",
+      table: "card_fees",
+      id: "fee_null_policy",
+      set: {
+        card_id: "card_hsbc_red",
+        kind: "annual",
+        waiver_policy: null,
+        text: "A null waiver policy is not a fact D1 can store.",
+      },
+    });
+    expect(errors).toContain("'waiver_policy' must not be null");
+  });
+
+  it("rejects an update that nulls a required column", async () => {
+    const errors = await validatePatch(env.DB, {
+      op: "update",
+      table: "card_fees",
+      id: "fee_scb_simply_annual",
+      set: { waiver_policy: null },
+    });
+    expect(errors).toContain("'waiver_policy' must not be null");
+  });
+
+  it("still accepts null for a nullable column", async () => {
+    const errors = await validatePatch(env.DB, {
+      op: "update",
+      table: "card_fees",
+      id: "fee_scb_simply_annual",
+      set: { fee_hkd: null, waiver_policy: "unknown" },
+    });
+    expect(errors).toEqual([]);
   });
 
   it("rejects a card_fees update targeting a nonexistent row", async () => {
@@ -400,6 +448,344 @@ describe("validatePatch", () => {
     ).toEqual([]);
   });
 
+  it("rejects a composite key carrying a null component", async () => {
+    for (const op of ["update", "delete"] as const) {
+      const errors = await validatePatch(env.DB, {
+        op,
+        table: "rate_tags",
+        id: "rate_hsbc_dining+dining",
+        key: { rate_id: null, tag_id: "dining" },
+        ...(op === "update" ? { set: { tag_id: "x" } } : {}),
+      });
+      expect(errors).toContain(
+        `${op} on rate_tags must name {rate_id, tag_id} to find the row`,
+      );
+    }
+  });
+
+  it("rejects delete of a row still referenced by other rows", async () => {
+    const errors = await validatePatch(env.DB, {
+      op: "delete",
+      table: "cards",
+      id: "card_hsbc_red",
+    });
+    expect(errors.length).toBeGreaterThan(0);
+    expect(errors.some((e) => e.includes("still reference"))).toBe(true);
+  });
+
+  const insertCard = {
+    op: "insert",
+    table: "cards",
+    id: "card_ephemeral",
+    set: { name: "Ephemeral Card", issuer: "Test", network: "visa" },
+  };
+  const insertRate = {
+    op: "insert",
+    table: "rates",
+    id: "rate_ephemeral",
+    set: {
+      card_id: "card_ephemeral",
+      kind: "rebate_percent",
+      value: 4,
+      unit: "percent",
+    },
+  };
+
+  it("accepts deleting child rows before their parent in one proposal", async () => {
+    const res = await proposeChange(env.DB, {
+      summary: "add then retire a card and its rate in order",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        insertCard,
+        insertRate,
+        { op: "delete", table: "rates", id: "rate_ephemeral" },
+        { op: "delete", table: "cards", id: "card_ephemeral" },
+      ],
+    });
+    expect(res.ok).toBe(true);
+  });
+
+  it("rejects deleting a parent before its child rows in one proposal", async () => {
+    const res = await proposeChange(env.DB, {
+      summary: "retire a card before its rate",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        insertCard,
+        insertRate,
+        { op: "delete", table: "cards", id: "card_ephemeral" },
+        { op: "delete", table: "rates", id: "rate_ephemeral" },
+      ],
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.detail).toContain("still reference");
+  });
+
+  it("rejects delete of a parent a same-proposal insert references", async () => {
+    const res = await proposeChange(env.DB, {
+      summary: "delete a card a new rate uses",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        insertCard,
+        insertRate,
+        { op: "delete", table: "cards", id: "card_ephemeral" },
+      ],
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.detail).toContain("still reference");
+  });
+
+  it("rejects delete when a pipe-bearing id collision would mask a live child", async () => {
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO cards (id, name, issuer, network) VALUES ` +
+          `('c', 'Card C', 'Test', 'visa'), ('b|c', 'Card B', 'Test', 'visa')`,
+      ),
+      env.DB.prepare(`INSERT INTO aliases (text) VALUES ('a'), ('a|b')`),
+      env.DB.prepare(
+        `INSERT INTO alias_cards (alias_text, card_id) VALUES ` +
+          `('a', 'b|c'), ('a|b', 'c')`,
+      ),
+    ]);
+    const res = await proposeChange(env.DB, {
+      summary: "delete one alias link and card c",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "delete",
+          table: "alias_cards",
+          id: "a+b|c",
+          key: { alias_text: "a", card_id: "b|c" },
+        },
+        { op: "delete", table: "cards", id: "c" },
+      ],
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.detail).toContain("still reference");
+  });
+
+  it("accepts delete when an earlier update repoints the only child away", async () => {
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO cards (id, name, issuer, network) VALUES ` +
+          `('card_tmp', 'Temp Card', 'Test', 'visa')`,
+      ),
+      env.DB.prepare(
+        `INSERT INTO rates (id, card_id, kind, value, unit) VALUES ` +
+          `('rate_tmp', 'card_tmp', 'rebate_percent', 4, 'percent')`,
+      ),
+    ]);
+    const res = await proposeChange(env.DB, {
+      summary: "move the rate then retire the card",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "update",
+          table: "rates",
+          id: "rate_tmp",
+          set: { card_id: "card_dbs" },
+        },
+        { op: "delete", table: "cards", id: "card_tmp" },
+      ],
+    });
+    expect(res.ok).toBe(true);
+  });
+
+  it("accepts delete of a row that does not exist as a no-op", async () => {
+    expect(
+      await validatePatch(env.DB, {
+        op: "delete",
+        table: "cards",
+        id: "card_not_in_catalog",
+      }),
+    ).toEqual([]);
+  });
+
+  it("rejects an enum value the table CHECK does not list", async () => {
+    const errors = await validatePatch(env.DB, {
+      op: "insert",
+      table: "tags",
+      id: "tag_bad_kind",
+      set: { label: "Grocery", kind: "merchant" },
+    });
+    expect(errors).toContain("'kind' must be one of 'channel', 'category'");
+  });
+
+  it("rejects an insert whose foreign key does not reference a row", async () => {
+    const errors = await validatePatch(env.DB, {
+      op: "insert",
+      table: "rates",
+      id: "rate_missing_card",
+      set: {
+        card_id: "card_not_in_catalog",
+        kind: "rebate_percent",
+        value: 4,
+        unit: "percent",
+      },
+    });
+    expect(errors).toContain(
+      "'card_id' = 'card_not_in_catalog' does not reference cards",
+    );
+  });
+
+  it("accepts a proposal inserting a card and a rate on it in order", async () => {
+    const res = await proposeChange(env.DB, {
+      summary: "new card with its first rate in one proposal",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "insert",
+          table: "cards",
+          id: "card_staged_parent",
+          set: {
+            name: "Staged Parent Card",
+            issuer: "Test Bank",
+            network: "visa",
+          },
+        },
+        {
+          op: "insert",
+          table: "rates",
+          id: "rate_staged_child",
+          set: {
+            card_id: "card_staged_parent",
+            kind: "rebate_percent",
+            value: 4,
+            unit: "percent",
+          },
+        },
+      ],
+    });
+    expect(res.ok).toBe(true);
+  });
+
+  it("rejects an update that breaks enum on a row inserted earlier in the same proposal", async () => {
+    const res = await proposeChange(env.DB, {
+      summary: "insert rate then corrupt its kind in one proposal",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "insert",
+          table: "rates",
+          id: "rate_staged_enum",
+          set: {
+            card_id: "card_hsbc_red",
+            kind: "rebate_percent",
+            value: 4,
+            unit: "percent",
+          },
+        },
+        {
+          op: "update",
+          table: "rates",
+          id: "rate_staged_enum",
+          set: { kind: "not_a_kind" },
+        },
+      ],
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.error).toBe("invalid_patch");
+      expect(res.detail).toContain("'kind' must be one of");
+    }
+  });
+
+  it("rejects a child referencing a parent deleted earlier in the same proposal", async () => {
+    const res = await proposeChange(env.DB, {
+      summary: "delete card then add a rate on it in one proposal",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        { op: "delete", table: "cards", id: "card_hsbc_red" },
+        {
+          op: "insert",
+          table: "rates",
+          id: "rate_orphaned",
+          set: {
+            card_id: "card_hsbc_red",
+            kind: "rebate_percent",
+            value: 4,
+            unit: "percent",
+          },
+        },
+      ],
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.error).toBe("invalid_patch");
+      expect(res.detail).toContain("does not reference cards");
+    }
+  });
+
+  it("rejects a proposal inserting the child before its parent", async () => {
+    const res = await proposeChange(env.DB, {
+      summary: "rate references a card inserted only later",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "insert",
+          table: "rates",
+          id: "rate_child_first",
+          set: {
+            card_id: "card_parent_later",
+            kind: "rebate_percent",
+            value: 4,
+            unit: "percent",
+          },
+        },
+        {
+          op: "insert",
+          table: "cards",
+          id: "card_parent_later",
+          set: {
+            name: "Late Parent Card",
+            issuer: "Test Bank",
+            network: "visa",
+          },
+        },
+      ],
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.error).toBe("invalid_patch");
+      expect(res.detail).toContain("does not reference cards");
+    }
+  });
+
+  it("rejects a non-numeric fee_hkd that waiver pairing does not describe", async () => {
+    const errors = await validatePatch(env.DB, {
+      op: "update",
+      table: "card_fees",
+      id: "fee_dbs_annual",
+      set: { fee_hkd: "not-a-number" },
+    });
+    expect(errors).toContain(
+      "'fee_hkd' must be null or a number greater than or equal to 0",
+    );
+  });
+
+  it("rejects a rate whose unit does not belong to its kind", async () => {
+    const errors = await validatePatch(env.DB, {
+      op: "update",
+      table: "rates",
+      id: "rate_hsbc_dining",
+      set: { unit: "points_per_hkd" },
+    });
+    expect(errors).toContain(
+      "'unit' must be 'percent' for a rebate, or a points unit for points",
+    );
+  });
+
+  it("rejects an effective window whose start is after its end", async () => {
+    const errors = await validatePatch(env.DB, {
+      op: "update",
+      table: "terms",
+      id: "term_dbs_quota",
+      set: { effective_from: "2026-12-01", effective_to: "2026-01-01" },
+    });
+    expect(errors).toContain(
+      "effective_from must be on or before effective_to",
+    );
+  });
+
   it("requires composite pk columns inside set on insert", async () => {
     const errors = await validatePatch(env.DB, {
       op: "insert",
@@ -645,6 +1031,507 @@ describe("validatePatch invariants", () => {
       ),
       { numRuns: 20 },
     );
+  });
+
+  it("a patch validatePatch accepts is a patch D1 can write", async () => {
+    interface ColumnInfo {
+      name: string;
+      notnull: number;
+      pk: number;
+      type: string;
+    }
+    interface BaselineRow {
+      table: string;
+      id: string;
+      key: Record<string, string | number | null>;
+      values: Record<string, string | number | null>;
+    }
+
+    const columnsByTable = new Map<string, ColumnInfo[]>();
+    for (const table of FACT_TABLE_NAMES) {
+      const { results } = await env.DB.prepare(
+        `PRAGMA table_info(${table})`,
+      ).all<ColumnInfo>();
+      columnsByTable.set(table, results);
+    }
+
+    const loadRows = async (table: string): Promise<BaselineRow[]> => {
+      const cols = columnsByTable.get(table) ?? [];
+      const pk = cols
+        .filter((c) => c.pk > 0)
+        .sort((a, b) => a.pk - b.pk)
+        .map((c) => c.name);
+      const { results } = await env.DB.prepare(
+        `SELECT * FROM ${table}`,
+      ).all<Record<string, string | number | null>>();
+      return results.map((row) => ({
+        table,
+        id: pk.length === 1 ? String(row[pk[0]]) : pk.map((c) => row[c]).join("+"),
+        key: Object.fromEntries(pk.map((c) => [c, row[c]])),
+        values: Object.fromEntries(cols.map((c) => [c.name, row[c.name]])),
+      }));
+    };
+
+    const rowsByTable = new Map<string, BaselineRow[]>();
+    const refresh = async () => {
+      for (const table of FACT_TABLE_NAMES) {
+        rowsByTable.set(table, await loadRows(table));
+      }
+    };
+    await refresh();
+
+    const enumValues = (table: string, column: string): string[] => {
+      const known: Record<string, Record<string, string[]>> = {
+        tags: { kind: ["channel", "category"] },
+        rates: {
+          kind: ["rebate_percent", "points"],
+          unit: ["percent", "points_per_hkd", "hkd_per_mile", "hkd_per_point"],
+        },
+        terms: {
+          kind: [
+            "cap",
+            "exclusion",
+            "fx_fee",
+            "min_spend",
+            "registration_required",
+            "channel",
+            "mcc",
+            "quota",
+            "merchant_list",
+            "geo",
+            "targeted",
+            "eligibility",
+            "settlement",
+          ],
+          ccy_scope: ["non_hkd", "hkd_outside_hk", "local_hkd"],
+        },
+        card_fees: {
+          kind: ["annual"],
+          waiver_policy: [
+            "not_applicable",
+            "first_year",
+            "spend_threshold",
+            "conditional",
+            "on_request",
+            "none_known",
+            "unknown",
+          ],
+        },
+      };
+      return known[table]?.[column] ?? [];
+    };
+
+    const sample = <T>(pool: T[], n: number, fallback: T): T =>
+      pool.length === 0 ? fallback : pool[n % pool.length];
+
+    let insertSeq = 0;
+    const freshId = (prefix: string) => {
+      insertSeq += 1;
+      return `${prefix}_${insertSeq}_${Math.random().toString(36).slice(2, 8)}`;
+    };
+
+    type PatchShape = {
+      op: "insert" | "update" | "delete";
+      table: string;
+      id: string;
+      key?: Record<string, string | number | null>;
+      set?: Record<string, string | number | null>;
+    };
+
+    const pairFee = (
+      set: Record<string, string | number | null>,
+    ): void => {
+      const fee = set.fee_hkd;
+      const policy = set.waiver_policy;
+      if (fee === 0) set.waiver_policy = "not_applicable";
+      else if (fee === null || fee === undefined) {
+        if (policy === "not_applicable") set.waiver_policy = "unknown";
+      } else if (typeof fee === "number" && policy === "not_applicable") {
+        set.waiver_policy = "on_request";
+      }
+    };
+
+    const DATE_LIKE_COLUMNS = new Set([
+      "effective_from",
+      "effective_to",
+      "last_verified_at",
+      "register_by",
+    ]);
+    const NUMERIC_COLUMNS = new Set([
+      "value",
+      "fee_hkd",
+      "cap_hkd",
+      "threshold_hkd",
+      "quota_n",
+      "post_within_days",
+      "anchor_days",
+    ]);
+
+    const legalColumnValue = (
+      table: string,
+      column: string,
+      slot: number,
+    ): string | number | null => {
+      const referent = liveFk(column, slot);
+      if (referent) return referent;
+      const allowed = enumValues(table, column);
+      if (allowed.length > 0) return sample(allowed, slot, allowed[0]);
+      if (column === "unit" && table === "rates") {
+        return slot % 2 === 0 ? "percent" : "points_per_hkd";
+      }
+      if (DATE_LIKE_COLUMNS.has(column)) return "2026-06-01";
+      if (NUMERIC_COLUMNS.has(column)) return 1 + (slot % 20);
+      if (column === "priority" || column === "exclusive_group") return null;
+      return `v${slot}`;
+    };
+
+    const fkParents: Record<string, { table: string; key: string }> = {
+      card_id: { table: "cards", key: "id" },
+      rate_id: { table: "rates", key: "id" },
+      term_id: { table: "terms", key: "id" },
+      tag_id: { table: "tags", key: "id" },
+      alias_text: { table: "aliases", key: "text" },
+    };
+
+    const liveFk = (column: string, slot: number): string | null => {
+      const parent = fkParents[column];
+      if (!parent) return null;
+      const pool = rowsByTable.get(parent.table) ?? [];
+      if (pool.length === 0) return null;
+      const row = sample(pool, slot, pool[0]);
+      const value = row.key[parent.key] ?? row.values[parent.key];
+      return value === null || value === undefined ? null : String(value);
+    };
+
+    type ScalarSet = Record<string, string | number | null>;
+
+    const fillBaselineColumn = (
+      table: string,
+      set: ScalarSet,
+      col: ColumnInfo,
+      slot: number,
+      id: string,
+      singlePk: boolean,
+    ): void => {
+      if (col.pk > 0 && singlePk) {
+        set[col.name] = id;
+        return;
+      }
+      const referent = liveFk(col.name, slot + col.pk);
+      if (referent) {
+        set[col.name] = referent;
+        return;
+      }
+      if (col.notnull !== 1 && col.pk === 0 && slot % 3 !== 0) return;
+      set[col.name] = legalColumnValue(table, col.name, slot);
+    };
+
+    const TABLE_BASELINE_OVERRIDES: Record<
+      string,
+      (set: ScalarSet, slot: number) => void
+    > = {
+      rates: (set, slot) => {
+        set.kind = slot % 2 === 0 ? "rebate_percent" : "points";
+        set.unit = set.kind === "rebate_percent" ? "percent" : "points_per_hkd";
+        set.value = 4;
+      },
+      terms: (set) => {
+        set.kind = "cap";
+      },
+      card_fees: (set) => {
+        set.kind = "annual";
+        set.waiver_policy = "on_request";
+        set.fee_hkd = 100;
+        set.text = "oracle baseline fee";
+        pairFee(set);
+      },
+      tags: (set, slot) => {
+        set.kind = slot % 2 === 0 ? "category" : "channel";
+      },
+    };
+
+    const rotateCompositePk = (
+      table: string,
+      set: ScalarSet,
+      pk: ColumnInfo[],
+      slot: number,
+    ): void => {
+      const occupied = new Set(
+        (rowsByTable.get(table) ?? []).map((row) =>
+          pk.map((c) => String(row.values[c.name])).join("|"),
+        ),
+      );
+      const rotate = (column: string, n: number): boolean => {
+        for (let step = 0; step < 12; step += 1) {
+          const next = liveFk(column, slot + n + step);
+          if (!next) return false;
+          set[column] = next;
+          const token = pk.map((c) => String(set[c.name])).join("|");
+          if (!occupied.has(token)) return true;
+        }
+        return false;
+      };
+      for (const col of pk) {
+        if (rotate(col.name, col.pk)) break;
+      }
+    };
+
+    const insertBaseline = (table: string, slot: number): PatchShape => {
+      const cols = columnsByTable.get(table) ?? [];
+      const pk = cols.filter((c) => c.pk > 0).sort((a, b) => a.pk - b.pk);
+      const id = freshId(table);
+      const set: ScalarSet = {};
+      for (const col of cols) {
+        fillBaselineColumn(table, set, col, slot, id, pk.length === 1);
+      }
+      TABLE_BASELINE_OVERRIDES[table]?.(set, slot);
+      if (pk.length > 1) {
+        rotateCompositePk(table, set, pk, slot);
+        return {
+          op: "insert",
+          table,
+          id: pk.map((c) => String(set[c.name])).join("+"),
+          set,
+        };
+      }
+      return { op: "insert", table, id, set };
+    };
+
+    const existing = (
+      table: string,
+      slot: number,
+    ): BaselineRow | null => {
+      const rows = rowsByTable.get(table) ?? [];
+      return rows.length === 0 ? null : sample(rows, slot, rows[0]);
+    };
+
+    type Mutation =
+      | "none"
+      | "null_column"
+      | "type_swap"
+      | "near_miss_enum"
+      | "missing_fk"
+      | "negative"
+      | "swapped_dates"
+      | "unknown_column"
+      | "drop_column";
+
+    const mutations: Mutation[] = [
+      "none",
+      "none",
+      "null_column",
+      "type_swap",
+      "near_miss_enum",
+      "missing_fk",
+      "negative",
+      "swapped_dates",
+      "unknown_column",
+      "drop_column",
+    ];
+
+    const generated = fc.record(
+      {
+        table: fc.constantFrom(...FACT_TABLE_NAMES),
+        op: fc.constantFrom("insert" as const, "update" as const, "delete" as const),
+        slot: fc.integer({ min: 0, max: 10_000 }),
+        mutation: fc.constantFrom(...mutations),
+        columnSlot: fc.integer({ min: 0, max: 40 }),
+      },
+    );
+
+    type GenShape = {
+      table: string;
+      op: "insert" | "update" | "delete";
+      slot: number;
+      mutation: Mutation;
+      columnSlot: number;
+    };
+
+    const deleteBase = (g: GenShape): PatchShape | null => {
+      const row = existing(g.table, g.slot);
+      return row
+        ? { op: g.op, table: g.table, id: row.id, key: row.key }
+        : null;
+    };
+
+    const cardFeeUpdateSet = (
+      set: ScalarSet,
+      row: BaselineRow,
+      col: ColumnInfo,
+      g: GenShape,
+    ): void => {
+      set.fee_hkd = typeof row.values.fee_hkd === "number" ? row.values.fee_hkd : 100;
+      set.waiver_policy = row.values.waiver_policy ?? "on_request";
+      if (col.name !== "fee_hkd" && col.name !== "waiver_policy") {
+        set[col.name] = legalColumnValue(g.table, col.name, g.slot);
+      }
+      pairFee(set);
+    };
+
+    const updateBase = (g: GenShape): PatchShape | null => {
+      const row = existing(g.table, g.slot);
+      if (!row) return null;
+      const cols = (columnsByTable.get(g.table) ?? []).filter(
+        (c) => c.pk === 0,
+      );
+      if (cols.length === 0) return null;
+      const col = sample(cols, g.columnSlot, cols[0]);
+      const set: ScalarSet = {
+        [col.name]: legalColumnValue(g.table, col.name, g.slot),
+      };
+      if (g.table === "card_fees") cardFeeUpdateSet(set, row, col, g);
+      if (g.table === "rates" && (col.name === "kind" || col.name === "unit")) {
+        set.kind = "rebate_percent";
+        set.unit = "percent";
+      }
+      return { op: g.op, table: g.table, id: row.id, key: row.key, set };
+    };
+
+    const baseFor = (g: GenShape): PatchShape | null => {
+      if (g.op === "delete") return deleteBase(g);
+      if (g.op === "update") return updateBase(g);
+      return insertBaseline(g.table, g.slot);
+    };
+
+    const mutationApplies = (
+      base: PatchShape | null,
+      g: GenShape,
+    ): base is PatchShape & { set: ScalarSet } =>
+      base !== null &&
+      g.op !== "delete" &&
+      g.mutation !== "none" &&
+      "set" in base &&
+      base.set !== undefined &&
+      base.set !== null;
+
+    type MutCtx = {
+      set: ScalarSet;
+      table: string;
+      cols: ColumnInfo[];
+      mutable: ColumnInfo[];
+      pick: (
+        matches: (column: ColumnInfo) => boolean,
+      ) => ColumnInfo | undefined;
+    };
+
+    const NEGATIVE_TARGETS = new Set([
+      "value",
+      "fee_hkd",
+      "cap_hkd",
+      "priority",
+      "quota_n",
+    ]);
+
+    const MUTATORS: Record<string, (ctx: MutCtx) => void> = {
+      null_column: ({ set, pick }) => {
+        const target = pick(() => true);
+        if (target) set[target.name] = null;
+      },
+      type_swap: ({ set, table, pick }) => {
+        const target = pick(
+          (column) =>
+            enumValues(table, column.name).length === 0 &&
+            !liveFk(column.name, 0),
+        );
+        if (target) {
+          set[target.name] =
+            typeof set[target.name] === "number" ? "not-a-number" : 7;
+        }
+      },
+      near_miss_enum: ({ set, table, pick }) => {
+        const target = pick(
+          (column) => enumValues(table, column.name).length > 0,
+        );
+        if (target) {
+          set[target.name] = `${enumValues(table, target.name)[0]}_near_miss`;
+        }
+      },
+      missing_fk: ({ set, pick }) => {
+        const target = pick((column) => liveFk(column.name, 0) !== null);
+        if (target) set[target.name] = `missing_${freshId(target.name)}`;
+      },
+      negative: ({ set, pick }) => {
+        const target = pick((column) => NEGATIVE_TARGETS.has(column.name));
+        if (target) set[target.name] = -3;
+      },
+      swapped_dates: ({ set, mutable }) => {
+        if (mutable.some((column) => column.name === "effective_from")) {
+          set.effective_from = "2026-12-01";
+          set.effective_to = "2026-01-01";
+        }
+      },
+      unknown_column: ({ set }) => {
+        set.not_a_column = "x";
+      },
+      drop_column: ({ set, cols }) => {
+        const required = cols.find(
+          (c) => c.notnull === 1 && c.pk === 0 && c.name in set,
+        );
+        if (required) delete set[required.name];
+      },
+    };
+
+    const build = (g: GenShape): PatchShape | null => {
+      const base = baseFor(g);
+      if (!mutationApplies(base, g)) return base;
+      const cols = columnsByTable.get(g.table) ?? [];
+      const mutable = cols.filter((c) => c.pk === 0);
+      const pick = (
+        matches: (column: ColumnInfo) => boolean,
+      ): ColumnInfo | undefined => {
+        const hits = mutable.filter(matches);
+        return hits.length === 0 ? undefined : sample(hits, g.columnSlot, hits[0]);
+      };
+      const set = { ...base.set };
+      MUTATORS[g.mutation]?.({ set, table: g.table, cols, mutable, pick });
+      if (g.table === "card_fees" && g.mutation !== "null_column") pairFee(set);
+      return { ...base, set };
+    };
+
+    let acceptedAndExecuted = 0;
+    await fc.assert(
+      fc.asyncProperty(generated, async (g) => {
+        const patch = build(g);
+        if (!patch) return;
+        const errors = await validatePatch(env.DB, patch);
+        if (errors.length > 0) return;
+        const specRows = columnsByTable.get(patch.table) ?? [];
+        const spec = {
+          pk: specRows
+            .filter((c) => c.pk > 0)
+            .sort((a, b) => a.pk - b.pk)
+            .map((c) => c.name),
+          required: specRows
+            .filter((c) => c.notnull === 1 && c.pk === 0)
+            .map((c) => c.name),
+          columns: specRows.map((c) => c.name),
+        };
+        const parsed = parsePatch(patch);
+        if (!parsed) {
+          throw new Error(`accepted patch did not parse: ${JSON.stringify(patch)}`);
+        }
+        const statements = patchStatements(parsed, spec);
+        try {
+          acceptedAndExecuted += 1;
+          await env.DB.batch(
+            statements.map(({ sql, params }) =>
+              params.length
+                ? env.DB.prepare(sql).bind(...params)
+                : env.DB.prepare(sql),
+            ),
+          );
+        } catch (e) {
+          throw new Error(
+            `validatePatch accepted a patch D1 rejected\n` +
+              `patch: ${JSON.stringify(patch)}\n` +
+              `cause: ${e instanceof Error ? e.message : String(e)}`,
+          );
+        }
+        if (patch.op === "insert" || patch.op === "delete") await refresh();
+      }),
+      { numRuns: 100 },
+    );
+    expect(acceptedAndExecuted).toBeGreaterThan(20);
   });
 });
 
@@ -1437,6 +2324,13 @@ describe("patchStatements identifier quoting", () => {
     expect(quoteSqlIdent('quota"n')).toBe('"quota""n"');
   });
 
+  it("pkTokenFor distinguishes rows whose join encoding would collide", () => {
+    const spec = { pk: ["a", "b"], required: ["a", "b"], columns: ["a", "b"] };
+    expect(pkTokenFor(spec, { a: "x", b: "y|z" })).not.toBe(
+      pkTokenFor(spec, { a: "x|y", b: "z" }),
+    );
+  });
+
   it("quotes the table and column identifiers in a generated INSERT", async () => {
     const spec = await specFor("terms");
     const [stmt] = patchStatements(
@@ -1708,50 +2602,37 @@ describe("decideProposal", () => {
     expect(res.ok).toBe(true);
   });
 
-  it("rolls back the whole batch when one patch fails at apply", async () => {
+  it("releases the claim and reports apply_failed when the batch fails", async () => {
     const proposed = await proposeChange(env.DB, {
-      summary: "two-op proposal where the second violates FK",
+      summary: "a valid term edit whose apply batch fails",
       evidence_url: "https://example.invalid/evidence",
       patches: [
         {
-          op: "insert" as const,
+          op: "update" as const,
           table: "terms",
-          id: "term_new_valid",
-          set: {
-            card_id: "card_dbs",
-            kind: "quota",
-            text: "valid insert",
-          },
-        },
-        {
-          op: "insert" as const,
-          table: "terms",
-          id: "term_bad_fk",
-          set: {
-            card_id: "card_ghost",
-            kind: "quota",
-            text: "violates the cards FK",
-          },
+          id: "term_dbs_quota",
+          set: { quota_n: 15000 },
         },
       ],
     });
     expect(proposed.ok).toBe(true);
     if (!proposed.ok) return;
 
-    const res = await decideProposal(env.DB, proposed.proposal_id, {
-      decision: "approve",
-      decided_by: "owner@cardex.dev",
-    });
+    const res = await decideProposal(
+      batchFailingDb(env.DB),
+      proposed.proposal_id,
+      {
+        decision: "approve",
+        decided_by: "owner@cardex.dev",
+      },
+    );
     expect(res.ok).toBe(false);
     if (res.ok) return;
     expect(res.error).toBe("apply_failed");
 
-    // Nothing from the failed batch is observable through get_term.
-    for (const id of ["term_new_valid", "term_bad_fk"]) {
-      const term = await getTerm(env.DB, id);
-      expect(term.ok).toBe(false);
-      if (!term.ok) expect(term.error).toBe("not_found");
-    }
+    const term = await getTerm(env.DB, "term_dbs_quota");
+    expect(term.ok).toBe(true);
+    if (term.ok) expect(term.term.quota_n).toBe(10000);
 
     const prop = await getProposal(env.DB, proposed.proposal_id);
     expect(prop.ok).toBe(true);
@@ -2096,13 +2977,13 @@ describe("decideProposal index dirty marks", () => {
         {
           op: "insert" as const,
           table: "alias_cards",
-          id: "紅卡",
+          id: "紅卡+card_hsbc_red",
           set: { alias_text: "紅卡", card_id: "card_hsbc_red" },
         },
       ],
     });
+    if (!proposed.ok) throw new Error(proposed.detail ?? proposed.error);
     expect(proposed.ok).toBe(true);
-    if (!proposed.ok) return;
 
     const res = await decideProposal(env.DB, proposed.proposal_id, {
       decision: "approve",
@@ -2230,9 +3111,9 @@ describe("decideProposal index dirty marks", () => {
     expect(after?.queued_at).not.toBe(before?.queued_at);
   });
 
-  it("rolls back the dirty marks when a patch fails at apply", async () => {
+  it("writes no dirty marks when the apply batch fails", async () => {
     const proposed = await proposeChange(env.DB, {
-      summary: "valid term edit plus an FK-violating insert",
+      summary: "a valid term edit whose apply batch fails",
       evidence_url: "https://example.invalid/evidence",
       patches: [
         {
@@ -2241,25 +3122,19 @@ describe("decideProposal index dirty marks", () => {
           id: "term_dbs_quota",
           set: { quota_n: 16000 },
         },
-        {
-          op: "insert" as const,
-          table: "terms",
-          id: "term_bad_fk",
-          set: {
-            card_id: "card_ghost",
-            kind: "quota",
-            text: "violates the cards FK",
-          },
-        },
       ],
     });
     expect(proposed.ok).toBe(true);
     if (!proposed.ok) return;
 
-    const res = await decideProposal(env.DB, proposed.proposal_id, {
-      decision: "approve",
-      decided_by: "owner@cardex.dev",
-    });
+    const res = await decideProposal(
+      batchFailingDb(env.DB),
+      proposed.proposal_id,
+      {
+        decision: "approve",
+        decided_by: "owner@cardex.dev",
+      },
+    );
     expect(res.ok).toBe(false);
     if (res.ok) return;
     expect(res.error).toBe("apply_failed");
