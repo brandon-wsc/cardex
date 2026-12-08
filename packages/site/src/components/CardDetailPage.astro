@@ -4,7 +4,6 @@ import SiteHeader from "./SiteHeader.astro";
 import {
   cardPagePath,
   catalog,
-  formatRateValue,
   type CardTerm,
   type CatalogCard,
 } from "../data/catalog";
@@ -39,12 +38,31 @@ const scopeMap = cd.ccyScopes as Record<string, string | undefined>;
 const termKindMap = cd.termKinds as Record<string, string | undefined>;
 const tagLabelMap = cd.tagLabels as Record<string, string | undefined>;
 
-function rateOpenOn(effectiveTo: string | null, asOf: string): boolean {
-  if (!effectiveTo || !asOf) return true;
-  return effectiveTo >= asOf;
+function rateOpenOn(from: string | null, to: string | null, asOf: string): boolean {
+  if (!asOf) return true;
+  if (from && from > asOf) return false;
+  if (to && to < asOf) return false;
+  return true;
 }
 
-const activeRates = card.rates.filter((rate) => rateOpenOn(rate.effectiveTo, catalog.seedAsOf));
+const activeRates = card.rates.filter((rate) =>
+  rateOpenOn(rate.effectiveFrom, rate.effectiveTo, catalog.seedAsOf),
+);
+
+function formatShownRate(value: number, unit: string): string {
+  if (unit === "percent") return `${value}%`;
+  const template = cd.rateUnits[unit as keyof typeof cd.rateUnits];
+  if (template) return template.replace("{value}", String(value));
+  return `${value} ${unit}`;
+}
+
+function minSpendLine(term: CardTerm): string | null {
+  if (term.kind !== "min_spend" || term.thresholdHkd === null) return null;
+  const amount = term.thresholdHkd.toLocaleString("en-US");
+  const period = term.period ? periodMap[term.period] : undefined;
+  if (period) return cd.minSpendPeriod.replace("{amount}", amount).replace("{period}", period);
+  return cd.minSpendSummary.replace("{amount}", amount);
+}
 
 const termById = new Map(card.terms.map((term) => [term.id, term]));
 const primaryFee = card.fees[0] ?? null;
@@ -74,17 +92,13 @@ function rateCatchLine(linked: CardTerm[]): string[] {
           : cd.capNoPeriod.replace("{cap}", cap),
       );
     }
-    if (term.thresholdHkd !== null) {
-      const amount = term.thresholdHkd.toLocaleString("en-US");
-      const tpl = term.kind === "min_spend" ? cd.minSpendSummary : cd.thresholdSummary;
-      parts.push(tpl.replace("{amount}", amount));
-    }
-    if (term.kind === "merchant_list") parts.push(termKindMap.merchant_list ?? "Designated merchants");
-    if (term.kind === "registration_required") {
+    const spend = minSpendLine(term);
+    if (spend) parts.push(spend);
+    if (term.kind === "merchant_list" || term.kind === "registration_required") {
       parts.push(
-        term.registerBy
+        term.kind === "registration_required" && term.registerBy
           ? cd.registerBySummary.replace("{date}", term.registerBy)
-          : (termKindMap.registration_required ?? "Registration required"),
+          : (termKindMap[term.kind] ?? term.kind),
       );
     }
     if (term.kind === "geo" || term.kind === "channel") {
@@ -131,15 +145,15 @@ for (const term of card.terms.filter((t) => t.kind === "fx_fee")) {
 for (const kind of ["registration_required", "min_spend", "eligibility", "exclusion"] as const) {
   const match = card.terms.find((t) => t.kind === kind);
   if (!match) continue;
+  const spend = minSpendLine(match);
   let value: string;
-  if (locale === "zh-HK") {
-    if (kind === "min_spend" && match.thresholdHkd !== null) {
-      value = cd.minSpendSummary.replace("{amount}", match.thresholdHkd.toLocaleString("en-US"));
-    } else if (kind === "registration_required" && match.registerBy) {
-      value = cd.registerBySummary.replace("{date}", match.registerBy);
-    } else {
-      value = cd.seeClausesBelow;
-    }
+  if (spend) {
+    value = spend;
+  } else if (locale === "zh-HK") {
+    value =
+      kind === "registration_required" && match.registerBy
+        ? cd.registerBySummary.replace("{date}", match.registerBy)
+        : cd.seeClausesBelow;
   } else {
     value = shortSentence(match.text, 155);
   }
@@ -208,7 +222,7 @@ function sourceLabel(url: string): string {
                     return (
                       <li class="card-rate-row">
                         <div class="card-rate-figure">
-                          {formatRateValue(rate.value, rate.unit)}
+                          {formatShownRate(rate.value, rate.unit)}
                         </div>
                         <div class="card-rate-body">
                           <div class="card-rate-head">

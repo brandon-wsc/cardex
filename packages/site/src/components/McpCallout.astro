@@ -7,16 +7,15 @@ interface Props {
   locale: Locale;
   wide?: boolean;
   guideSlug?: string;
-  cardId?: string;
 }
 
-const { locale, wide = false, guideSlug, cardId } = Astro.props;
+const { locale, wide = false, guideSlug } = Astro.props;
 const ui = t(locale);
 const mcpBody = ui.guides.mcpCallout.body.replace("{date}", catalog.seedAsOf || "—");
 const tools = [
   "score_candidates",
   "lookup_rates",
-  cardId ? `get_card("${cardId}")` : "get_card",
+  "get_card",
   "get_term",
   guideSlug ? `get_guide("${guideSlug}")` : "get_guide",
 ];
