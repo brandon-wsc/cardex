@@ -25,6 +25,21 @@ interface TableSpec {
   columns: string[];
 }
 
+const ENUM_CHECK =
+  /CHECK\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s+IN\s*\(([^)]*)\)\s*\)/gi;
+
+function enumChecksFor(sql: string): Map<string, string[]> {
+  const found = new Map<string, string[]>();
+  for (const match of sql.matchAll(ENUM_CHECK)) {
+    const column = match[1];
+    const values = [...match[2].matchAll(/'([^']*)'/g)].map((m) => m[1]);
+    if (column && values.length > 0 && !found.has(column)) {
+      found.set(column, values);
+    }
+  }
+  return found;
+}
+
 // The capability boundary is the table list — which tables a proposal may
 // touch. Column sets are read live from PRAGMA so a new column on a facts
 // table is patchable with zero code change.
@@ -468,6 +483,8 @@ const FEE_PAIRING_ERROR = "card_fees row violates fee_hkd/waiver_policy pairing"
 
 type StagedCardFees = Map<string, Record<string, Scalar> | null>;
 
+type StagedRows = Map<string, Map<string, Record<string, Scalar> | null>>;
+
 function feePairingViolated(
   fee: Scalar | undefined,
   policy: Scalar | undefined,
@@ -528,6 +545,246 @@ async function cardFeeUpdateErrors(
   return error ? [error] : [];
 }
 
+function enumColumnErrors(
+  set: Record<string, Scalar>,
+  allowed: Map<string, string[]>,
+): string[] {
+  return [...allowed].flatMap(([column, values]) => {
+    if (!(column in set) || set[column] === null) return [];
+    return values.includes(String(set[column]))
+      ? []
+      : [
+          `'${column}' must be one of ${values.map((v) => `'${v}'`).join(", ")}`,
+        ];
+  });
+}
+
+interface ForeignKeyRef {
+  id: number;
+  seq: number;
+  table: string;
+  from: string;
+  to: string | null;
+}
+
+function stagedParentState(
+  staged: StagedRows | undefined,
+  table: string,
+  refs: ForeignKeyRef[],
+  set: Record<string, Scalar>,
+): "present" | "absent" | "unknown" {
+  const rows = staged?.get(table);
+  if (!rows) return "unknown";
+  const token = refs.map((ref) => String(set[ref.from])).join("|");
+  if (rows.has(token)) return rows.get(token) === null ? "absent" : "present";
+  for (const row of rows.values()) {
+    if (row === null) continue;
+    const matches = refs.every((ref) => {
+      const column = ref.to ?? "id";
+      return row[column] === set[ref.from];
+    });
+    if (matches) return "present";
+  }
+  return "unknown";
+}
+
+async function foreignKeyErrors(
+  db: D1Database,
+  table: string,
+  set: Record<string, Scalar>,
+  staged?: StagedRows,
+): Promise<string[]> {
+  const { results } = await db
+    .prepare(`PRAGMA foreign_key_list(${table})`)
+    .all<ForeignKeyRef>();
+  const groups = new Map<number, ForeignKeyRef[]>();
+  for (const ref of results) {
+    const group = groups.get(ref.id) ?? [];
+    group.push(ref);
+    groups.set(ref.id, group);
+  }
+  const errors: string[] = [];
+  for (const group of groups.values()) {
+    const ordered = group.sort((a, b) => a.seq - b.seq);
+    if (!ordered.every((ref) => ref.from in set)) continue;
+    if (ordered.some((ref) => set[ref.from] === null)) continue;
+    const stagedState = stagedParentState(
+      staged,
+      ordered[0].table,
+      ordered,
+      set,
+    );
+    if (stagedState === "present") continue;
+    const where = ordered
+      .map((ref) => `${quoteSqlIdent(ref.to ?? "id")} = ?`)
+      .join(" AND ");
+    const parent =
+      stagedState === "absent"
+        ? null
+        : await db
+            .prepare(
+              `SELECT 1 AS ok FROM ${quoteSqlIdent(ordered[0].table)} WHERE ${where}`,
+            )
+            .bind(...ordered.map((ref) => set[ref.from]))
+            .first<{ ok: number }>();
+    if (parent) continue;
+    const named = ordered
+      .map((ref) => `'${ref.from}' = '${String(set[ref.from])}'`)
+      .join(", ");
+    errors.push(`${named} does not reference ${ordered[0].table}`);
+  }
+  return errors;
+}
+
+const POSITIVE_NUMBER_ERROR = (column: string) =>
+  `'${column}' must be a number greater than 0`;
+const FEE_HKD_ERROR =
+  "'fee_hkd' must be null or a number greater than or equal to 0";
+const WINDOW_ORDER_ERROR = "effective_from must be on or before effective_to";
+const PRIORITY_INTEGER_ERROR = "'priority' must be an integer";
+const PRIORITY_GROUP_ERROR =
+  "priority and exclusive_group must both be set or both be empty";
+const RATE_UNIT_ERROR =
+  "'unit' must be 'percent' for a rebate, or a points unit for points";
+
+function isStoredNumber(value: Scalar | undefined): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function positiveNumberError(
+  column: string,
+  value: Scalar | undefined,
+): string | null {
+  if (value === undefined) return null;
+  return isStoredNumber(value) && value > 0 ? null : POSITIVE_NUMBER_ERROR(column);
+}
+
+const POINTS_UNITS = ["points_per_hkd", "hkd_per_mile", "hkd_per_point"];
+
+function rateUnitError(row: Record<string, Scalar>): string | null {
+  if (row.kind === "rebate_percent") {
+    return row.unit === "percent" ? null : RATE_UNIT_ERROR;
+  }
+  if (row.kind === "points") {
+    return POINTS_UNITS.includes(String(row.unit)) ? null : RATE_UNIT_ERROR;
+  }
+  return null;
+}
+
+function rateValueErrors(row: Record<string, Scalar>): string[] {
+  const value = positiveNumberError("value", row.value);
+  const unit = rateUnitError(row);
+  const errors = [value, unit].filter((e): e is string => e !== null);
+  if ("priority" in row && row.priority !== null) {
+    if (!Number.isInteger(row.priority)) errors.push(PRIORITY_INTEGER_ERROR);
+  }
+  if ("priority" in row || "exclusive_group" in row) {
+    const priorityEmpty = row.priority === null || row.priority === undefined;
+    const group = row.exclusive_group;
+    const groupEmpty = group === null || group === undefined || group === "";
+    if (priorityEmpty !== groupEmpty) errors.push(PRIORITY_GROUP_ERROR);
+  }
+  return errors;
+}
+
+function windowOrderError(row: Record<string, Scalar>): string | null {
+  const from = row.effective_from;
+  const to = row.effective_to;
+  if (typeof from !== "string" || typeof to !== "string") return null;
+  return from <= to ? null : WINDOW_ORDER_ERROR;
+}
+
+function feeHkdError(row: Record<string, Scalar>): string | null {
+  if (!("fee_hkd" in row) || row.fee_hkd === null) return null;
+  return isStoredNumber(row.fee_hkd) && row.fee_hkd >= 0 ? null : FEE_HKD_ERROR;
+}
+
+function valueCheckErrors(
+  table: string,
+  row: Record<string, Scalar>,
+): string[] {
+  const errors: string[] = [];
+  if (table === "rates") errors.push(...rateValueErrors(row));
+  if (table === "card_fees") {
+    const fee = feeHkdError(row);
+    if (fee) errors.push(fee);
+  }
+  const order = windowOrderError(row);
+  if (
+    order &&
+    (table === "rates" || table === "terms" || table === "card_fees")
+  ) {
+    errors.push(order);
+  }
+  return errors;
+}
+
+function stageRow(
+  staged: StagedRows | undefined,
+  patch: Patch,
+  spec: TableSpec,
+  row: Record<string, Scalar> | null,
+): void {
+  if (!staged) return;
+  const key = rowKey(patch, spec);
+  if (!key) return;
+  const token = spec.pk.map((column) => String(key[column])).join("|");
+  const rows = staged.get(patch.table) ?? new Map();
+  rows.set(token, row);
+  staged.set(patch.table, rows);
+}
+
+async function constraintErrors(
+  db: D1Database,
+  patch: Patch,
+  spec: TableSpec,
+  staged?: StagedRows,
+): Promise<string[]> {
+  if (patch.op === "delete") {
+    stageRow(staged, patch, spec, null);
+    return [];
+  }
+  if (!patch.set) return [];
+  const row =
+    patch.op === "insert"
+      ? insertMergedSet(patch, spec)
+      : await mergedUpdateRow(db, patch, spec, staged);
+  if (!row) return [];
+  stageRow(staged, patch, spec, row);
+  const ddl = await db
+    .prepare(
+      `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`,
+    )
+    .bind(patch.table)
+    .first<{ sql: string }>();
+  return [
+    ...enumColumnErrors(row, enumChecksFor(ddl?.sql ?? "")),
+    ...valueCheckErrors(patch.table, row),
+    ...(await foreignKeyErrors(db, patch.table, row, staged)),
+  ];
+}
+
+async function mergedUpdateRow(
+  db: D1Database,
+  patch: Patch,
+  spec: TableSpec,
+  staged?: StagedRows,
+): Promise<Record<string, Scalar> | null> {
+  const key = patchKey(patch, spec);
+  if (!key || !patch.set) return null;
+  const token = spec.pk.map((column) => String(key[column])).join("|");
+  const stagedRow = staged?.get(patch.table)?.get(token);
+  if (stagedRow === null) return null;
+  const old =
+    stagedRow ??
+    ((await fetchRowByKey(db, patch.table, spec, key)) as Record<
+      string,
+      Scalar
+    > | null);
+  if (!old) return null;
+  return { ...old, ...patch.set };
+}
+
 async function cardFeePatchErrors(
   db: D1Database,
   patch: Patch,
@@ -548,6 +805,7 @@ export async function validatePatch(
   db: D1Database,
   raw: unknown,
   stagedCardFees?: StagedCardFees,
+  stagedRows?: StagedRows,
 ): Promise<string[]> {
   const patch = parsePatch(raw);
   if (!patch) return ["malformed patch: need {op, table, id, key?, set?}"];
@@ -561,6 +819,9 @@ export async function validatePatch(
   if (patch.op === "delete") validateDelete(patch, spec, errors);
   errors.push(...businessDateErrors(patch));
   errors.push(...(await cardFeePatchErrors(db, patch, spec, stagedCardFees)));
+  if (errors.length === 0) {
+    errors.push(...(await constraintErrors(db, patch, spec, stagedRows)));
+  }
   return errors;
 }
 
@@ -629,8 +890,11 @@ async function patchErrorsOne(
   stagedCardFees: StagedCardFees,
   inserted: Set<string>,
   deleted: Set<string>,
+  stagedRows: StagedRows,
 ): Promise<string[]> {
-  const errors = (await validatePatch(db, raw, stagedCardFees)).map(
+  const errors = (
+    await validatePatch(db, raw, stagedCardFees, stagedRows)
+  ).map(
     (e) => `patch[${i}]: ${e}`,
   );
   const patch = parsePatch(raw);
@@ -647,11 +911,20 @@ async function patchErrors(
 ): Promise<string[]> {
   const allErrors: string[] = [];
   const stagedCardFees: StagedCardFees = new Map();
+  const stagedRows: StagedRows = new Map();
   const inserted = new Set<string>();
   const deleted = new Set<string>();
   for (const [i, raw] of (patches ?? []).entries()) {
     allErrors.push(
-      ...(await patchErrorsOne(db, raw, i, stagedCardFees, inserted, deleted)),
+      ...(await patchErrorsOne(
+        db,
+        raw,
+        i,
+        stagedCardFees,
+        inserted,
+        deleted,
+        stagedRows,
+      )),
     );
   }
   return allErrors;
@@ -1185,6 +1458,7 @@ export async function decideProposal(
   const inserted = new Set<string>();
   const deleted = new Set<string>();
   const stagedCardFees: StagedCardFees = new Map();
+  const stagedRows: StagedRows = new Map();
   // ADR 0015 + 0024: patches that can change an embedded document queue
   // the affected doc ids — a terms patch marks its own term; a cards
   // patch can rename the card_name every one of its terms embeds, so it
@@ -1197,7 +1471,7 @@ export async function decideProposal(
   const prepared: D1PreparedStatement[] = [];
   try {
     for (const [i, raw] of rawPatches.entries()) {
-      const errors = await validatePatch(db, raw, stagedCardFees);
+      const errors = await validatePatch(db, raw, stagedCardFees, stagedRows);
       const patch = parsePatch(raw);
       const spec = patch ? await specForTable(db, patch.table) : null;
       if (errors.length > 0 || !patch || !spec) {
