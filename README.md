@@ -64,7 +64,7 @@ The skill is what teaches your assistant to connect, which tool to reach for, an
 
 - **From the site** — [`https://tapclause.com/skill.md`](https://tapclause.com/skill.md), built from [`skills/tapclause/SKILL.md`](skills/tapclause/SKILL.md).
 - **From this repo** — copy [`skills/tapclause/`](skills/tapclause/) into your agent's skills directory.
-- **From a GitHub Release** — download the packaged skill from the [latest release](https://github.com/brandon-wsc/cardex/releases/latest).
+- **From a GitHub Release** — download the packaged skill from the [latest release](https://github.com/brandon-wsc/tapclause/releases/latest).
 - **No skill support?** Connect any MCP client to the endpoint directly — `POST https://tapclause.com/mcp`, streamable HTTP, no auth:
 
 ```json

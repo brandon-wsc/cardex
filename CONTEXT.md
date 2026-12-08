@@ -75,3 +75,7 @@ _Avoid_: Duplicate, cluster, collapse
 **Guide**:
 A curated domain-knowledge document explaining a Hong Kong credit-card mechanic — such as settlement scopes, reward currencies, or payment-rail rules — with English and Hong Kong Chinese terminology. Guides cover structural mechanics, never volatile card-specific rates, caps, or dates.
 _Avoid_: Wiki, article, doc, playbook
+
+**Cardex**:
+The project's former name, still present in Cloudflare resource names (`cardex-*` worker, D1 database, Vectorize indexes) and legacy file or skill names. This is deliberate — renaming live resources requires migration, so the infrastructure layer keeps the old name while the brand layer uses TapClause. Do not treat remaining `cardex` references as an unfinished rename to clean up.
+_Avoid_: Treating as dead naming to purge
