@@ -107,6 +107,41 @@ describe("validatePatch", () => {
     );
   });
 
+  it("rejects an insert that nulls a required column", async () => {
+    const errors = await validatePatch(env.DB, {
+      op: "insert",
+      table: "card_fees",
+      id: "fee_null_policy",
+      set: {
+        card_id: "card_hsbc_red",
+        kind: "annual",
+        waiver_policy: null,
+        text: "A null waiver policy is not a fact D1 can store.",
+      },
+    });
+    expect(errors).toContain("'waiver_policy' must not be null");
+  });
+
+  it("rejects an update that nulls a required column", async () => {
+    const errors = await validatePatch(env.DB, {
+      op: "update",
+      table: "card_fees",
+      id: "fee_scb_simply_annual",
+      set: { waiver_policy: null },
+    });
+    expect(errors).toContain("'waiver_policy' must not be null");
+  });
+
+  it("still accepts null for a nullable column", async () => {
+    const errors = await validatePatch(env.DB, {
+      op: "update",
+      table: "card_fees",
+      id: "fee_scb_simply_annual",
+      set: { fee_hkd: null, waiver_policy: "unknown" },
+    });
+    expect(errors).toEqual([]);
+  });
+
   it("rejects a card_fees update targeting a nonexistent row", async () => {
     const errors = await validatePatch(env.DB, {
       op: "update",
