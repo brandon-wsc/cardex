@@ -1,5 +1,5 @@
 import skillMd from "../../../../skills/tapclause/SKILL.md?raw";
-import { catalog, tools } from "./catalog";
+import { cardPageUrl, catalog, tools } from "./catalog";
 import { guideCopy, guidePageUrl, guides } from "./guides";
 import { links, SITE, VERSION } from "./links";
 import { t } from "../i18n";
@@ -23,6 +23,12 @@ const guidesList = guides
 
 const issuersList = catalog.issuers.join(", ");
 const tagsList = catalog.tags.map((tag) => `\`${tag.id}\` (${tag.label})`).join(", ");
+const cardsList = catalog.cards
+  .map(
+    (c) =>
+      `- [${c.name}](${cardPageUrl("en", c.slug)}) / [中文](${cardPageUrl("zh-HK", c.slug)}) ([Markdown](${c.mdUrl})) — ${c.issuer} (${c.network}), \`${c.id}\``,
+  )
+  .join("\n");
 
 export const llmsTxt = `# TapClause
 
@@ -65,6 +71,12 @@ Snapshot as of ${catalog.seedAsOf} (live facts live in D1 and update through hum
 Curated Hong Kong credit-card domain mechanics (same source as \`skills/tapclause/references/\` and the \`get_guide\` MCP tool; [browse all guides](${links.guides})):
 
 ${guidesList}
+
+## Card Fact Sheets
+
+Individual Hong Kong credit-card fact sheets (HTML + raw Markdown, generated from the curated D1 snapshot; call \`get_card\` or \`score_candidates\` over MCP for live records):
+
+${cardsList}
 
 ## FAQ
 

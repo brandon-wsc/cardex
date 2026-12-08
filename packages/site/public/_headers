@@ -15,6 +15,12 @@
 /en/cards
   Link: </llms.txt>; rel="alternate"; type="text/plain", </skill.md>; rel="describedby"; type="text/markdown", </.well-known/mcp/server-card.json>; rel="service-desc"; type="application/json", </mcp>; rel="service"; type="application/json"
 
+/cards/*
+  Link: </llms.txt>; rel="alternate"; type="text/plain", </skill.md>; rel="describedby"; type="text/markdown", </.well-known/mcp/server-card.json>; rel="service-desc"; type="application/json", </mcp>; rel="service"; type="application/json"
+
+/en/cards/*
+  Link: </llms.txt>; rel="alternate"; type="text/plain", </skill.md>; rel="describedby"; type="text/markdown", </.well-known/mcp/server-card.json>; rel="service-desc"; type="application/json", </mcp>; rel="service"; type="application/json"
+
 /faq
   Link: </llms.txt>; rel="alternate"; type="text/plain", </skill.md>; rel="describedby"; type="text/markdown", </.well-known/mcp/server-card.json>; rel="service-desc"; type="application/json", </mcp>; rel="service"; type="application/json"
 
@@ -55,6 +61,10 @@
   Cache-Control: public, max-age=3600
 
 /guides/*.md
+  Content-Type: text/markdown; charset=utf-8
+  Cache-Control: public, max-age=3600
+
+/cards/*.md
   Content-Type: text/markdown; charset=utf-8
   Cache-Control: public, max-age=3600
 

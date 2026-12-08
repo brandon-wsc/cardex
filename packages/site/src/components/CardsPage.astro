@@ -2,7 +2,7 @@
 import McpCallout from "./McpCallout.astro";
 import SiteFooter from "./SiteFooter.astro";
 import SiteHeader from "./SiteHeader.astro";
-import { catalog } from "../data/catalog";
+import { cardPagePath, catalog } from "../data/catalog";
 import { cardsIndexJsonLd } from "../data/jsonld";
 import { type Locale, localePath, t } from "../i18n";
 import Base from "../layouts/Base.astro";
@@ -48,7 +48,16 @@ const cardsByIssuer = catalog.issuers.map((issuer) => ({
                 cardsByIssuer.map((row) => (
                   <li>
                     <b>{row.issuer}</b>
-                    <span>{row.cards.map((c) => c.name).join(" · ")}</span>
+                    <span class="cov-card-links">
+                      {
+                        row.cards.map((c, i) => (
+                          <>
+                            {i > 0 && <span class="cov-sep" aria-hidden="true"> · </span>}
+                            <a href={cardPagePath(locale, c.slug)}>{c.name}</a>
+                          </>
+                        ))
+                      }
+                    </span>
                   </li>
                 ))
               }
