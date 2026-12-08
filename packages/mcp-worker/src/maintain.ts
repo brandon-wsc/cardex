@@ -283,7 +283,7 @@ function patchKey(patch: Patch, spec: TableSpec): Record<string, Scalar> | null 
   if (spec.pk.length === 1) return singlePkKey(patch, spec.pk[0]);
   if (!patch.key) return null;
   for (const col of spec.pk) {
-    if (!(col in patch.key)) return null;
+    if (!(col in patch.key) || patch.key[col] === null) return null;
   }
   return patch.key;
 }
@@ -344,7 +344,7 @@ async function lifecycleError(
 ): Promise<string | null> {
   const key = rowKey(patch, spec);
   if (!key) return null;
-  const token = `${patch.table}|${spec.pk.map((c) => String(key[c])).join("|")}`;
+  const token = `${patch.table}|${pkTokenFor(spec, key)}`;
   if (patch.op === "delete") {
     deleted.add(token);
     inserted.delete(token);
@@ -583,12 +583,44 @@ function stagedParentState(
 ): "present" | "absent" | "unknown" {
   const rows = staged?.get(table);
   if (!rows) return "unknown";
-  const token = refs.map((ref) => String(set[ref.from])).join("|");
+  const token = JSON.stringify(refs.map((ref) => String(set[ref.from])));
   if (rows.has(token)) return rows.get(token) === null ? "absent" : "present";
   const hit = [...rows.values()].some(
     (row) => row !== null && fkRowMatches(row, refs, set),
   );
   return hit ? "present" : "unknown";
+}
+
+async function fkListFor(
+  db: D1Database,
+  table: string,
+): Promise<ForeignKeyRef[]> {
+  try {
+    const { results } = await db
+      .prepare(`PRAGMA foreign_key_list(${table})`)
+      .all<ForeignKeyRef>();
+    return results;
+  } catch (e) {
+    // FTS shadow tables trip workerd's authorizer; they carry no foreign
+    // keys, so an unreadable table contributes nothing.
+    if (e instanceof Error && e.message.includes("SQLITE_AUTH")) return [];
+    throw e;
+  }
+}
+
+async function fkGroupsFor(
+  db: D1Database,
+  table: string,
+): Promise<ForeignKeyRef[][]> {
+  const groups = new Map<number, ForeignKeyRef[]>();
+  for (const ref of await fkListFor(db, table)) {
+    const group = groups.get(ref.id) ?? [];
+    group.push(ref);
+    groups.set(ref.id, group);
+  }
+  return [...groups.values()].map((group) =>
+    group.sort((a, b) => a.seq - b.seq),
+  );
 }
 
 async function foreignKeyErrors(
@@ -597,18 +629,8 @@ async function foreignKeyErrors(
   set: Record<string, Scalar>,
   staged?: StagedRows,
 ): Promise<string[]> {
-  const { results } = await db
-    .prepare(`PRAGMA foreign_key_list(${table})`)
-    .all<ForeignKeyRef>();
-  const groups = new Map<number, ForeignKeyRef[]>();
-  for (const ref of results) {
-    const group = groups.get(ref.id) ?? [];
-    group.push(ref);
-    groups.set(ref.id, group);
-  }
   const errors: string[] = [];
-  for (const group of groups.values()) {
-    const ordered = group.sort((a, b) => a.seq - b.seq);
+  for (const ordered of await fkGroupsFor(db, table)) {
     const error = await foreignKeyGroupError(db, ordered, set, staged);
     if (error) errors.push(error);
   }
@@ -654,6 +676,138 @@ async function foreignKeyGroupError(
     .map((ref) => `'${ref.from}' = '${String(set[ref.from])}'`)
     .join(", ");
   return `${named} does not reference ${ordered[0].table}`;
+}
+
+async function referencingFkGroups(
+  db: D1Database,
+  parentTable: string,
+): Promise<Map<string, ForeignKeyRef[][]>> {
+  const { results } = await db
+    .prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`)
+    .all<{ name: string }>();
+  const out = new Map<string, ForeignKeyRef[][]>();
+  for (const { name } of results) {
+    const groups = (await fkGroupsFor(db, name)).filter(
+      (group) => group[0].table === parentTable,
+    );
+    if (groups.length > 0) out.set(name, groups);
+  }
+  return out;
+}
+
+function childMatchesParent(
+  row: Record<string, Scalar>,
+  group: ForeignKeyRef[],
+  parentRow: Record<string, Scalar>,
+): boolean {
+  return group.every(
+    (ref) =>
+      row[ref.from] !== null && row[ref.from] === parentRow[ref.to ?? "id"],
+  );
+}
+
+// Staging tokens must be injective: a "|" join lets {a:"x", b:"y|z"} and
+// {a:"x|y", b:"z"} collide, so one staged row could mask another. JSON
+// encoding is self-delimiting; the String() coercion keeps the type
+// normalization the old join relied on.
+function pkTokenFor(spec: TableSpec, row: Record<string, Scalar>): string {
+  return JSON.stringify(spec.pk.map((col) => String(row[col])));
+}
+
+function stagedChildReference(
+  staged: StagedRows | undefined,
+  childTable: string,
+  group: ForeignKeyRef[],
+  parentRow: Record<string, Scalar>,
+): boolean {
+  const rows = staged?.get(childTable);
+  if (!rows) return false;
+  return [...rows.values()].some(
+    (row) => row !== null && childMatchesParent(row, group, parentRow),
+  );
+}
+
+// A live child row is covered when an earlier patch deletes it, and is
+// re-checked by its merged state when an earlier patch updates it — in both
+// cases the staged scan owns the verdict, so only untouched rows count here.
+async function liveChildReference(
+  db: D1Database,
+  childTable: string,
+  group: ForeignKeyRef[],
+  parentRow: Record<string, Scalar>,
+  staged?: StagedRows,
+): Promise<boolean> {
+  const where = group
+    .map((ref) => `${quoteSqlIdent(ref.from)} = ?`)
+    .join(" AND ");
+  const { results } = await db
+    .prepare(`SELECT * FROM ${quoteSqlIdent(childTable)} WHERE ${where}`)
+    .bind(...group.map((ref) => parentRow[ref.to ?? "id"]))
+    .all<Record<string, Scalar>>();
+  if (results.length === 0) return false;
+  const childSpec = await specForTable(db, childTable);
+  if (!childSpec) return true;
+  const stagedRows = staged?.get(childTable);
+  return results.some(
+    (row) => stagedRows?.get(pkTokenFor(childSpec, row)) === undefined,
+  );
+}
+
+async function childReferenceSurvives(
+  db: D1Database,
+  childTable: string,
+  groups: ForeignKeyRef[][],
+  parentRow: Record<string, Scalar>,
+  staged?: StagedRows,
+): Promise<boolean> {
+  for (const group of groups) {
+    if (stagedChildReference(staged, childTable, group, parentRow)) return true;
+    if (await liveChildReference(db, childTable, group, parentRow, staged)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function deleteTargetRow(
+  db: D1Database,
+  patch: Patch,
+  spec: TableSpec,
+  staged?: StagedRows,
+): Promise<Record<string, Scalar> | null> {
+  const key = patchKey(patch, spec);
+  if (!key) return null;
+  const stagedRow = stagedRowFor(staged, patch.table, spec, key);
+  if (stagedRow === null) return null;
+  return (
+    stagedRow ??
+    ((await fetchRowByKey(db, patch.table, spec, key)) as Record<
+      string,
+      Scalar
+    > | null)
+  );
+}
+
+async function deleteReferenceErrors(
+  db: D1Database,
+  patch: Patch,
+  spec: TableSpec,
+  staged?: StagedRows,
+): Promise<string[]> {
+  const row = await deleteTargetRow(db, patch, spec, staged);
+  if (!row) return [];
+  const errors: string[] = [];
+  for (const [childTable, groups] of await referencingFkGroups(
+    db,
+    patch.table,
+  )) {
+    if (await childReferenceSurvives(db, childTable, groups, row, staged)) {
+      errors.push(
+        `'${childTable}' rows still reference ${patch.table} '${patch.id}'`,
+      );
+    }
+  }
+  return errors;
 }
 
 const POSITIVE_NUMBER_ERROR = (column: string) =>
@@ -762,7 +916,7 @@ function stageRow(
   if (!staged) return;
   const key = rowKey(patch, spec);
   if (!key) return;
-  const token = spec.pk.map((column) => String(key[column])).join("|");
+  const token = pkTokenFor(spec, key);
   const rows = staged.get(patch.table) ?? new Map();
   rows.set(token, row);
   staged.set(patch.table, rows);
@@ -798,8 +952,9 @@ async function constraintErrors(
   staged?: StagedRows,
 ): Promise<string[]> {
   if (patch.op === "delete") {
+    const referenceErrors = await deleteReferenceErrors(db, patch, spec, staged);
     stageRow(staged, patch, spec, null);
-    return [];
+    return referenceErrors;
   }
   if (!patch.set) return [];
   const row = await constraintRow(db, patch, spec, staged);
@@ -819,7 +974,7 @@ function stagedRowFor(
   spec: TableSpec,
   key: Record<string, Scalar>,
 ): Record<string, Scalar> | null | undefined {
-  const token = spec.pk.map((column) => String(key[column])).join("|");
+  const token = pkTokenFor(spec, key);
   return staged?.get(table)?.get(token);
 }
 
