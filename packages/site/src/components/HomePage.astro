@@ -39,26 +39,44 @@ const coverageSummary = ui.coverage.summary
   <main id="main">
     <section class="hero">
       <div class="wrap">
-        <div>
+        <div class="hero-copy">
+          <p class="eyebrow eyebrow--accent">{ui.hero.eyebrow}</p>
           <h1>
-            {ui.hero.titleLines.map((line, i) => <span class={i === ui.hero.accentLine ? "accent" : undefined}>{line}</span>)}
+            {ui.hero.titleLines.map((line) => <span>{line}</span>)}
           </h1>
           <p class="lede">{ui.hero.lede}</p>
 
-          <div class="prompt">
-            <div class="prompt-head">
-              <h2>{ui.prompt.heading}</h2>
-              <CopyButton
-                client:visible
-                text={ui.prompt.text}
-                label={ui.prompt.copy}
-                copied={ui.prompt.copied}
-                failed={ui.prompt.copyFailed}
-              />
-            </div>
-            <pre>{ui.prompt.text}</pre>
-            <div class="prompt-foot">{ui.prompt.foot} <a href="#manual">{ui.prompt.footLink}</a></div>
+          <div class="hero-actions">
+            <CopyButton
+              client:visible
+              text={ui.prompt.text}
+              label={ui.prompt.cta}
+              copied={ui.prompt.copied}
+              failed={ui.prompt.copyFailed}
+              variant="primary"
+            />
+            <a class="btn-secondary" href="#manual">{ui.prompt.manualCta}</a>
           </div>
+
+          <details class="prompt-preview">
+            <summary>{ui.prompt.previewToggle}</summary>
+            <div class="prompt">
+              <div class="prompt-head">
+                <h2>{ui.prompt.heading}</h2>
+                <CopyButton
+                  client:visible
+                  text={ui.prompt.text}
+                  label={ui.prompt.copy}
+                  copied={ui.prompt.copied}
+                  failed={ui.prompt.copyFailed}
+                  variant="primary"
+                />
+              </div>
+              <pre>{ui.prompt.text}</pre>
+              <div class="prompt-foot">{ui.prompt.foot} <a href="#manual">{ui.prompt.footLink}</a></div>
+            </div>
+          </details>
+
           <p class="trust">{ui.hero.trust}</p>
         </div>
 
@@ -102,18 +120,24 @@ const coverageSummary = ui.coverage.summary
       </div>
     </section>
 
-    <section class="band band-pain">
+    <section class="band band-stone band-pain">
       <div class="wrap">
-        <div class="band-head"><h2>{ui.pain.heading}</h2></div>
+        <div class="band-head">
+          <p class="eyebrow eyebrow--accent">{ui.pain.eyebrow}</p>
+          <h2>{ui.pain.heading}</h2>
+        </div>
         <ul class="pain">
           {ui.pain.items.map((item) => <li><q>{item.q}</q><p>{item.a}</p></li>)}
         </ul>
       </div>
     </section>
 
-    <section class="band" id="how">
+    <section class="band band-white" id="how">
       <div class="wrap">
-        <div class="band-head"><h2>{ui.how.heading}</h2></div>
+        <div class="band-head">
+          <p class="eyebrow eyebrow--accent">{ui.how.eyebrow}</p>
+          <h2>{ui.how.heading}</h2>
+        </div>
         <ol class="steps">
           {
             ui.how.steps.map((step) => (
@@ -129,7 +153,10 @@ const coverageSummary = ui.coverage.summary
 
     <section class="band">
       <div class="wrap">
-        <div class="band-head"><h2>{ui.compare.heading}</h2></div>
+        <div class="band-head">
+          <p class="eyebrow eyebrow--accent">{ui.compare.eyebrow}</p>
+          <h2>{ui.compare.heading}</h2>
+        </div>
         <table class="compare">
           <thead>
             <tr><th>{ui.compare.colTopic}</th><th>{ui.compare.colPlain}</th><th class="cardex">{ui.compare.colCardex}</th></tr>
@@ -140,7 +167,7 @@ const coverageSummary = ui.coverage.summary
                 <tr>
                   <td class="topic">{row.topic}</td>
                   <td class="plain" data-label={ui.compare.colPlain}>{row.plain}</td>
-                  <td class="cardex" data-label={ui.compare.colCardex}>{row.cardex}</td>
+                  <td class="cardex" data-label={ui.compare.colCardex}><span>{row.cardex}</span></td>
                 </tr>
               ))
             }
@@ -149,9 +176,10 @@ const coverageSummary = ui.coverage.summary
       </div>
     </section>
 
-    <section class="band" id="coverage">
+    <section class="band band-white" id="coverage">
       <div class="wrap">
         <div class="band-head">
+          <p class="eyebrow eyebrow--accent">{ui.coverage.eyebrow}</p>
           <h2>{ui.coverage.heading}</h2>
           <p>{coverageSummary} <a class="cov-cta" href={localePath(locale, "/cards")}>{ui.coverage.cta}</a></p>
         </div>
@@ -161,19 +189,32 @@ const coverageSummary = ui.coverage.summary
       </div>
     </section>
 
-    <section class="band" id="manual">
+    <section class="band band-dark band-manual" id="manual">
       <div class="wrap">
-        <div class="band-head">
-          <h2>{ui.manual.heading}</h2>
-          <p>{ui.manual.sub}</p>
+        <div class="manual-top">
+          <div class="band-head">
+            <p class="eyebrow eyebrow--dark">{ui.manual.eyebrow}</p>
+            <h2>{ui.manual.heading}</h2>
+            <p>{ui.manual.sub}</p>
+          </div>
+          <div class="manual-cta">
+            <CopyButton
+              client:visible
+              text={ui.prompt.text}
+              label={ui.prompt.cta}
+              copied={ui.prompt.copied}
+              failed={ui.prompt.copyFailed}
+              variant="inverted"
+            />
+          </div>
         </div>
         <div class="manual">
-          <div>
+          <div class="manual-card">
             <h3>{ui.manual.skillTitle}</h3>
             <p>{ui.manual.skillBody}</p>
             <pre><a href={links.skill}>{links.skill}</a></pre>
           </div>
-          <div>
+          <div class="manual-card">
             <h3>{ui.manual.mcpTitle}</h3>
             <p>{ui.manual.mcpBody}</p>
             <pre>{mcpConfig}</pre>

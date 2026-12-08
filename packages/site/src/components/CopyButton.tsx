@@ -5,11 +5,12 @@ interface Props {
   label: string;
   copied: string;
   failed: string;
+  variant?: "primary" | "inverted";
 }
 
 type State = "idle" | "success" | "error";
 
-export default function CopyButton({ text, label, copied, failed }: Props) {
+export default function CopyButton({ text, label, copied, failed, variant = "primary" }: Props) {
   const [state, setState] = useState<State>("idle");
 
   useEffect(() => {
@@ -29,7 +30,7 @@ export default function CopyButton({ text, label, copied, failed }: Props) {
 
   return (
     <button
-      class="btn-copy"
+      class={`btn-copy btn-copy--${variant}`}
       type="button"
       onClick={copy}
       data-state={state === "idle" ? undefined : state}

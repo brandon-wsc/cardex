@@ -27,6 +27,7 @@ export const en: UI = {
     skip: "Skip to content",
   },
   hero: {
+    eyebrow: "HK Credit Card Facts MCP",
     titleLines: ["Know which card ", "to tap."],
     accentLine: 1,
     lede: "Ask your AI assistant which card to use for dinner, online shopping or a trip to Japan. With TapClause, it checks the rebate rates, caps and fine print on Hong Kong cards before it answers. No guessing, no copied comparison-site rankings.",
@@ -34,6 +35,9 @@ export const en: UI = {
   },
   prompt: {
     heading: "Set it up: paste this into your AI assistant",
+    cta: "Copy setup prompt",
+    manualCta: "Manual setup",
+    previewToggle: "Preview the full prompt",
     copy: "Copy",
     copied: "Copied",
     copyFailed: "Select manually",
@@ -61,6 +65,7 @@ export const en: UI = {
     stamp: ["Data as of", "{date}"],
   },
   pain: {
+    eyebrow: "The real catch",
     heading: "The hard part isn't the maths. It's the fine print.",
     items: [
       { q: "“Is it really 8% on dining?”", a: "The ad says 8%. The small print says listed merchants only." },
@@ -69,6 +74,7 @@ export const en: UI = {
     ],
   },
   how: {
+    eyebrow: "How it works",
     heading: "Set up once. Then just ask.",
     steps: [
       { title: "Paste the prompt", body: "Into Claude, Cursor, or any assistant that supports skills or MCP. It installs TapClause itself." },
@@ -77,6 +83,7 @@ export const en: UI = {
     ],
   },
   compare: {
+    eyebrow: "Why TapClause",
     heading: "Your AI can already answer. Why add TapClause?",
     colTopic: "",
     colPlain: "Asking an AI chatbot as-is",
@@ -90,6 +97,7 @@ export const en: UI = {
     ],
   },
   coverage: {
+    eyebrow: "Coverage",
     heading: "What does TapClause cover?",
     summary: "Covering {issuers} issuers, {cards} Hong Kong credit cards, and {tags} spend tags.",
     cta: "Browse all covered cards →",
@@ -233,6 +241,7 @@ export const en: UI = {
     ],
   },
   manual: {
+    eyebrow: "Get started",
     heading: "Set it up by hand",
     sub: "Both together work best. MCP-only assistants can connect directly; assistants without MCP can follow the HTTP steps in skill.md.",
     skillTitle: "The skill (recommended)",

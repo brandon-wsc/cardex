@@ -18,7 +18,13 @@ const isActive = (target: string) =>
 <header class="masthead">
   <div class="wrap">
     <a class="wordmark" href={home}>
-      <b>TAPCLAUSE</b>
+      <svg class="brand-mark" width="26" height="26" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="3" fill="currentColor" />
+        <rect x="5" y="9" width="22" height="14" rx="2" fill="none" stroke="var(--color-paper)" stroke-width="2" />
+        <rect x="5" y="12.5" width="22" height="2.5" fill="var(--color-paper)" />
+        <circle cx="22" cy="19" r="2.2" fill="var(--color-accent)" />
+      </svg>
+      <b>TapClause</b>
       <span>{ui.nav.tagline}</span>
     </a>
     <nav aria-label={ui.nav.primaryLabel}>

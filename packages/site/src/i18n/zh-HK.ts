@@ -25,6 +25,7 @@ export const zhHK = {
     skip: "跳到主要內容",
   },
   hero: {
+    eyebrow: "香港信用卡條款 MCP",
     titleLines: ["碌邊張卡，", "問一句", "就知。"],
     accentLine: 1,
     lede: "食飯、online shopping、去日本，問你嘅 AI 助手碌邊張卡。裝咗 TapClause，佢會先查清楚香港信用卡嘅回贈、上限同細則先答你。唔靠估，亦唔係照抄比較網站嘅排名。",
@@ -32,6 +33,9 @@ export const zhHK = {
   },
   prompt: {
     heading: "設定：將呢段貼落你嘅 AI 助手",
+    cta: "複製設定 prompt",
+    manualCta: "手動設定",
+    previewToggle: "展開睇完整 prompt",
     copy: "複製",
     copied: "已複製",
     copyFailed: "請手動選取",
@@ -59,6 +63,7 @@ export const zhHK = {
     stamp: ["數據截至", "{date}"],
   },
   pain: {
+    eyebrow: "最易中伏嘅地方",
     heading: "碌卡前最煩唔係計數，係唔知啲細則。",
     items: [
       { q: "「呢張卡食飯係咪真係 8%？」", a: "廣告寫 8%，細字話只限指定商戶。" },
@@ -67,6 +72,7 @@ export const zhHK = {
     ],
   },
   how: {
+    eyebrow: "點運作",
     heading: "設定一次，之後照問。",
     steps: [
       { title: "貼段 prompt", body: "貼落 Claude、Cursor，或者其他支援 skill 或 MCP 嘅 AI 助手，佢會自己裝好 TapClause。" },
@@ -75,6 +81,7 @@ export const zhHK = {
     ],
   },
   compare: {
+    eyebrow: "點解要裝",
     heading: "直接問 AI 都得，點解要 TapClause？",
     colTopic: "",
     colPlain: "直接問 AI 聊天工具",
@@ -88,6 +95,7 @@ export const zhHK = {
     ],
   },
   coverage: {
+    eyebrow: "覆蓋範圍",
     heading: "而家覆蓋邊啲卡？",
     summary: "覆蓋 {issuers} 間發卡行、{cards} 張香港信用卡、{tags} 個簽賬分類。",
     cta: "睇晒全部覆蓋嘅卡 →",
@@ -230,6 +238,7 @@ export const zhHK = {
     ],
   },
   manual: {
+    eyebrow: "開始使用",
     heading: "手動設定",
     sub: "兩樣都裝最好；淨係用到 MCP 都可以直接連，冇 MCP 先照 skill.md 行 HTTP。",
     skillTitle: "Skill（建議加裝）",
