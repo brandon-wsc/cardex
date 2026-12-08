@@ -986,6 +986,22 @@ describe("validatePatch invariants", () => {
       }
     };
 
+    const DATE_LIKE_COLUMNS = new Set([
+      "effective_from",
+      "effective_to",
+      "last_verified_at",
+      "register_by",
+    ]);
+    const NUMERIC_COLUMNS = new Set([
+      "value",
+      "fee_hkd",
+      "cap_hkd",
+      "threshold_hkd",
+      "quota_n",
+      "post_within_days",
+      "anchor_days",
+    ]);
+
     const legalColumnValue = (
       table: string,
       column: string,
@@ -998,25 +1014,8 @@ describe("validatePatch invariants", () => {
       if (column === "unit" && table === "rates") {
         return slot % 2 === 0 ? "percent" : "points_per_hkd";
       }
-      if (
-        column === "effective_from" ||
-        column === "effective_to" ||
-        column === "last_verified_at" ||
-        column === "register_by"
-      ) {
-        return "2026-06-01";
-      }
-      if (
-        column === "value" ||
-        column === "fee_hkd" ||
-        column === "cap_hkd" ||
-        column === "threshold_hkd" ||
-        column === "quota_n" ||
-        column === "post_within_days" ||
-        column === "anchor_days"
-      ) {
-        return 1 + (slot % 20);
-      }
+      if (DATE_LIKE_COLUMNS.has(column)) return "2026-06-01";
+      if (NUMERIC_COLUMNS.has(column)) return 1 + (slot % 20);
       if (column === "priority" || column === "exclusive_group") return null;
       return `v${slot}`;
     };
@@ -1039,57 +1038,90 @@ describe("validatePatch invariants", () => {
       return value === null || value === undefined ? null : String(value);
     };
 
-    const insertBaseline = (table: string, slot: number): PatchShape => {
-      const cols = columnsByTable.get(table) ?? [];
-      const pk = cols.filter((c) => c.pk > 0).sort((a, b) => a.pk - b.pk);
-      const id = freshId(table);
-      const set: Record<string, string | number | null> = {};
-      for (const col of cols) {
-        if (col.pk > 0 && pk.length === 1) {
-          set[col.name] = id;
-          continue;
-        }
-        const referent = liveFk(col.name, slot + col.pk);
-        if (referent) {
-          set[col.name] = referent;
-          continue;
-        }
-        if (col.notnull !== 1 && col.pk === 0 && slot % 3 !== 0) continue;
-        set[col.name] = legalColumnValue(table, col.name, slot);
+    type ScalarSet = Record<string, string | number | null>;
+
+    const fillBaselineColumn = (
+      table: string,
+      set: ScalarSet,
+      col: ColumnInfo,
+      slot: number,
+      id: string,
+      singlePk: boolean,
+    ): void => {
+      if (col.pk > 0 && singlePk) {
+        set[col.name] = id;
+        return;
       }
-      if (table === "rates") {
+      const referent = liveFk(col.name, slot + col.pk);
+      if (referent) {
+        set[col.name] = referent;
+        return;
+      }
+      if (col.notnull !== 1 && col.pk === 0 && slot % 3 !== 0) return;
+      set[col.name] = legalColumnValue(table, col.name, slot);
+    };
+
+    const TABLE_BASELINE_OVERRIDES: Record<
+      string,
+      (set: ScalarSet, slot: number) => void
+    > = {
+      rates: (set, slot) => {
         set.kind = slot % 2 === 0 ? "rebate_percent" : "points";
         set.unit = set.kind === "rebate_percent" ? "percent" : "points_per_hkd";
         set.value = 4;
-      }
-      if (table === "terms") set.kind = "cap";
-      if (table === "card_fees") {
+      },
+      terms: (set) => {
+        set.kind = "cap";
+      },
+      card_fees: (set) => {
         set.kind = "annual";
         set.waiver_policy = "on_request";
         set.fee_hkd = 100;
         set.text = "oracle baseline fee";
         pairFee(set);
-      }
-      if (table === "tags") set.kind = slot % 2 === 0 ? "category" : "channel";
-      if (pk.length > 1) {
-        const occupied = new Set(
-          (rowsByTable.get(table) ?? []).map((row) =>
-            pk.map((c) => String(row.values[c.name])).join("|"),
-          ),
-        );
-        const rotate = (column: string, n: number): boolean => {
-          for (let step = 0; step < 12; step += 1) {
-            const next = liveFk(column, slot + n + step);
-            if (!next) return false;
-            set[column] = next;
-            const token = pk.map((c) => String(set[c.name])).join("|");
-            if (!occupied.has(token)) return true;
-          }
-          return false;
-        };
-        for (const col of pk) {
-          if (rotate(col.name, col.pk)) break;
+      },
+      tags: (set, slot) => {
+        set.kind = slot % 2 === 0 ? "category" : "channel";
+      },
+    };
+
+    const rotateCompositePk = (
+      table: string,
+      set: ScalarSet,
+      pk: ColumnInfo[],
+      slot: number,
+    ): void => {
+      const occupied = new Set(
+        (rowsByTable.get(table) ?? []).map((row) =>
+          pk.map((c) => String(row.values[c.name])).join("|"),
+        ),
+      );
+      const rotate = (column: string, n: number): boolean => {
+        for (let step = 0; step < 12; step += 1) {
+          const next = liveFk(column, slot + n + step);
+          if (!next) return false;
+          set[column] = next;
+          const token = pk.map((c) => String(set[c.name])).join("|");
+          if (!occupied.has(token)) return true;
         }
+        return false;
+      };
+      for (const col of pk) {
+        if (rotate(col.name, col.pk)) break;
+      }
+    };
+
+    const insertBaseline = (table: string, slot: number): PatchShape => {
+      const cols = columnsByTable.get(table) ?? [];
+      const pk = cols.filter((c) => c.pk > 0).sort((a, b) => a.pk - b.pk);
+      const id = freshId(table);
+      const set: ScalarSet = {};
+      for (const col of cols) {
+        fillBaselineColumn(table, set, col, slot, id, pk.length === 1);
+      }
+      TABLE_BASELINE_OVERRIDES[table]?.(set, slot);
+      if (pk.length > 1) {
+        rotateCompositePk(table, set, pk, slot);
         return {
           op: "insert",
           table,
@@ -1168,101 +1200,151 @@ describe("validatePatch invariants", () => {
       },
     );
 
-    const build = (g: {
+    type GenShape = {
       table: string;
       op: "insert" | "update" | "delete";
       slot: number;
       mutation: Mutation;
       columnSlot: number;
-    }): PatchShape | null => {
-      const base =
-        g.op === "delete"
-          ? (() => {
-              const row = existing(g.table, g.slot, g.op);
-              return row
-                ? { op: g.op, table: g.table, id: row.id, key: row.key }
-                : null;
-            })()
-          : g.op === "update"
-            ? (() => {
-                const row = existing(g.table, g.slot, g.op);
-                if (!row) return null;
-                const cols = (columnsByTable.get(g.table) ?? []).filter(
-                  (c) => c.pk === 0,
-                );
-                if (cols.length === 0) return null;
-                const col = sample(cols, g.columnSlot, cols[0]);
-                const set: Record<string, string | number | null> = {
-                  [col.name]: legalColumnValue(g.table, col.name, g.slot),
-                };
-                if (g.table === "card_fees") {
-                  set.fee_hkd = typeof row.values.fee_hkd === "number" ? row.values.fee_hkd : 100;
-                  set.waiver_policy = row.values.waiver_policy ?? "on_request";
-                  if (col.name !== "fee_hkd" && col.name !== "waiver_policy") {
-                    set[col.name] = legalColumnValue(g.table, col.name, g.slot);
-                  }
-                  pairFee(set);
-                }
-                if (g.table === "rates" && (col.name === "kind" || col.name === "unit")) {
-                  set.kind = "rebate_percent";
-                  set.unit = "percent";
-                }
-                return {
-                  op: g.op,
-                  table: g.table,
-                  id: row.id,
-                  key: row.key,
-                  set,
-                };
-              })()
-            : insertBaseline(g.table, g.slot);
-      if (!base || g.op === "delete" || g.mutation === "none" || !("set" in base) || !base.set) {
-        return base;
+    };
+
+    const deleteBase = (g: GenShape): PatchShape | null => {
+      const row = existing(g.table, g.slot, g.op);
+      return row
+        ? { op: g.op, table: g.table, id: row.id, key: row.key }
+        : null;
+    };
+
+    const cardFeeUpdateSet = (
+      set: ScalarSet,
+      row: BaselineRow,
+      col: ColumnInfo,
+      g: GenShape,
+    ): void => {
+      set.fee_hkd = typeof row.values.fee_hkd === "number" ? row.values.fee_hkd : 100;
+      set.waiver_policy = row.values.waiver_policy ?? "on_request";
+      if (col.name !== "fee_hkd" && col.name !== "waiver_policy") {
+        set[col.name] = legalColumnValue(g.table, col.name, g.slot);
       }
-      const cols = columnsByTable.get(g.table) ?? [];
-      const mutable = cols.filter((c) => c.pk === 0);
-      const pick = (matches: (column: ColumnInfo) => boolean): ColumnInfo | undefined => {
-        const hits = mutable.filter(matches);
-        return hits.length === 0 ? undefined : sample(hits, g.columnSlot, hits[0]);
+      pairFee(set);
+    };
+
+    const updateBase = (g: GenShape): PatchShape | null => {
+      const row = existing(g.table, g.slot, g.op);
+      if (!row) return null;
+      const cols = (columnsByTable.get(g.table) ?? []).filter(
+        (c) => c.pk === 0,
+      );
+      if (cols.length === 0) return null;
+      const col = sample(cols, g.columnSlot, cols[0]);
+      const set: ScalarSet = {
+        [col.name]: legalColumnValue(g.table, col.name, g.slot),
       };
-      const set = { ...base.set };
-      if (g.mutation === "null_column") {
+      if (g.table === "card_fees") cardFeeUpdateSet(set, row, col, g);
+      if (g.table === "rates" && (col.name === "kind" || col.name === "unit")) {
+        set.kind = "rebate_percent";
+        set.unit = "percent";
+      }
+      return { op: g.op, table: g.table, id: row.id, key: row.key, set };
+    };
+
+    const baseFor = (g: GenShape): PatchShape | null => {
+      if (g.op === "delete") return deleteBase(g);
+      if (g.op === "update") return updateBase(g);
+      return insertBaseline(g.table, g.slot);
+    };
+
+    const mutationApplies = (
+      base: PatchShape | null,
+      g: GenShape,
+    ): base is PatchShape & { set: ScalarSet } =>
+      base !== null &&
+      g.op !== "delete" &&
+      g.mutation !== "none" &&
+      "set" in base &&
+      base.set !== undefined &&
+      base.set !== null;
+
+    type MutCtx = {
+      set: ScalarSet;
+      table: string;
+      cols: ColumnInfo[];
+      mutable: ColumnInfo[];
+      pick: (
+        matches: (column: ColumnInfo) => boolean,
+      ) => ColumnInfo | undefined;
+    };
+
+    const NEGATIVE_TARGETS = new Set([
+      "value",
+      "fee_hkd",
+      "cap_hkd",
+      "priority",
+      "quota_n",
+    ]);
+
+    const MUTATORS: Record<string, (ctx: MutCtx) => void> = {
+      null_column: ({ set, pick }) => {
         const target = pick(() => true);
         if (target) set[target.name] = null;
-      }
-      if (g.mutation === "type_swap") {
+      },
+      type_swap: ({ set, table, pick }) => {
         const target = pick(
-          (column) => enumValues(g.table, column.name).length === 0 && !liveFk(column.name, 0),
+          (column) =>
+            enumValues(table, column.name).length === 0 &&
+            !liveFk(column.name, 0),
         );
         if (target) {
-          set[target.name] = typeof set[target.name] === "number" ? "not-a-number" : 7;
+          set[target.name] =
+            typeof set[target.name] === "number" ? "not-a-number" : 7;
         }
-      }
-      if (g.mutation === "near_miss_enum") {
-        const target = pick((column) => enumValues(g.table, column.name).length > 0);
-        if (target) set[target.name] = `${enumValues(g.table, target.name)[0]}_near_miss`;
-      }
-      if (g.mutation === "missing_fk") {
+      },
+      near_miss_enum: ({ set, table, pick }) => {
+        const target = pick(
+          (column) => enumValues(table, column.name).length > 0,
+        );
+        if (target) {
+          set[target.name] = `${enumValues(table, target.name)[0]}_near_miss`;
+        }
+      },
+      missing_fk: ({ set, pick }) => {
         const target = pick((column) => liveFk(column.name, 0) !== null);
         if (target) set[target.name] = `missing_${freshId(target.name)}`;
-      }
-      if (g.mutation === "negative") {
-        const target = pick((column) =>
-          ["value", "fee_hkd", "cap_hkd", "priority", "quota_n"].includes(column.name),
-        );
+      },
+      negative: ({ set, pick }) => {
+        const target = pick((column) => NEGATIVE_TARGETS.has(column.name));
         if (target) set[target.name] = -3;
-      }
-      if (g.mutation === "swapped_dates") {
+      },
+      swapped_dates: ({ set, mutable }) => {
         if (mutable.some((column) => column.name === "effective_from")) {
           set.effective_from = "2026-12-01";
           set.effective_to = "2026-01-01";
         }
-      }
-      if (g.mutation === "unknown_column") set.not_a_column = "x";
-      if (g.mutation === "drop_column") {
-        const required = cols.find((c) => c.notnull === 1 && c.pk === 0 && c.name in set);
+      },
+      unknown_column: ({ set }) => {
+        set.not_a_column = "x";
+      },
+      drop_column: ({ set, cols }) => {
+        const required = cols.find(
+          (c) => c.notnull === 1 && c.pk === 0 && c.name in set,
+        );
         if (required) delete set[required.name];
-      }
+      },
+    };
+
+    const build = (g: GenShape): PatchShape | null => {
+      const base = baseFor(g);
+      if (!mutationApplies(base, g)) return base;
+      const cols = columnsByTable.get(g.table) ?? [];
+      const mutable = cols.filter((c) => c.pk === 0);
+      const pick = (
+        matches: (column: ColumnInfo) => boolean,
+      ): ColumnInfo | undefined => {
+        const hits = mutable.filter(matches);
+        return hits.length === 0 ? undefined : sample(hits, g.columnSlot, hits[0]);
+      };
+      const set = { ...base.set };
+      MUTATORS[g.mutation]?.({ set, table: g.table, cols, mutable, pick });
       if (g.table === "card_fees" && g.mutation !== "null_column") pairFee(set);
       return { ...base, set };
     };

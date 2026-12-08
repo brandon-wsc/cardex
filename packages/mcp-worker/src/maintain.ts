@@ -567,6 +567,14 @@ interface ForeignKeyRef {
   to: string | null;
 }
 
+function fkRowMatches(
+  row: Record<string, Scalar>,
+  refs: ForeignKeyRef[],
+  set: Record<string, Scalar>,
+): boolean {
+  return refs.every((ref) => row[ref.to ?? "id"] === set[ref.from]);
+}
+
 function stagedParentState(
   staged: StagedRows | undefined,
   table: string,
@@ -577,15 +585,10 @@ function stagedParentState(
   if (!rows) return "unknown";
   const token = refs.map((ref) => String(set[ref.from])).join("|");
   if (rows.has(token)) return rows.get(token) === null ? "absent" : "present";
-  for (const row of rows.values()) {
-    if (row === null) continue;
-    const matches = refs.every((ref) => {
-      const column = ref.to ?? "id";
-      return row[column] === set[ref.from];
-    });
-    if (matches) return "present";
-  }
-  return "unknown";
+  const hit = [...rows.values()].some(
+    (row) => row !== null && fkRowMatches(row, refs, set),
+  );
+  return hit ? "present" : "unknown";
 }
 
 async function foreignKeyErrors(
@@ -606,34 +609,51 @@ async function foreignKeyErrors(
   const errors: string[] = [];
   for (const group of groups.values()) {
     const ordered = group.sort((a, b) => a.seq - b.seq);
-    if (!ordered.every((ref) => ref.from in set)) continue;
-    if (ordered.some((ref) => set[ref.from] === null)) continue;
-    const stagedState = stagedParentState(
-      staged,
-      ordered[0].table,
-      ordered,
-      set,
-    );
-    if (stagedState === "present") continue;
-    const where = ordered
-      .map((ref) => `${quoteSqlIdent(ref.to ?? "id")} = ?`)
-      .join(" AND ");
-    const parent =
-      stagedState === "absent"
-        ? null
-        : await db
-            .prepare(
-              `SELECT 1 AS ok FROM ${quoteSqlIdent(ordered[0].table)} WHERE ${where}`,
-            )
-            .bind(...ordered.map((ref) => set[ref.from]))
-            .first<{ ok: number }>();
-    if (parent) continue;
-    const named = ordered
-      .map((ref) => `'${ref.from}' = '${String(set[ref.from])}'`)
-      .join(", ");
-    errors.push(`${named} does not reference ${ordered[0].table}`);
+    const error = await foreignKeyGroupError(db, ordered, set, staged);
+    if (error) errors.push(error);
   }
   return errors;
+}
+
+async function fkReferentExists(
+  db: D1Database,
+  ordered: ForeignKeyRef[],
+  set: Record<string, Scalar>,
+  staged?: StagedRows,
+): Promise<boolean> {
+  const stagedState = stagedParentState(
+    staged,
+    ordered[0].table,
+    ordered,
+    set,
+  );
+  if (stagedState === "present") return true;
+  if (stagedState === "absent") return false;
+  const where = ordered
+    .map((ref) => `${quoteSqlIdent(ref.to ?? "id")} = ?`)
+    .join(" AND ");
+  const parent = await db
+    .prepare(
+      `SELECT 1 AS ok FROM ${quoteSqlIdent(ordered[0].table)} WHERE ${where}`,
+    )
+    .bind(...ordered.map((ref) => set[ref.from]))
+    .first<{ ok: number }>();
+  return parent !== null;
+}
+
+async function foreignKeyGroupError(
+  db: D1Database,
+  ordered: ForeignKeyRef[],
+  set: Record<string, Scalar>,
+  staged?: StagedRows,
+): Promise<string | null> {
+  if (!ordered.every((ref) => ref.from in set)) return null;
+  if (ordered.some((ref) => set[ref.from] === null)) return null;
+  if (await fkReferentExists(db, ordered, set, staged)) return null;
+  const named = ordered
+    .map((ref) => `'${ref.from}' = '${String(set[ref.from])}'`)
+    .join(", ");
+  return `${named} does not reference ${ordered[0].table}`;
 }
 
 const POSITIVE_NUMBER_ERROR = (column: string) =>
@@ -671,20 +691,29 @@ function rateUnitError(row: Record<string, Scalar>): string | null {
   return null;
 }
 
+function priorityIntegerError(row: Record<string, Scalar>): string | null {
+  if (!("priority" in row) || row.priority === null) return null;
+  return Number.isInteger(row.priority) ? null : PRIORITY_INTEGER_ERROR;
+}
+
+const nullish = (v: Scalar | undefined): v is null | undefined =>
+  v === null || v === undefined;
+
+function priorityPairingError(row: Record<string, Scalar>): string | null {
+  if (!("priority" in row) && !("exclusive_group" in row)) return null;
+  const group = row.exclusive_group;
+  const priorityEmpty = nullish(row.priority);
+  const groupEmpty = nullish(group) || group === "";
+  return priorityEmpty === groupEmpty ? null : PRIORITY_GROUP_ERROR;
+}
+
 function rateValueErrors(row: Record<string, Scalar>): string[] {
-  const value = positiveNumberError("value", row.value);
-  const unit = rateUnitError(row);
-  const errors = [value, unit].filter((e): e is string => e !== null);
-  if ("priority" in row && row.priority !== null) {
-    if (!Number.isInteger(row.priority)) errors.push(PRIORITY_INTEGER_ERROR);
-  }
-  if ("priority" in row || "exclusive_group" in row) {
-    const priorityEmpty = row.priority === null || row.priority === undefined;
-    const group = row.exclusive_group;
-    const groupEmpty = group === null || group === undefined || group === "";
-    if (priorityEmpty !== groupEmpty) errors.push(PRIORITY_GROUP_ERROR);
-  }
-  return errors;
+  return [
+    positiveNumberError("value", row.value),
+    rateUnitError(row),
+    priorityIntegerError(row),
+    priorityPairingError(row),
+  ].filter((e): e is string => e !== null);
 }
 
 function windowOrderError(row: Record<string, Scalar>): string | null {
@@ -699,24 +728,29 @@ function feeHkdError(row: Record<string, Scalar>): string | null {
   return isStoredNumber(row.fee_hkd) && row.fee_hkd >= 0 ? null : FEE_HKD_ERROR;
 }
 
+function cardFeeValueErrors(row: Record<string, Scalar>): string[] {
+  const fee = feeHkdError(row);
+  return fee ? [fee] : [];
+}
+
+const TABLE_VALUE_CHECKS: Record<
+  string,
+  (row: Record<string, Scalar>) => string[]
+> = {
+  rates: rateValueErrors,
+  card_fees: cardFeeValueErrors,
+};
+
+const WINDOW_ORDERED_TABLES = new Set(["rates", "terms", "card_fees"]);
+
 function valueCheckErrors(
   table: string,
   row: Record<string, Scalar>,
 ): string[] {
-  const errors: string[] = [];
-  if (table === "rates") errors.push(...rateValueErrors(row));
-  if (table === "card_fees") {
-    const fee = feeHkdError(row);
-    if (fee) errors.push(fee);
-  }
+  const errors = TABLE_VALUE_CHECKS[table]?.(row) ?? [];
+  if (!WINDOW_ORDERED_TABLES.has(table)) return errors;
   const order = windowOrderError(row);
-  if (
-    order &&
-    (table === "rates" || table === "terms" || table === "card_fees")
-  ) {
-    errors.push(order);
-  }
-  return errors;
+  return order ? [...errors, order] : errors;
 }
 
 function stageRow(
@@ -734,6 +768,29 @@ function stageRow(
   staged.set(patch.table, rows);
 }
 
+async function constraintRow(
+  db: D1Database,
+  patch: Patch,
+  spec: TableSpec,
+  staged?: StagedRows,
+): Promise<Record<string, Scalar> | null> {
+  if (patch.op === "insert") return insertMergedSet(patch, spec);
+  return mergedUpdateRow(db, patch, spec, staged);
+}
+
+async function tableEnumChecks(
+  db: D1Database,
+  table: string,
+): Promise<Map<string, string[]>> {
+  const ddl = await db
+    .prepare(
+      `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`,
+    )
+    .bind(table)
+    .first<{ sql: string }>();
+  return enumChecksFor(ddl?.sql ?? "");
+}
+
 async function constraintErrors(
   db: D1Database,
   patch: Patch,
@@ -745,23 +802,25 @@ async function constraintErrors(
     return [];
   }
   if (!patch.set) return [];
-  const row =
-    patch.op === "insert"
-      ? insertMergedSet(patch, spec)
-      : await mergedUpdateRow(db, patch, spec, staged);
+  const row = await constraintRow(db, patch, spec, staged);
   if (!row) return [];
   stageRow(staged, patch, spec, row);
-  const ddl = await db
-    .prepare(
-      `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`,
-    )
-    .bind(patch.table)
-    .first<{ sql: string }>();
+  const enums = await tableEnumChecks(db, patch.table);
   return [
-    ...enumColumnErrors(row, enumChecksFor(ddl?.sql ?? "")),
+    ...enumColumnErrors(row, enums),
     ...valueCheckErrors(patch.table, row),
     ...(await foreignKeyErrors(db, patch.table, row, staged)),
   ];
+}
+
+function stagedRowFor(
+  staged: StagedRows | undefined,
+  table: string,
+  spec: TableSpec,
+  key: Record<string, Scalar>,
+): Record<string, Scalar> | null | undefined {
+  const token = spec.pk.map((column) => String(key[column])).join("|");
+  return staged?.get(table)?.get(token);
 }
 
 async function mergedUpdateRow(
@@ -771,9 +830,8 @@ async function mergedUpdateRow(
   staged?: StagedRows,
 ): Promise<Record<string, Scalar> | null> {
   const key = patchKey(patch, spec);
-  if (!key || !patch.set) return null;
-  const token = spec.pk.map((column) => String(key[column])).join("|");
-  const stagedRow = staged?.get(patch.table)?.get(token);
+  if (!key) return null;
+  const stagedRow = stagedRowFor(staged, patch.table, spec, key);
   if (stagedRow === null) return null;
   const old =
     stagedRow ??
@@ -801,6 +859,15 @@ async function cardFeePatchErrors(
     : cardFeeUpdateErrors(db, patch, spec, staged);
 }
 
+const PATCH_SHAPE_VALIDATORS: Record<
+  Patch["op"],
+  (patch: Patch, spec: TableSpec, errors: string[]) => void
+> = {
+  insert: validateInsert,
+  update: validateUpdate,
+  delete: validateDelete,
+};
+
 export async function validatePatch(
   db: D1Database,
   raw: unknown,
@@ -814,9 +881,7 @@ export async function validatePatch(
   if (!spec) return [`'${patch.table}' is outside the patchable facts whitelist`];
 
   const errors: string[] = [];
-  if (patch.op === "insert") validateInsert(patch, spec, errors);
-  if (patch.op === "update") validateUpdate(patch, spec, errors);
-  if (patch.op === "delete") validateDelete(patch, spec, errors);
+  PATCH_SHAPE_VALIDATORS[patch.op](patch, spec, errors);
   errors.push(...businessDateErrors(patch));
   errors.push(...(await cardFeePatchErrors(db, patch, spec, stagedCardFees)));
   if (errors.length === 0) {
