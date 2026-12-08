@@ -10,6 +10,7 @@ import {
   listReports,
   parsePatch,
   patchStatements,
+  pkTokenFor,
   proposeChange,
   quoteSqlIdent,
   validatePatch,
@@ -42,10 +43,6 @@ async function seedPendingProposal(
     .run();
 }
 
-// Validation mirrors every constraint a batch can hit, so no in-process
-// patch sequence reaches apply and fails — apply_failed is the
-// cross-instance race path. Injecting the batch failure exercises the same
-// error handling the race would: error surfaces, claim releases.
 function batchFailingDb(db: typeof env.DB): typeof env.DB {
   return new Proxy(db, {
     get(target, prop, receiver) {
@@ -2325,6 +2322,13 @@ describe("patchStatements identifier quoting", () => {
   it("quoteSqlIdent wraps identifiers and escapes embedded quotes", () => {
     expect(quoteSqlIdent("quota_n")).toBe('"quota_n"');
     expect(quoteSqlIdent('quota"n')).toBe('"quota""n"');
+  });
+
+  it("pkTokenFor distinguishes rows whose join encoding would collide", () => {
+    const spec = { pk: ["a", "b"], required: ["a", "b"], columns: ["a", "b"] };
+    expect(pkTokenFor(spec, { a: "x", b: "y|z" })).not.toBe(
+      pkTokenFor(spec, { a: "x|y", b: "z" }),
+    );
   });
 
   it("quotes the table and column identifiers in a generated INSERT", async () => {
