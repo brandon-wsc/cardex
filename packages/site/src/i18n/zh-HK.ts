@@ -105,7 +105,7 @@ export const zhHK = {
   cardDetail: {
     metaTitleSuffix: "回贈、上限、年費同條款 — TapClause",
     metaDescription:
-      "{name}（{issuer}）嘅香港信用卡事實表：回贈比率、簽賬上限、年費豁免、外幣手續費同唔計嘅簽賬，附官方來源，冇聯盟推廣。",
+      "{name}（{issuer}）嘅香港信用卡事實表：回贈比率、簽賬上限、年費豁免、外幣手續費同唔計嘅簽賬，連官方來源，冇聯盟推廣。",
     heroNote: "對到 {date}，跟 {issuer} 官方條款核過。TapClause 只提供事實，唔做排名。",
     verifiedLabel: "核實日期",
     ratesHeading: "呢張卡點賺回贈",
@@ -182,7 +182,7 @@ export const zhHK = {
     agentMcpLabel: "Remote MCP",
     agentMdLabel: "Markdown 事實表",
     sourcesHeading: "官方條款來源同細則原文",
-    sourcesNote: "所有數字都係對照發卡行公開頁面或條款文件整理。信用卡條款隨時更新，簽大額前記得同發卡行確認。",
+    sourcesNote: "所有數字都係跟發卡行公開頁面同條款文件對過。信用卡條款隨時更新，簽大額前記得同發卡行確認。",
     fullClausesToggle: "展開全部 {n} 條條款原文（英文）",
     sourceLink: "官方條款",
     moreFromIssuer: "同發卡行其他卡（{issuer}）",
