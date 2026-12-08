@@ -128,6 +128,10 @@ export const en: UI = {
     seeClausesBelow: "See official T&C clauses below",
     ongoingWindow: "Ongoing",
     untilWindow: "Until {date}",
+    fromWindow: "From {date}",
+    windowBoth: "{from} – {to}",
+    snapshotLag:
+      "This page is the exported snapshot and can lag live records. For the current row, call get_card(\"{id}\").",
     noRates: "No active rates recorded in this snapshot.",
     capSummary: "Cap HK${cap} / {period}",
     capNoPeriod: "Cap HK${cap}",
@@ -241,6 +245,8 @@ export const en: UI = {
     cards: "Cards",
     guides: "HK Card Guides",
     faq: "FAQ",
+    llms: "llms.txt",
+    skill: "skill.md",
   },
   guides: {
     metaTitle: "Hong Kong Credit-Card Guides — TapClause",

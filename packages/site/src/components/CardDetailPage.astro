@@ -146,24 +146,33 @@ for (const term of openTerms.filter((t) => t.kind === "fx_fee")) {
 }
 
 for (const kind of ["registration_required", "min_spend", "eligibility", "exclusion"] as const) {
-  const match = openTerms.find((t) => t.kind === kind);
-  if (!match) continue;
-  const spend = minSpendLine(match);
-  let value: string;
-  if (spend) {
-    value = spend;
-  } else if (locale === "zh-HK") {
-    value =
-      kind === "registration_required" && match.registerBy
-        ? cd.registerBySummary.replace("{date}", match.registerBy)
-        : cd.seeClausesBelow;
-  } else {
-    value = shortSentence(match.text, 155);
+  for (const match of openTerms.filter((t) => t.kind === kind)) {
+    const spend = minSpendLine(match);
+    let value: string;
+    if (spend) {
+      value = spend;
+    } else if (locale === "zh-HK") {
+      value =
+        kind === "registration_required" && match.registerBy
+          ? cd.registerBySummary.replace("{date}", match.registerBy)
+          : cd.seeClausesBelow;
+    } else {
+      value = shortSentence(match.text, 155);
+    }
+    catchRows.push({
+      label: termKindMap[kind] ?? kind,
+      value,
+    });
   }
-  catchRows.push({
-    label: termKindMap[kind] ?? kind,
-    value,
-  });
+}
+
+function clauseWindow(term: CardTerm): string {
+  if (term.effectiveFrom && term.effectiveTo) {
+    return cd.windowBoth.replace("{from}", term.effectiveFrom).replace("{to}", term.effectiveTo);
+  }
+  if (term.effectiveFrom) return cd.fromWindow.replace("{date}", term.effectiveFrom);
+  if (term.effectiveTo) return cd.untilWindow.replace("{date}", term.effectiveTo);
+  return cd.ongoingWindow;
 }
 
 function sourceLabel(url: string): string {
@@ -283,6 +292,7 @@ function sourceLabel(url: string): string {
             <a href={home}>{cd.compareCta}</a>
           </p>
           <p class="card-agent-line">
+            {cd.snapshotLag.replace("{id}", card.id)}{" "}
             {cd.agentNote}{" "}
             <a href={card.mdUrl}>{cd.agentMdLabel}</a> ·{" "}
             <a href={links.serverCard}>{cd.agentMcpLabel}</a>
@@ -317,6 +327,7 @@ function sourceLabel(url: string): string {
                       <div class="card-clause-entry">
                         <p class="card-clause-label">
                           {termKindMap[term.kind] ?? term.kind}
+                          {` · ${clauseWindow(term)}`}
                           {term.lastVerifiedAt && ` · ${term.lastVerifiedAt}`}
                         </p>
                         <p class="card-clause-text" lang="en">{term.text}</p>

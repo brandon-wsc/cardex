@@ -126,6 +126,9 @@ export const zhHK = {
     seeClausesBelow: "睇下面嘅官方條款原文",
     ongoingWindow: "冇完結日期",
     untilWindow: "到 {date}",
+    fromWindow: "由 {date} 開始",
+    windowBoth: "{from} 到 {to}",
+    snapshotLag: "呢頁係匯出嘅 snapshot，未必係最新紀錄。要最新就 call get_card(\"{id}\")。",
     noRates: "暫時冇收錄到而家嘅回贈比率。",
     capSummary: "上限 HK${cap}／{period}",
     capNoPeriod: "上限 HK${cap}",
@@ -239,6 +242,8 @@ export const zhHK = {
     cards: "覆蓋卡表",
     guides: "信用卡指南",
     faq: "常見問題",
+    llms: "llms.txt",
+    skill: "skill.md",
   },
   guides: {
     metaTitle: "香港信用卡規則指南 — TapClause",
