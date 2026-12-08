@@ -39,11 +39,12 @@ const scopeMap = cd.ccyScopes as Record<string, string | undefined>;
 const termKindMap = cd.termKinds as Record<string, string | undefined>;
 const tagLabelMap = cd.tagLabels as Record<string, string | undefined>;
 
-// Filter out expired promo rates relative to the snapshot date (keep all if none active)
-const nonExpiredRates = card.rates.filter(
-  (r) => !r.effectiveTo || !catalog.seedAsOf || r.effectiveTo >= catalog.seedAsOf,
-);
-const activeRates = nonExpiredRates.length > 0 ? nonExpiredRates : card.rates;
+function rateOpenOn(effectiveTo: string | null, asOf: string): boolean {
+  if (!effectiveTo || !asOf) return true;
+  return effectiveTo >= asOf;
+}
+
+const activeRates = card.rates.filter((rate) => rateOpenOn(rate.effectiveTo, catalog.seedAsOf));
 
 const termById = new Map(card.terms.map((term) => [term.id, term]));
 const primaryFee = card.fees[0] ?? null;
@@ -109,7 +110,6 @@ interface CatchRow {
 
 const catchRows: CatchRow[] = [];
 
-// 1. Annual fee (always useful, 1 clean line)
 if (primaryFee) {
   const feeAmount =
     primaryFee.feeHkd === null
@@ -122,22 +122,12 @@ if (primaryFee) {
   });
 }
 
-// 2. FX / CBF fees (surface the actual % immediately!)
 for (const term of card.terms.filter((t) => t.kind === "fx_fee")) {
-  const label = (term.ccyScope && scopeMap[term.ccyScope]) || termKindMap.fx_fee || "FX fee";
-  const pctMatch = term.text.match(/(\d+(?:\.\d+)?%)/);
-  const value =
-    locale === "zh-HK"
-      ? pctMatch
-        ? `${pctMatch[1]}（${cd.seeClausesBelow}）`
-        : cd.seeClausesBelow
-      : pctMatch
-        ? `${pctMatch[1]} — ${shortSentence(term.text, 130)}`
-        : shortSentence(term.text, 145);
+  const label = (term.ccyScope && scopeMap[term.ccyScope]) || termKindMap.fx_fee || term.kind;
+  const value = locale === "zh-HK" ? cd.seeClausesBelow : shortSentence(term.text, 145);
   catchRows.push({ label, value });
 }
 
-// 3. Registration / Minimum spend / Eligibility traps (high-impact catches)
 for (const kind of ["registration_required", "min_spend", "eligibility", "exclusion"] as const) {
   const match = card.terms.find((t) => t.kind === kind);
   if (!match) continue;

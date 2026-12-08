@@ -267,7 +267,6 @@ footer .wrap { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 
 .guide-more h2 { font-size: var(--text-lg); margin-bottom: var(--space-sm); }
 .guide-more ul { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-xs) var(--space-xl); font-size: var(--text-sm); }
 
-/* ── Card fact sheets ─────────────────────────────────── */
 .cov-card-links { display: inline; }
 .cov-card-links a { text-decoration: none; color: var(--color-ink-2); border-bottom: 1px solid transparent; }
 .cov-card-links a:hover { color: var(--color-accent); border-bottom-color: var(--color-accent); }
