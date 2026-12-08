@@ -42,6 +42,22 @@ async function seedPendingProposal(
     .run();
 }
 
+// Validation mirrors every constraint a batch can hit, so no in-process
+// patch sequence reaches apply and fails — apply_failed is the
+// cross-instance race path. Injecting the batch failure exercises the same
+// error handling the race would: error surfaces, claim releases.
+function batchFailingDb(db: typeof env.DB): typeof env.DB {
+  return new Proxy(db, {
+    get(target, prop, receiver) {
+      if (prop === "batch") {
+        return () => Promise.reject(new Error("injected batch failure"));
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
 describe("validatePatch", () => {
   it("accepts a well-formed update on a facts table", async () => {
     expect(
@@ -431,6 +447,158 @@ describe("validatePatch", () => {
         table: "rate_tags",
         id: "rate_hsbc_dining+dining",
         key: { rate_id: "rate_hsbc_dining", tag_id: "dining" },
+      }),
+    ).toEqual([]);
+  });
+
+  it("rejects a composite key carrying a null component", async () => {
+    for (const op of ["update", "delete"] as const) {
+      const errors = await validatePatch(env.DB, {
+        op,
+        table: "rate_tags",
+        id: "rate_hsbc_dining+dining",
+        key: { rate_id: null, tag_id: "dining" },
+        ...(op === "update" ? { set: { tag_id: "x" } } : {}),
+      });
+      expect(errors).toContain(
+        `${op} on rate_tags must name {rate_id, tag_id} to find the row`,
+      );
+    }
+  });
+
+  it("rejects delete of a row still referenced by other rows", async () => {
+    const errors = await validatePatch(env.DB, {
+      op: "delete",
+      table: "cards",
+      id: "card_hsbc_red",
+    });
+    expect(errors.length).toBeGreaterThan(0);
+    expect(errors.some((e) => e.includes("still reference"))).toBe(true);
+  });
+
+  const insertCard = {
+    op: "insert",
+    table: "cards",
+    id: "card_ephemeral",
+    set: { name: "Ephemeral Card", issuer: "Test", network: "visa" },
+  };
+  const insertRate = {
+    op: "insert",
+    table: "rates",
+    id: "rate_ephemeral",
+    set: {
+      card_id: "card_ephemeral",
+      kind: "rebate_percent",
+      value: 4,
+      unit: "percent",
+    },
+  };
+
+  it("accepts deleting child rows before their parent in one proposal", async () => {
+    const res = await proposeChange(env.DB, {
+      summary: "add then retire a card and its rate in order",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        insertCard,
+        insertRate,
+        { op: "delete", table: "rates", id: "rate_ephemeral" },
+        { op: "delete", table: "cards", id: "card_ephemeral" },
+      ],
+    });
+    expect(res.ok).toBe(true);
+  });
+
+  it("rejects deleting a parent before its child rows in one proposal", async () => {
+    const res = await proposeChange(env.DB, {
+      summary: "retire a card before its rate",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        insertCard,
+        insertRate,
+        { op: "delete", table: "cards", id: "card_ephemeral" },
+        { op: "delete", table: "rates", id: "rate_ephemeral" },
+      ],
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.detail).toContain("still reference");
+  });
+
+  it("rejects delete of a parent a same-proposal insert references", async () => {
+    const res = await proposeChange(env.DB, {
+      summary: "delete a card a new rate uses",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        insertCard,
+        insertRate,
+        { op: "delete", table: "cards", id: "card_ephemeral" },
+      ],
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.detail).toContain("still reference");
+  });
+
+  it("rejects delete when a pipe-bearing id collision would mask a live child", async () => {
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO cards (id, name, issuer, network) VALUES ` +
+          `('c', 'Card C', 'Test', 'visa'), ('b|c', 'Card B', 'Test', 'visa')`,
+      ),
+      env.DB.prepare(`INSERT INTO aliases (text) VALUES ('a'), ('a|b')`),
+      env.DB.prepare(
+        `INSERT INTO alias_cards (alias_text, card_id) VALUES ` +
+          `('a', 'b|c'), ('a|b', 'c')`,
+      ),
+    ]);
+    const res = await proposeChange(env.DB, {
+      summary: "delete one alias link and card c",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "delete",
+          table: "alias_cards",
+          id: "a+b|c",
+          key: { alias_text: "a", card_id: "b|c" },
+        },
+        { op: "delete", table: "cards", id: "c" },
+      ],
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.detail).toContain("still reference");
+  });
+
+  it("accepts delete when an earlier update repoints the only child away", async () => {
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO cards (id, name, issuer, network) VALUES ` +
+          `('card_tmp', 'Temp Card', 'Test', 'visa')`,
+      ),
+      env.DB.prepare(
+        `INSERT INTO rates (id, card_id, kind, value, unit) VALUES ` +
+          `('rate_tmp', 'card_tmp', 'rebate_percent', 4, 'percent')`,
+      ),
+    ]);
+    const res = await proposeChange(env.DB, {
+      summary: "move the rate then retire the card",
+      evidence_url: "https://example.invalid/evidence",
+      patches: [
+        {
+          op: "update",
+          table: "rates",
+          id: "rate_tmp",
+          set: { card_id: "card_dbs" },
+        },
+        { op: "delete", table: "cards", id: "card_tmp" },
+      ],
+    });
+    expect(res.ok).toBe(true);
+  });
+
+  it("accepts delete of a row that does not exist as a no-op", async () => {
+    expect(
+      await validatePatch(env.DB, {
+        op: "delete",
+        table: "cards",
+        id: "card_not_in_catalog",
       }),
     ).toEqual([]);
   });
@@ -1132,38 +1300,12 @@ describe("validatePatch invariants", () => {
       return { op: "insert", table, id, set };
     };
 
-    const referencedValues = (parentTable: string): Set<string> => {
-      const used = new Set<string>();
-      for (const [column, parent] of Object.entries(fkParents)) {
-        if (parent.table !== parentTable) continue;
-        for (const child of FACT_TABLE_NAMES) {
-          if (child === parentTable) continue;
-          for (const row of rowsByTable.get(child) ?? []) {
-            const value = row.values[column];
-            if (value !== null && value !== undefined) used.add(String(value));
-          }
-        }
-      }
-      return used;
-    };
-
     const existing = (
       table: string,
       slot: number,
-      op: "insert" | "update" | "delete",
     ): BaselineRow | null => {
       const rows = rowsByTable.get(table) ?? [];
-      if (op !== "delete") {
-        return rows.length === 0 ? null : sample(rows, slot, rows[0]);
-      }
-      const used = referencedValues(table);
-      const parentKey = Object.values(fkParents).find((parent) => parent.table === table)?.key;
-      const unreferenced = parentKey
-        ? rows.filter((row) => !used.has(String(row.values[parentKey])))
-        : rows;
-      return unreferenced.length === 0
-        ? null
-        : sample(unreferenced, slot, unreferenced[0]);
+      return rows.length === 0 ? null : sample(rows, slot, rows[0]);
     };
 
     type Mutation =
@@ -1209,7 +1351,7 @@ describe("validatePatch invariants", () => {
     };
 
     const deleteBase = (g: GenShape): PatchShape | null => {
-      const row = existing(g.table, g.slot, g.op);
+      const row = existing(g.table, g.slot);
       return row
         ? { op: g.op, table: g.table, id: row.id, key: row.key }
         : null;
@@ -1230,7 +1372,7 @@ describe("validatePatch invariants", () => {
     };
 
     const updateBase = (g: GenShape): PatchShape | null => {
-      const row = existing(g.table, g.slot, g.op);
+      const row = existing(g.table, g.slot);
       if (!row) return null;
       const cols = (columnsByTable.get(g.table) ?? []).filter(
         (c) => c.pk === 0,
@@ -2456,9 +2598,9 @@ describe("decideProposal", () => {
     expect(res.ok).toBe(true);
   });
 
-  it("rolls back the whole batch when one patch fails at apply", async () => {
+  it("releases the claim and reports apply_failed when the batch fails", async () => {
     const proposed = await proposeChange(env.DB, {
-      summary: "valid term edit plus a parent delete that a child still references",
+      summary: "a valid term edit whose apply batch fails",
       evidence_url: "https://example.invalid/evidence",
       patches: [
         {
@@ -2467,20 +2609,19 @@ describe("decideProposal", () => {
           id: "term_dbs_quota",
           set: { quota_n: 15000 },
         },
-        {
-          op: "delete" as const,
-          table: "cards",
-          id: "card_dbs",
-        },
       ],
     });
     expect(proposed.ok).toBe(true);
     if (!proposed.ok) return;
 
-    const res = await decideProposal(env.DB, proposed.proposal_id, {
-      decision: "approve",
-      decided_by: "owner@cardex.dev",
-    });
+    const res = await decideProposal(
+      batchFailingDb(env.DB),
+      proposed.proposal_id,
+      {
+        decision: "approve",
+        decided_by: "owner@cardex.dev",
+      },
+    );
     expect(res.ok).toBe(false);
     if (res.ok) return;
     expect(res.error).toBe("apply_failed");
@@ -2488,9 +2629,6 @@ describe("decideProposal", () => {
     const term = await getTerm(env.DB, "term_dbs_quota");
     expect(term.ok).toBe(true);
     if (term.ok) expect(term.term.quota_n).toBe(10000);
-    const card = await getCard(env.DB, "card_dbs");
-    expect(card.ok).toBe(true);
-    if (card.ok) expect(card.card.id).toBe("card_dbs");
 
     const prop = await getProposal(env.DB, proposed.proposal_id);
     expect(prop.ok).toBe(true);
@@ -2969,9 +3107,9 @@ describe("decideProposal index dirty marks", () => {
     expect(after?.queued_at).not.toBe(before?.queued_at);
   });
 
-  it("rolls back the dirty marks when a patch fails at apply", async () => {
+  it("writes no dirty marks when the apply batch fails", async () => {
     const proposed = await proposeChange(env.DB, {
-      summary: "valid term edit plus a parent delete that a child still references",
+      summary: "a valid term edit whose apply batch fails",
       evidence_url: "https://example.invalid/evidence",
       patches: [
         {
@@ -2980,20 +3118,19 @@ describe("decideProposal index dirty marks", () => {
           id: "term_dbs_quota",
           set: { quota_n: 16000 },
         },
-        {
-          op: "delete" as const,
-          table: "cards",
-          id: "card_dbs",
-        },
       ],
     });
     expect(proposed.ok).toBe(true);
     if (!proposed.ok) return;
 
-    const res = await decideProposal(env.DB, proposed.proposal_id, {
-      decision: "approve",
-      decided_by: "owner@cardex.dev",
-    });
+    const res = await decideProposal(
+      batchFailingDb(env.DB),
+      proposed.proposal_id,
+      {
+        decision: "approve",
+        decided_by: "owner@cardex.dev",
+      },
+    );
     expect(res.ok).toBe(false);
     if (res.ok) return;
     expect(res.error).toBe("apply_failed");
