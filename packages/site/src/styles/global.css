@@ -297,8 +297,8 @@ footer .wrap { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 
 .card-compare-example { padding: var(--space-sm) var(--space-md); background: var(--color-paper); border-left: 2px solid var(--color-accent); }
 .card-compare-example span { font: 500 var(--text-xs)/1.4 var(--font-mono); color: var(--color-muted); }
 .card-compare-example em { font-style: normal; color: var(--color-ink); font-weight: 600; }
-.card-compare-action { margin: var(--space-md) 0 var(--space-sm) !important; font-weight: 600; }
-.card-agent-line { margin: var(--space-md) 0 0 !important; padding-top: var(--space-sm); border-top: var(--rule-hair) solid var(--color-rule-2); font: 400 var(--text-xs)/1.4 var(--font-mono) !important; color: var(--color-muted) !important; }
+.card-compare-cta .card-compare-action { margin: var(--space-md) 0 var(--space-sm); font-weight: 600; }
+.card-compare-cta .card-agent-line { margin: var(--space-md) 0 0; padding-top: var(--space-sm); border-top: var(--rule-hair) solid var(--color-rule-2); font: 400 var(--text-xs)/1.4 var(--font-mono); color: var(--color-muted); }
 .card-sources-note { margin: 0 0 var(--space-sm); font-size: var(--text-sm); color: var(--color-muted); }
 .card-source-list { margin: 0 0 var(--space-md); padding-left: 1.2rem; font: 400 var(--text-xs)/1.7 var(--font-mono); color: var(--color-ink-2); overflow-wrap: anywhere; }
 .card-clauses-toggle { margin-top: var(--space-sm); }
