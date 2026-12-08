@@ -371,6 +371,15 @@ function insertMergedSet(
   return merged;
 }
 
+function nullRequiredErrors(
+  set: Record<string, Scalar>,
+  spec: TableSpec,
+): string[] {
+  return spec.required
+    .filter((col) => col in set && set[col] === null)
+    .map((col) => `'${col}' must not be null`);
+}
+
 function insertSetErrors(patch: Patch, spec: TableSpec): string[] {
   const merged = insertMergedSet(patch, spec);
   const pkMismatch = insertPkDisagreesWithId(patch, spec);
@@ -380,7 +389,12 @@ function insertSetErrors(patch: Patch, spec: TableSpec): string[] {
   const unknown = Object.keys(patch.set ?? {})
     .filter((col) => !spec.columns.includes(col))
     .map((col) => `'${col}' is not a column of ${patch.table}`);
-  return [...(pkMismatch ? [pkMismatch] : []), ...missing, ...unknown];
+  return [
+    ...(pkMismatch ? [pkMismatch] : []),
+    ...missing,
+    ...nullRequiredErrors(merged, spec),
+    ...unknown,
+  ];
 }
 
 function validateInsert(
@@ -399,12 +413,14 @@ function validateInsert(
 }
 
 function updateSetErrors(patch: Patch, spec: TableSpec): string[] {
-  return Object.keys(patch.set ?? {}).flatMap((col) => {
+  const set = patch.set ?? {};
+  const columnErrors = Object.keys(set).flatMap((col) => {
     if (spec.pk.includes(col)) return [`cannot update primary key '${col}'`];
     return spec.columns.includes(col)
       ? []
       : [`'${col}' is not a column of ${patch.table}`];
   });
+  return [...columnErrors, ...nullRequiredErrors(set, spec)];
 }
 
 function validateUpdate(
