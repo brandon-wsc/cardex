@@ -48,6 +48,9 @@ function rateOpenOn(from: string | null, to: string | null, asOf: string): boole
 const activeRates = card.rates.filter((rate) =>
   rateOpenOn(rate.effectiveFrom, rate.effectiveTo, catalog.seedAsOf),
 );
+const openTerms = card.terms.filter((term) =>
+  rateOpenOn(term.effectiveFrom, term.effectiveTo, catalog.seedAsOf),
+);
 
 function formatShownRate(value: number, unit: string): string {
   if (unit === "percent") return `${value}%`;
@@ -136,14 +139,14 @@ if (primaryFee) {
   });
 }
 
-for (const term of card.terms.filter((t) => t.kind === "fx_fee")) {
+for (const term of openTerms.filter((t) => t.kind === "fx_fee")) {
   const label = (term.ccyScope && scopeMap[term.ccyScope]) || termKindMap.fx_fee || term.kind;
   const value = locale === "zh-HK" ? cd.seeClausesBelow : shortSentence(term.text, 145);
   catchRows.push({ label, value });
 }
 
 for (const kind of ["registration_required", "min_spend", "eligibility", "exclusion"] as const) {
-  const match = card.terms.find((t) => t.kind === kind);
+  const match = openTerms.find((t) => t.kind === kind);
   if (!match) continue;
   const spend = minSpendLine(match);
   let value: string;

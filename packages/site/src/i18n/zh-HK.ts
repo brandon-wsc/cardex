@@ -108,7 +108,6 @@ export const zhHK = {
       "{name}（{issuer}）嘅香港信用卡結構化事實表：回贈比率、簽賬上限、年費豁免、外幣手續費及不合資格簽賬條款，附官方來源連結，零聯盟推廣。",
     heroNote: "資料核實至 {date}，對照 {issuer} 官方條款整理。TapClause 只提供事實，唔做排名。",
     verifiedLabel: "核實日期",
-    rawMarkdownLabel: "Markdown",
     ratesHeading: "呢張卡點賺回贈",
     generalTag: "一般簽賬",
     tagLabels: {
@@ -137,7 +136,7 @@ export const zhHK = {
       points_per_hkd: "{value} 分／HK$1",
       hkd_per_point: "HK${value}／分",
     },
-    registerBySummary: "需於 {date} 前登記",
+    registerBySummary: "要喺 {date} 前登記",
     beforeYouTapHeading: "碌之前要留意",
     annualFeeLabel: "年費",
     feeUnknown: "未有公開註明",
@@ -146,7 +145,7 @@ export const zhHK = {
       spend_threshold: "簽滿指定金額可豁免",
       first_year: "首年免年費",
       conditional: "按發卡行條件豁免",
-      none_known: "暫無已知公開豁免",
+      none_known: "未見公開豁免",
       unknown: "未有公開註明",
     },
     periods: {
@@ -183,7 +182,7 @@ export const zhHK = {
     agentMcpLabel: "Remote MCP",
     agentMdLabel: "Markdown 事實表",
     sourcesHeading: "官方條款來源同細則原文",
-    sourcesNote: "所有數字均對照發卡行公開頁面或條款文件整理。信用卡條款隨時更新，簽大額前記得同發卡行確認。",
+    sourcesNote: "所有數字都係對照發卡行公開頁面或條款文件整理。信用卡條款隨時更新，簽大額前記得同發卡行確認。",
     fullClausesToggle: "展開全部 {n} 條條款原文（英文）",
     sourceLink: "官方條款",
     moreFromIssuer: "同發卡行其他卡（{issuer}）",
@@ -240,8 +239,6 @@ export const zhHK = {
     cards: "覆蓋卡表",
     guides: "信用卡指南",
     faq: "常見問題",
-    llms: "llms.txt",
-    skill: "skill.md",
   },
   guides: {
     metaTitle: "香港信用卡規則指南 — TapClause",
