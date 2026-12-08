@@ -706,11 +706,10 @@ function childMatchesParent(
   );
 }
 
-// Staging tokens must be injective: a "|" join lets {a:"x", b:"y|z"} and
-// {a:"x|y", b:"z"} collide, so one staged row could mask another. JSON
-// encoding is self-delimiting; the String() coercion keeps the type
-// normalization the old join relied on.
-function pkTokenFor(spec: TableSpec, row: Record<string, Scalar>): string {
+export function pkTokenFor(
+  spec: TableSpec,
+  row: Record<string, Scalar>,
+): string {
   return JSON.stringify(spec.pk.map((col) => String(row[col])));
 }
 
@@ -727,10 +726,7 @@ function stagedChildReference(
   );
 }
 
-// A live child row is covered when an earlier patch deletes it, and is
-// re-checked by its merged state when an earlier patch updates it — in both
-// cases the staged scan owns the verdict, so only untouched rows count here.
-async function liveChildReference(
+async function untouchedLiveChildReference(
   db: D1Database,
   childTable: string,
   group: ForeignKeyRef[],
@@ -762,7 +758,7 @@ async function childReferenceSurvives(
 ): Promise<boolean> {
   for (const group of groups) {
     if (stagedChildReference(staged, childTable, group, parentRow)) return true;
-    if (await liveChildReference(db, childTable, group, parentRow, staged)) {
+    if (await untouchedLiveChildReference(db, childTable, group, parentRow, staged)) {
       return true;
     }
   }
@@ -1611,15 +1607,8 @@ export async function decideProposal(
     if (!input.note) {
       return fail("note_required", "rejecting requires a decision note");
     }
-    const res = await db
-      .prepare(
-        `UPDATE proposals SET status = 'rejected', decided_at = ?, ` +
-          `decided_by = ?, decision_note = ? ` +
-          `WHERE id = ? AND status = 'pending'`,
-      )
-      .bind(now, input.decided_by, input.note, id)
-      .run();
-    if (res.meta.changes === 0) {
+    const done = await rejectPendingProposal(db, id, input.decided_by, input.note);
+    if (!done) {
       return fail("already_decided", `proposal:${id} is no longer pending`);
     }
     return { ok: true as const, status: "rejected" };
