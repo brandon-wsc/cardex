@@ -33,24 +33,30 @@ async function registeredTools(server: McpServer): Promise<string[]> {
   }
 }
 
-// Tool names claimed by the doc's own ## Tools table — first-column
-// backticked identifiers only, so prose mentions elsewhere don't count.
-function claimedTools(skillMd: string): string[] {
+// The tapclause rows use the exact pattern the site's parseSkillTools
+// accepts (packages/site/src/data/catalog.ts) — llms.txt, server-card.json,
+// guide footers, and callouts render from that parse; the maintainer
+// skill's table is two-column and lists only its maintenance tools.
+function claimedTools(skillMd: string, row: RegExp): string[] {
   const section = skillMd
     .split(/^## /m)
     .find((s) => s.startsWith("Tools"));
   if (!section) return [];
-  return [...section.matchAll(/^\| `([a-z][a-z0-9_]*)`/gm)].map((m) => m[1]);
+  return [...section.matchAll(row)].map((m) => m[1]);
 }
 
+const SITE_ROW = /^\| `([a-z][a-z0-9_]*)` \| ([^|]+) \| ([^|]+) \|$/gm;
+const MAINTAINER_ROW = /^\| `([a-z][a-z0-9_]*)` \| .+ \|$/gm;
+
 describe.each([
-  ["tapclause", () => buildServer(env.DB), () => env.CARDEX_SKILL],
+  ["tapclause", SITE_ROW, () => buildServer(env.DB), () => env.CARDEX_SKILL],
   [
     "tapclause-maintainer",
+    MAINTAINER_ROW,
     () => buildMaintainerServer(env.DB),
     () => env.MAINTAINER_SKILL,
   ],
-])("%s consumer skill stays in sync with its server", (_, build, skillMd) => {
+])("%s consumer skill stays in sync with its server", (_, row, build, skillMd) => {
   it("names every registered tool somewhere in the doc", async () => {
     for (const name of await registeredTools(build())) {
       expect(skillMd(), `missing \`${name}\``).toContain(`\`${name}\``);
@@ -59,8 +65,18 @@ describe.each([
 
   it("claims no tool in its ## Tools table that the server lacks", async () => {
     const registered = await registeredTools(build());
-    for (const name of claimedTools(skillMd())) {
+    for (const name of claimedTools(skillMd(), row)) {
       expect(registered, `doc claims \`${name}\``).toContain(name);
+    }
+  });
+});
+
+describe("tapclause ## Tools table is the renderable inventory", () => {
+  it("lists every registered tool in a row the site parser accepts", async () => {
+    const claimed = claimedTools(env.CARDEX_SKILL, SITE_ROW);
+    expect(claimed.length).toBeGreaterThan(0);
+    for (const name of await registeredTools(buildServer(env.DB))) {
+      expect(claimed, `missing \`${name}\` in the ## Tools table`).toContain(name);
     }
   });
 });

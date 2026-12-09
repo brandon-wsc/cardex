@@ -12,4 +12,13 @@ describe("release version stays in sync across site and worker", () => {
     ).toBeTruthy();
     expect(siteVersion).toBe(SERVER_VERSION);
   });
+
+  it.each([
+    ["en", env.I18N_EN_TS],
+    ["zh-HK", env.I18N_ZH_TS],
+  ])("%s site copy cites no release version other than the current one", (_, copy) => {
+    for (const cited of copy.matchAll(/(?<![.\w])v?(\d+\.\d+\.\d+)/g)) {
+      expect(cited[1]).toBe(SERVER_VERSION);
+    }
+  });
 });

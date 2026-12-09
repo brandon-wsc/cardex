@@ -29,6 +29,14 @@ const siteLinksTs = readFileSync(
   new URL("../../packages/site/src/data/links.ts", import.meta.url),
   "utf8",
 );
+const i18nEnTs = readFileSync(
+  new URL("../../packages/site/src/i18n/en.ts", import.meta.url),
+  "utf8",
+);
+const i18nZhHkTs = readFileSync(
+  new URL("../../packages/site/src/i18n/zh-HK.ts", import.meta.url),
+  "utf8",
+);
 const guideFiles = Object.fromEntries(
   readdirSync(referencesDir)
     .filter((f) => f.endsWith(".md"))
@@ -73,6 +81,8 @@ export default defineConfig({
           MAINTAINER_SKILL: maintainerSkill,
           GUIDE_FILES: guideFiles,
           SITE_LINKS_TS: siteLinksTs,
+          I18N_EN_TS: i18nEnTs,
+          I18N_ZH_TS: i18nZhHkTs,
         },
       },
     }),
