@@ -14,7 +14,7 @@ Stable here means API and contract stability. It does not mean the search result
 1. **`search_terms` and `search_cards` are Accepted public read tools** on `/mcp` and `/maintainer`.
 2. **The semantic-discovery ADR family is promoted to Accepted.** ADRs 0014, 0018, 0019, 0020, 0023, 0024, and 0026 keep their existing decisions and supersession notes; this ADR changes their maturity status, not their recorded history.
 3. **Discovery semantics do not change.** Hits are candidates or fact-shaped leads only. Every hit is revalidated against D1; an empty result means nothing survived revalidation, never that no matching card or term exists; `similarity` is a retrieval signal, not confidence; `matched_evidence` is a lead to read, not applicability proof.
-4. **Caller and public docs drop the experimental label.** The `/mcp` and `/maintainer` tool descriptions, `skills/cardex`, `skills/cardex-maintainer`, `AGENTS.md`, `docs/PRD.md`, `docs/uat-cases.md`, README, STATUS, ROADMAP, and site copy describe the shipped tools without a provisional status. The release-status line may say v1.1.0; coverage and accuracy claims stay as they were.
+4. **Caller and public docs drop the experimental label.** The `/mcp` and `/maintainer` tool descriptions, `skills/tapclause`, `skills/tapclause-maintainer`, `AGENTS.md`, `docs/PRD.md`, `docs/uat-cases.md`, README, STATUS, ROADMAP, and site copy describe the shipped tools without a provisional status. The release-status line may say v1.1.0; coverage and accuracy claims stay as they were.
 
 ## Consequences
 

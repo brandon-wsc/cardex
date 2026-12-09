@@ -1,5 +1,5 @@
 import { type Locale, localePath, t } from "../i18n";
-import { catalog } from "./catalog";
+import { catalog, toolNames } from "./catalog";
 import { links, SITE } from "./links";
 
 export interface GuideFaq {
@@ -134,6 +134,6 @@ For live card terms, wallet filtering, and net-rebate calculations, connect to T
 - MCP endpoint: \`POST ${links.mcp}\` (streamable HTTP, stateless, no auth)
 - MCP Server Card: ${links.serverCard}
 - Agent Skill: ${links.skill}
-- Tools: \`score_candidates\`, \`lookup_rates\`, \`get_card\`, \`get_term\`, \`search_cards\`, \`search_terms\`, \`get_guide("${guide.slug}")\`
+- Tools: ${toolNames(guide.slug).map((name) => `\`${name}\``).join(", ")}
 `;
 }
