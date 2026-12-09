@@ -2,14 +2,26 @@
 # A hook payload carries no cwd, so the hook cannot tell which worktree
 # `gh pr create` targets — resolving `git rev-parse` here (even relative
 # to DEVIN_PROJECT_DIR) always sees the main checkout. Instead of
-# checking in the wrong tree, the Devin path rewrites the command via
-# `updatedInput`: the `gh pr create` token is wrapped in
+# checking in the wrong tree, the Devin and Claude Code paths rewrite the
+# command via `updatedInput`: the `gh pr create` token is wrapped in
 # .agents/hooks/pr-gate-check.sh, which runs inside the agent's shell
 # and verifies stamps against the real worktree's HEAD before exec'ing
 # the wrapped command. Cursor's beforeShellExecution cannot rewrite
 # input, so that path runs the shared check from the hook's own cwd —
 # correct when the workspace root is the working tree, stale when a
 # session rooted elsewhere drives commands in a worktree.
+#
+# Claude Code (v2.0.10+) rewrites through hookSpecificOutput.updatedInput,
+# which replaces the whole tool_input object — the untouched fields
+# (description, timeout, run_in_background) ride along so the rewritten
+# call survives input validation. Devin CLI loads the same .claude/
+# settings.json hooks (read_config_from.claude, default on) but reports
+# its shell tool as "exec" — the matcher and dispatch accept both names,
+# and an exec payload keeps the Devin output shape (updatedInput with no
+# permissionDecision, as before). A Bash matcher also fires for Monitor
+# shell commands in Claude Code, where updatedInput has no effect. The
+# rewritten Claude call is surfaced as "ask", matching the antigravity
+# branch.
 #
 # Stamps are written by the skills in the agent's own cwd — open-pr
 # stamps after the comment-sicko sweep, code-review stamps itself —
@@ -32,7 +44,17 @@ if [ -n "$antigravity_event" ]; then
   cmd=$(printf '%s' "$input" | jq -r '.toolCall.args.CommandLine // empty')
 elif [ -n "$devin_event" ]; then
   [ "$devin_event" = "PreToolUse" ] || exit 0
-  harness="devin"
+  shell_tool=$(printf '%s' "$input" | jq -r '.tool_name // empty' 2>/dev/null)
+  if [ "$shell_tool" = "Bash" ]; then
+    harness="claude"
+  elif [ -n "$shell_tool" ] && [ "$shell_tool" != "exec" ]; then
+    # Claude Code fires a Bash-matcher hook on other shell-bearing tools
+    # (Monitor) where updatedInput has no effect — nothing to gate.
+    exit 0
+  else
+    # tool_name "exec" or absent: Devin's shape, same output as before.
+    harness="devin"
+  fi
   cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // empty')
 else
   harness="cursor"
@@ -54,6 +76,10 @@ case "$harness" in
   devin)
     jq -n --arg c "$(rewrite_command)" \
       '{hookSpecificOutput: {hookEventName: "PreToolUse", updatedInput: {command: $c}}}'
+    ;;
+  claude)
+    printf '%s' "$input" | jq -c --arg c "$(rewrite_command)" \
+      '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "ask", updatedInput: (.tool_input | .command = $c)}}'
     ;;
   cursor)
     cd "${DEVIN_PROJECT_DIR:-.}" || exit 0
