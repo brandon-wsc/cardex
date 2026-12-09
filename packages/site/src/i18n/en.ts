@@ -29,7 +29,6 @@ export const en: UI = {
   hero: {
     eyebrow: "HK Credit Card Facts MCP",
     titleLines: ["Know which card ", "to tap."],
-    accentLine: 1,
     lede: "Ask your AI assistant which card to use for dinner, online shopping or a trip to Japan. With TapClause, it checks the rebate rates, caps and fine print on Hong Kong cards before it answers. No guessing, no copied comparison-site rankings.",
     trust: "No card numbers. TapClause never knows which cards you hold.",
   },

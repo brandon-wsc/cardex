@@ -27,7 +27,6 @@ export const zhHK = {
   hero: {
     eyebrow: "香港信用卡條款 MCP",
     titleLines: ["碌邊張卡，", "問一句", "就知。"],
-    accentLine: 1,
     lede: "食飯、online shopping、去日本，問你嘅 AI 助手碌邊張卡。裝咗 TapClause，佢會先查清楚香港信用卡嘅回贈、上限同細則先答你。唔靠估，亦唔係照抄比較網站嘅排名。",
     trust: "唔使卡號。TapClause 唔知你有咩卡。",
   },
