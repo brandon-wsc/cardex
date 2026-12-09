@@ -1,5 +1,5 @@
 ---
-import { catalog } from "../data/catalog";
+import { catalog, toolNames } from "../data/catalog";
 import { links } from "../data/links";
 import { type Locale, t } from "../i18n";
 
@@ -12,13 +12,7 @@ interface Props {
 const { locale, wide = false, guideSlug } = Astro.props;
 const ui = t(locale);
 const mcpBody = ui.guides.mcpCallout.body.replace("{date}", catalog.seedAsOf || "—");
-const tools = [
-  "score_candidates",
-  "lookup_rates",
-  "get_card",
-  "get_term",
-  guideSlug ? `get_guide("${guideSlug}")` : "get_guide",
-];
+const tools = toolNames(guideSlug);
 ---
 
 <aside class={wide ? "guide-note guide-note-wide" : "guide-note"}>

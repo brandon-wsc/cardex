@@ -354,6 +354,14 @@ function parseSkillTools(markdown: string): ToolSummary[] {
 export const catalog = parseSeedSnapshot(seedSql);
 export const tools = parseSkillTools(skillMd);
 
+export function toolNames(guideSlug?: string): string[] {
+  return tools.map((tool) =>
+    tool.name === "get_guide" && guideSlug
+      ? `get_guide("${guideSlug}")`
+      : tool.name,
+  );
+}
+
 export function cardPagePath(locale: Locale, slug?: string): string {
   return localePath(locale, slug ? `/cards/${slug}` : "/cards");
 }

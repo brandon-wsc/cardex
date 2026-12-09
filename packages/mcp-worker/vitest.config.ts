@@ -25,8 +25,6 @@ const maintainerSkill = readFileSync(
 const referencesDir = fileURLToPath(
   new URL("../../skills/tapclause/references", import.meta.url),
 );
-// Release-posture sync guard (src/release-sync.test.ts): the site's
-// hand-updated VERSION must equal the Worker's SERVER_VERSION (ADR 0038).
 const siteLinksTs = readFileSync(
   new URL("../../packages/site/src/data/links.ts", import.meta.url),
   "utf8",
