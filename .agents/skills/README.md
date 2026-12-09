@@ -7,6 +7,15 @@ skill here owns one branch-specific procedure, triggered by its
 Notes that don't belong in a `SKILL.md` — provenance, why a fork
 exists — live in this file so agents don't pay context for them.
 
+## Claude-compatible bridge
+
+`.claude/skills/<name>` is a relative symlink back to each skill here so
+Claude Code discovers the same files; Devin also imports `.claude/skills`
+when `read_config_from.claude` is on. `.claude/agents/comment-sicko.md`
+is the same bridge for Claude Code's subagent directory. `.agents/` stays
+the source of truth — add or rename the source first, then update the
+symlink.
+
 ## Adapted skills
 
 ### `code-review` ← [Matt Pocock](https://www.mattpocock.com/)'s [`mattpocock/skills`](https://github.com/mattpocock/skills) (`skills/engineering/code-review`)
