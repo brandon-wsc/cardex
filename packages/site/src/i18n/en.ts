@@ -118,6 +118,7 @@ export const en: UI = {
     colFee: "Annual fee",
     colVerified: "Verified",
     generalOnly: "General spend only",
+    empty: "—",
   },
   cardDetail: {
     metaTitleSuffix: "Rates, Caps, Annual Fee & Terms — TapClause",

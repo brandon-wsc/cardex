@@ -26,21 +26,22 @@ function tagRank(id: string): number {
 }
 
 function cardRow(card: CatalogCard) {
-  const tagIds = new Set(
+  const openTagIds = new Set(
     card.rates
       .filter((rate) => openOnSnapshot(rate.effectiveFrom, rate.effectiveTo))
-      .flatMap((rate) => rate.tags.map((tag) => tag.id))
-      .filter((id) => id !== "general"),
+      .flatMap((rate) => rate.tags.map((tag) => tag.id)),
   );
-  const tagLabels = [...tagIds]
+  const tagLabels = [...openTagIds]
+    .filter((id) => id !== "general")
     .sort((a, b) => tagRank(a) - tagRank(b))
     .map((id) => tagLabelMap[id] ?? catalog.tags.find((tag) => tag.id === id)?.label ?? id);
-  const fee = card.fees.find((f) => f.kind === "annual") ?? card.fees[0] ?? null;
+  const fee = card.fees.find((f) => f.kind === "annual") ?? null;
   return {
     href: cardPagePath(locale, card.slug),
     name: card.name,
     network: card.network.toUpperCase().split("/").join(" / "),
     tagLabels,
+    generalOnly: tagLabels.length === 0 && openTagIds.has("general"),
     feeAmount: !fee ? null : fee.feeHkd === null ? cd.feeUnknown : `HK$${fee.feeHkd.toLocaleString("en-US")}`,
     feeWaiver: fee ? (waiverMap[fee.waiverPolicy] ?? fee.waiverPolicy) : null,
     verified: card.lastVerifiedAt,
@@ -107,7 +108,7 @@ const groups = catalog.issuers.map((issuer) => {
                       {row.tagLabels.length > 0 ? (
                         row.tagLabels.map((label) => <span class="ci-tag">{label}</span>)
                       ) : (
-                        <span class="ci-none">{cp.generalOnly}</span>
+                        <span class="ci-none">{row.generalOnly ? cp.generalOnly : cp.empty}</span>
                       )}
                     </span>
                     <span class="ci-fee">
@@ -118,7 +119,7 @@ const groups = catalog.issuers.map((issuer) => {
                           {row.feeWaiver && <span class="ci-fee-waiver">{row.feeWaiver}</span>}
                         </>
                       ) : (
-                        <span class="ci-none">—</span>
+                        <span class="ci-none">{cp.empty}</span>
                       )}
                     </span>
                     <span class="ci-verified">

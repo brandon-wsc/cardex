@@ -116,6 +116,7 @@ export const zhHK = {
     colFee: "年費",
     colVerified: "核實日期",
     generalOnly: "只有一般簽賬",
+    empty: "—",
   },
   cardDetail: {
     metaTitleSuffix: "回贈、上限、年費同條款 — TapClause",
