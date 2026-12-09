@@ -1,5 +1,5 @@
 import { type Locale, localePath, t } from "../i18n";
-import { catalog } from "./catalog";
+import { catalog, tools } from "./catalog";
 import { links, SITE } from "./links";
 
 export interface GuideFaq {
@@ -122,6 +122,13 @@ export function guideCopy(
 
 export function guideMarkdownWithMcpFooter(guide: SiteGuide): string {
   const snapshot = catalog.seedAsOf ? ` (seed snapshot as of ${catalog.seedAsOf})` : "";
+  // Tool names come from the SKILL.md table (catalog.tools), which
+  // skills-docs.test.ts drift-tests against the registered tools — a
+  // hand-written list here would silently go stale on the next tool change.
+  const toolNames = tools
+    .map((tool) => (tool.name === "get_guide" ? `get_guide("${guide.slug}")` : tool.name))
+    .map((name) => `\`${name}\``)
+    .join(", ");
   return `${guide.raw.trimEnd()}
 
 ---
@@ -134,6 +141,6 @@ For live card terms, wallet filtering, and net-rebate calculations, connect to T
 - MCP endpoint: \`POST ${links.mcp}\` (streamable HTTP, stateless, no auth)
 - MCP Server Card: ${links.serverCard}
 - Agent Skill: ${links.skill}
-- Tools: \`score_candidates\`, \`lookup_rates\`, \`get_card\`, \`get_term\`, \`search_cards\`, \`search_terms\`, \`get_guide("${guide.slug}")\`
+- Tools: ${toolNames}
 `;
 }
