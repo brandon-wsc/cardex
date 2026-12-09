@@ -16,6 +16,10 @@
 # (description, timeout, run_in_background) ride along so the rewritten
 # call survives input validation. A Bash matcher also fires for Monitor
 # shell commands in Claude Code, where updatedInput has no effect.
+# The claude branch pairs permissionDecision "ask" with updatedInput so
+# the rewritten command is shown for consent (a combination the hooks
+# reference documents since v2.1.0 — code.claude.com/docs/en/hooks);
+# with no decision, auto mode denies a hook-changed call.
 #
 # Devin CLI loads .claude/settings.json hooks natively — read_config_from.
 # claude, default on since v2026.3.20-2 (docs.devin.ai/cli/reference/
@@ -35,14 +39,14 @@ GH_PR_CREATE_INVOCATION_RE='(^|[;&|`$(])[[:space:]]*gh[[:space:]]+pr[[:space:]]+
 WRAP_TO='\1 bash "$(git rev-parse --show-toplevel)/.agents/hooks/pr-gate-check.sh" gh pr create\2'
 
 antigravity_event=$(printf '%s' "$input" | jq -r '.hookEventName // empty' 2>/dev/null)
-devin_event=$(printf '%s' "$input" | jq -r '.hook_event_name // empty' 2>/dev/null)
+hook_event=$(printf '%s' "$input" | jq -r '.hook_event_name // empty' 2>/dev/null)
 
 if [ -n "$antigravity_event" ]; then
   [ "$antigravity_event" = "PreToolUse" ] || exit 0
   harness="antigravity"
   cmd=$(printf '%s' "$input" | jq -r '.toolCall.args.CommandLine // empty')
-elif [ -n "$devin_event" ]; then
-  [ "$devin_event" = "PreToolUse" ] || exit 0
+elif [ -n "$hook_event" ]; then
+  [ "$hook_event" = "PreToolUse" ] || exit 0
   shell_tool=$(printf '%s' "$input" | jq -r '.tool_name // empty' 2>/dev/null)
   if [ "$shell_tool" = "Bash" ]; then
     harness="claude"
