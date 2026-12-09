@@ -1,6 +1,5 @@
 # ADR 0019 — Clause-family grouping for search_terms results
 
-- **Status:** Accepted — promoted by [0032](0032-search-discovery-stable.md); extends [0014](0014-semantic-term-search.md). The §1 family definition (identical normalized text) is superseded by [0020](0020-search-terms-gated-clause-family.md) and its request-time computation posture by [0026](0026-materialized-clause-family.md); §2–§4 representative/sibling semantics stand.
 - **Date:** 2026-11-22
 
 ## Context
@@ -11,7 +10,7 @@ The standard RAG answer is result diversification — collapsing a semantic clus
 
 ## Decision
 
-1. **A clause family is the set of terms whose `text` normalizes identically.** Normalization removes case, the owning card's name, digits, and punctuation (non-letter characters become spaces). Card-name removal matches the card's *name tokens as a consecutive token sequence* — a raw substring match would eat unrelated words (`red` inside `credit`). A term whose text normalizes to nothing is its own family. This is derived metadata computed at request time — not a curated column, so no proposal-flow cost and no schema change. The signature is deliberately conservative: only template clones group; paraphrase-level wording variants stay separate, because a false merge hides facts while a false split only costs a slot.
+1. **A clause family is a gated similarity cluster, not raw text identity.** Two terms share a family only when they belong to different cards, their signature token sets (case, card name, digits, punctuation removed) overlap at Jaccard ≥ 0.45, and they agree on every fact-bearing column and number token ([0020](0020-search-terms-gated-clause-family.md)). The partition is materialized into the `clause_family` table at apply/reconcile time and read as two indexed lookups ([0026](0026-materialized-clause-family.md)) — derived state, not a curated column, so no proposal-flow cost. The signature is deliberately conservative: only template clones and field-identical paraphrases group; a false merge hides facts while a false split only costs a slot.
 
 2. **Grouping runs after fusion and D1 hydration.** Only revalidated, in-window survivors participate — the grouping layer inherits hydration's `as_of` window but not its `card_id` scope for siblings (§3).
 
@@ -22,7 +21,7 @@ The standard RAG answer is result diversification — collapsing a semantic clus
 ## Consequences
 
 - `search_terms` output shape gains `sibling_term_ids` on every row and candidate pointer; `total` semantics shift from surviving rows to families.
-- The corpus-wide sibling lookup is one extra D1 read over the terms table per call — trivial at corpus size (~60 rows).
-- Wording-variant clauses that mean the same thing (e.g. differently-phrased `ccb_fee` templates) do **not** group — the signature only catches identical templates. If paraphrase-level families prove necessary, the upgrade path is a curated `clause_family` column through the proposal flow (a fact-like attribution needing owner review), deliberately deferred.
+- The sibling lookup is an indexed join on `clause_family` back to `terms`, filtered by the request's `as_of` window — bounded lookups, not a corpus scan ([0026](0026-materialized-clause-family.md)).
+- Paraphrase-level families ship via gated similarity clustering ([0020](0020-search-terms-gated-clause-family.md)); a curated `clause_family` column through the proposal flow was considered and rejected — the shipped partition is derived state ([0026](0026-materialized-clause-family.md)), not an owner-approved fact.
 - `similarity` semantics are unchanged: each returned row keeps its own dense score or `null`; sibling ids carry no score.
 - Grouping runs on the retrieved pool, so it cannot recover a concept crowded out *before* `topK` — a family larger than the retrieval window still monopolizes it. The `limit × 4` over-fetch is the mitigation at current corpus size.

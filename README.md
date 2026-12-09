@@ -4,7 +4,7 @@
 
 Under the hood TapClause is a pair: an **Agent Skill** ([`skills/tapclause`](skills/tapclause/SKILL.md)) that teaches the assistant what to check, and a public **remote MCP** endpoint that returns structured, sourced facts. The assistant does the comparing; TapClause never names a best card and never sees your cards.
 
-> **Status:** v1.3.0, live at [tapclause.com](https://tapclause.com). Facts are cited — ~15 of the most-held HK cards carry a real `source_url` and `last_verified_at`; anything still unverified is flagged `illustrative`.
+> **Status:** v1.4.0, live at [tapclause.com](https://tapclause.com). Facts are cited — ~50 of the most-held HK cards carry a real `source_url` and `last_verified_at`; anything still unverified is flagged `illustrative`.
 
 ## Review it in 10 minutes
 
@@ -64,7 +64,7 @@ The skill is what teaches your assistant to connect, which tool to reach for, an
 
 - **From the site** — [`https://tapclause.com/skill.md`](https://tapclause.com/skill.md), built from [`skills/tapclause/SKILL.md`](skills/tapclause/SKILL.md).
 - **From this repo** — copy [`skills/tapclause/`](skills/tapclause/) into your agent's skills directory.
-- **From a GitHub Release** — download the packaged skill from the [latest release](https://github.com/brandon-wsc/cardex/releases/latest).
+- **From a GitHub Release** — download the packaged skill from the [latest release](https://github.com/brandon-wsc/tapclause/releases/latest).
 - **No skill support?** Connect any MCP client to the endpoint directly — `POST https://tapclause.com/mcp`, streamable HTTP, no auth:
 
 ```json

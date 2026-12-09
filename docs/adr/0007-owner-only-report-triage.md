@@ -1,8 +1,6 @@
 # ADR 0007 — Owner-only report triage
 
-- **Status:** Accepted
 - **Date:** 2026-11-02
-- **Supersedes:** [0002](0002-maintenance-surface.md) §"Three surfaces, three credentials" item 2, for report reads only
 
 ## Context
 

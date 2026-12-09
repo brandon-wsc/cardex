@@ -1,6 +1,5 @@
 # 0040 — Maintainer MCP OAuth 2.1 Authorization Code + PKCE alongside Access Service Auth
 
-- **Status:** Accepted — extends [0035](./0035-maintainer-service-token.md), [0039](./0039-maintainer-fail-closed-and-drop-admin-pin.md); consent CSRF rule amended by [0041](./0041-oauth-consent-origin-gate.md)
 - **Date:** 2026-12-07
 
 ## Context

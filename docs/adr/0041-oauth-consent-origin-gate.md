@@ -1,6 +1,5 @@
 # 0041 — OAuth consent POST gates on Origin, not exact same-origin fetch metadata
 
-- **Status:** Accepted — amends [0040](./0040-maintainer-oauth-pkce.md) decision 1 (`POST /authorize`)
 - **Date:** 2026-12-07
 
 ## Context

@@ -1,6 +1,5 @@
 # ADR 0033 — Business dates are Hong Kong dates; event timestamps stay UTC
 
-- **Status:** Accepted
 - **Date:** 2026-12-02
 
 ## Context

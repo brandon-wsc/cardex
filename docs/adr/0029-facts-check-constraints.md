@@ -1,6 +1,5 @@
 # ADR 0029 — Facts-integrity rules enforced as D1 CHECK constraints
 
-- **Status:** Accepted — malformed-date residual superseded by [0034](0034-business-date-checks.md)
 - **Date:** 2026-11-30
 
 ## Context
@@ -22,4 +21,4 @@ Issue #111: behavior tests can be green while bad facts still land through propo
 - The worst case on a violating approved proposal is visible, not silent: batch rolls back atomically, claim releases, proposal sits `pending` with a failed apply for the owner to reject or amend.
 - `score_candidates`' `points_unit:<unit>` unknown path is unreachable for D1-backed rates; it stays as drift insurance in case the CHECK list and `POINTS_UNIT_FORMULAS` ever diverge.
 - Child-FK offload (rate_tags / rate_terms / term_merchants) follows the 0007 pattern — no statement ever runs with a pending FK violation.
-- Same-class residual, accepted: window bounds are TEXT compares, so malformed dates (`2027-13-40`) can satisfy the ordering CHECK; `terms.cap_hkd`/`threshold_hkd` have no data-check rule at all and got no CHECK here. Closing either means adding *new* rules to the published set — a separate decision, not silent scope.
+- Same-class residual, accepted: `terms.cap_hkd`/`threshold_hkd` have no data-check rule at all and got no CHECK here — adding one is a new published rule, a separate decision, not silent scope. The malformed-date residual this ADR left open (TEXT ordering checks pass `2027-13-40`) is closed by a dedicated date-shape CHECK ([0034](0034-business-date-checks.md)).

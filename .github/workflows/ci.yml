@@ -80,6 +80,8 @@ jobs:
           done < <(git log $log_args --format='%s' '${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}')
           if [ "$bad" -eq 0 ]; then echo "commit subjects ok"; fi
           exit "$bad"
+      - name: ADR index is active-only
+        run: node scripts/adr-scan.mjs
 
   contract:
     name: Contract gate (code ↔ PRD ↔ spec)

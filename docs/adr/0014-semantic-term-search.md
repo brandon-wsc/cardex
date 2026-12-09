@@ -1,18 +1,16 @@
 # ADR 0014 — Semantic Term discovery over a derived vector index
 
-- **Status:** Accepted — promoted by [0032](0032-search-discovery-stable.md). Decision 7 is superseded by [0015](0015-term-index-sync.md); decision 1 is amended by [0024](0024-card-discovery.md), which adds Card discovery to the same index. Every other decision stands.
 - **Date:** 2026-11-16
-- **Supersedes:** the "embedding search stays out" boundary in [0002](0002-maintenance-surface.md) (and the matching PRD §11 line) — narrowly, for Term discovery only
 
 ## Context
 
 Callers asking natural-language questions — "呢張卡要唔要登記先有回贈？", "octopus top-up 計唔計" — have no way to find a relevant Term unless they already know its id or can guess the card first. `resolve_alias` covers known tag/card names; nothing covers unknown phrasings of *conditions*. The eval recorded in [docs/vectorize-rag-research.md](../vectorize-rag-research.md) compared a lexical baseline with a local BGE-M3 embedding over the same pinned D1 Terms: dense recall@5 reached 1.0 on an unscoped Cantonese stress set where lexical scored 0.53 — and also returned candidates for all 8 no-answer cases. Similarity cannot prove a matching Term exists; it can only nominate candidates.
 
-ADR 0002's boundary — "lookups are structured; request-time scraping and embedding search stay out" — was written when the risk was a second, unreviewed facts surface. A vector index that *answers* from stored text would be exactly that. A vector index that only *points* at D1 rows it cannot vouch for is a different object: every fact still comes from D1 at request time, and D1 revalidation can only shrink the result set, never grow it.
+The original lookup boundary — structured lookups only; request-time scraping and embedding search stay out — was written when the risk was a second, unreviewed facts surface. A vector index that *answers* from stored text would be exactly that. A vector index that only *points* at D1 rows it cannot vouch for is a different object: every fact still comes from D1 at request time, and D1 revalidation can only shrink the result set, never grow it.
 
 ## Decision
 
-1. **`search_terms(query, as_of?, card_id?, limit?, detail?)` is a new public read tool on `/mcp` and `/maintainer`.** Terms are the only semantically searchable record — cards, rates, tags, and aliases keep their structured/direct-id tools.
+1. **`search_terms(query, as_of?, card_id?, limit?, detail?)` is a public read tool on `/mcp` and `/maintainer`.** Terms (this ADR) and card summary docs ([0024](0024-card-discovery.md)) are the semantically searchable records; cards, rates, tags, and aliases keep their structured/direct-id tools for fact reads.
 
 2. **Chunk = one curated `terms` row.** The propose→approve→apply loop already maintains one fact per row (median ~175 chars); splitting further would detach conditions from their subjects. The embedded document is `"{card_name} {kind} {text}"` — contextual context prepended for free from structured fields, not generated. Terms stay English-canonical ([ADR 0003](0003-facts-language.md)); no zh gloss is added to the embedded text — BGE-M3's cross-lingual recall was sufficient in eval, and curated glosses would create a second maintained fact surface.
 
@@ -24,7 +22,7 @@ ADR 0002's boundary — "lookups are structured; request-time scraping and embed
 
 6. **Embeddings come from Workers AI `@cf/baai/bge-m3` (1024 dimensions, cosine index).** Query text is embedded as-is — BGE-M3 takes no query instruction prefix. The worker code takes an injected `embed` + `queryIndex` pair so tests run without billable calls; `scripts/term_search_index.py` (below) uses the same model via local Ollama by default.
 
-7. **Index sync is a manual offline script, not a write-path hook.** `scripts/term_search_index.py` reads Terms from D1 (`wrangler d1 execute`, local or remote; the seed export is the offline fallback), embeds them, and emits NDJSON for `wrangler vectorize upsert` plus a stale-id list for `wrangler vectorize delete-vectors`. The index is derived and rebuildable; applying facts to D1 never depends on it, and nothing in the request path writes to it. An apply-time hook is a deliberate later step, not a gap.
+7. **Index sync is write-path dirty marks plus a scheduled reconcile, not a manual script.** Applying a proposal marks the affected docs in `search_index_dirty` inside the same `db.batch`, and a 15-minute `scheduled` reconcile deletes missing ids, re-embeds hash drifters, and clears the marks ([0015](0015-term-index-sync.md), extended to card docs by [0024](0024-card-discovery.md)). The index is derived and rebuildable; applying facts to D1 never depends on it, and nothing in the request path writes to it. `scripts/term_search_index.py` stays as the full-rebuild path.
 
 8. **Fail closed.** Missing AI/Vectorize bindings, or an embed/index error, return `{ok: false, error: "search_unavailable"}` — the tool never silently falls back to lexical ranking (that would swap the contract underneath the caller). An empty `query` is `invalid_query`; an unknown `card_id` filter is an `ok` page with `unknown_card_id`, matching the `unknown_tag_id` pattern.
 
@@ -33,6 +31,6 @@ ADR 0002's boundary — "lookups are structured; request-time scraping and embed
 ## Consequences
 
 - The Worker gains `AI` and `TERMS_INDEX` bindings in `wrangler.jsonc`; the index (`cardex-terms`, 1024 dims, cosine) must be created and populated before deploy — the owner runs the script, matching ADR 0002's rule that agents hold no account credentials.
-- `AGENTS.md` boundary 2 is amended: embedding search is permitted in the derived-index, D1-revalidated shape described here — and only for Terms.
-- Written as **Experimental**, this ADR records a reversible prototype. Its promotion bar was real-query evidence that recall holds, a no-answer posture that does not mislead, and an index-sync cadence the owner accepts. Retirement needs only deleting the tool, the binding, and the index — D1 is untouched either way. [0032](0032-search-discovery-stable.md) promoted this status to Accepted and closed that bar; the rationale stays here.
-- Index staleness is observable (`dropped_ids`) but not alarming: a Term deleted in D1 keeps no dangerous residue because hydration hides it; the residue is only wasted index space until the script's delete list runs.
+- `AGENTS.md` boundary 2 is amended: embedding search is permitted in the derived-index, D1-revalidated shape described here — for Term discovery and card summary docs ([0024](0024-card-discovery.md)).
+- The tool is stable ([0032](0032-search-discovery-stable.md) closed the promotion bar: real-query evidence that recall holds, an honest no-answer posture, and an owner-accepted sync cadence). Retirement needs only deleting the tool, the binding, and the index — D1 is untouched either way.
+- Index staleness is observable (`dropped_ids`) but not alarming: a Term deleted in D1 keeps no dangerous residue because hydration hides it; the residue is only wasted index space until the 15-minute reconcile reaps it ([0015](0015-term-index-sync.md)).

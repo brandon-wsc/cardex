@@ -22,6 +22,7 @@ export const GET: APIRoute = () => {
   const urls = [
     ...bilingualEntries("/", homeLastmod),
     ...bilingualEntries("/cards", catalog.seedAsOf),
+    ...catalog.cards.flatMap((c) => bilingualEntries(c.htmlPath, c.lastVerifiedAt)),
     ...bilingualEntries("/guides", latestGuideReviewDate),
     ...guides.flatMap((g) => bilingualEntries(g.htmlPath, g.last_reviewed_at)),
     ...bilingualEntries("/faq", homeLastmod),

@@ -1,6 +1,5 @@
 # ADR 0003 — Facts are English-canonical; other languages live in the lookup layer
 
-- **Status:** Accepted
 - **Date:** 2026-11-01
 
 ## Context
@@ -23,4 +22,4 @@ Callers ask Cardex in Cantonese and written Chinese at least as often as English
 - `seed/seed.sql` stays English at the fact rows; zh strings appear only in `aliases`, `alias_tags`, `alias_cards`, and `term_merchants`.
 - Proposals that add zh alias or `term_merchants` rows are ordinary fact patches through the normal propose→approve→apply loop — no schema or code change ([ADR 0002](0002-maintenance-surface.md)).
 - The vitest fixture pins a zh `term_merchants` member so the match-any-form behaviour is spec'd, not assumed.
-- A future localized-text design (e.g. a `term_texts` table keyed by lang) is a schema change needing owner review and a superseding ADR; until then, translation for display happens at the caller.
+- A future localized-text design (e.g. a `term_texts` table keyed by lang) is a schema change needing owner review and a new ADR; until then, translation for display happens at the caller.

@@ -1,6 +1,5 @@
 # ADR 0030 — Public reads run on a D1 session; replication held off
 
-- **Status:** Accepted — code ships the Sessions API; `read_replication` on `cardex-db` stays `disabled` until non-HK traffic justifies the beta.
 - **Date:** 2026-11-30
 
 ## Context

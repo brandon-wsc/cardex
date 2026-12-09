@@ -1,8 +1,6 @@
 # ADR 0006 — Currency-aware scoring input
 
-- **Status:** Accepted
 - **Date:** 2026-11-01
-- **Supersedes:** —
 
 ## Context
 

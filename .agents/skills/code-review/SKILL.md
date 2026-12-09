@@ -62,9 +62,10 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 ### 4. Spawn both sub-agents in parallel
 
-Spawn two review passes in parallel — `run_subagent` with a read-only
-profile (`subagent_explore` in Devin) or the harness's equivalent
-mechanism; the spec pass only runs when a spec was found in step 2.
+Spawn two review passes in parallel via the harness's read-only
+sub-agent mechanism (`run_subagent` with the `subagent_explore`
+profile in Devin; a read-only agent via the Agent tool in Claude Code);
+the spec pass only runs when a spec was found in step 2.
 Sub-agents don't inherit repo docs — inline what they need.
 
 **Standards prompt** carries: the diff command and commit list; the

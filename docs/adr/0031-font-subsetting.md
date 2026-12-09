@@ -1,8 +1,6 @@
 # ADR 0031 — Build-time font subsetting for the public site
 
-- **Status:** Accepted
 - **Date:** 2026-12-01
-- **Amends:** [0004](0004-public-site.md) decision 7 — the font mechanism only: fonts stay self-hosted, but exact-glyph subsets replace `@fontsource`. The rest of 0004 stands.
 
 ## Context
 

@@ -218,7 +218,7 @@ A cleared exclusion is the caller saying "this does not apply", not TapClause de
 
 ## 7. Seed Strategy
 
-Current seed is **cited**: `seed/seed.sql` is a generated export of prod D1 covering the cards most people actually hold — roughly the 15–20 most-held HK cards (the power-law head), not the whole market. Every verified value carries a real `source_url` and `last_verified_at`. The owner signs off each figure by approving the proposal that carries it ([ADR 0002](adr/0002-maintenance-surface.md)).
+Current seed is **cited**: `seed/seed.sql` is a generated export of prod D1 covering the cards most people actually hold — the power-law head (50 cards in the current snapshot), not the whole market. Every verified value carries a real `source_url` and `last_verified_at`. The owner signs off each figure by approving the proposal that carries it ([ADR 0002](adr/0002-maintenance-surface.md)).
 
 Rows still being researched stay `illustrative: true` with the `example.invalid` placeholder `source_url`. Do not cite these figures.
 

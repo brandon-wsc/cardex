@@ -1,0 +1,19 @@
+---
+import type { GetStaticPaths } from "astro";
+import CardDetailPage from "../../../components/CardDetailPage.astro";
+import { catalog, type CatalogCard } from "../../../data/catalog";
+
+export const getStaticPaths: GetStaticPaths = () =>
+  catalog.cards.map((card) => ({
+    params: { slug: card.slug },
+    props: { card },
+  }));
+
+interface Props {
+  card: CatalogCard;
+}
+
+const { card } = Astro.props;
+---
+
+<CardDetailPage locale="en" card={card} />

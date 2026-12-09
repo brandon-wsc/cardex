@@ -8,5 +8,9 @@ declare namespace Cloudflare {
     CARDEX_SKILL: string;
     MAINTAINER_SKILL: string;
     GUIDE_FILES: Record<string, string>;
+    SITE_LINKS_TS: string;
+    I18N_EN_TS: string;
+    I18N_ZH_TS: string;
+    SERVER_JSON: string;
   }
 }

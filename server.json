@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.tapclause/tapclause",
+  "title": "TapClause",
+  "description": "Curated Hong Kong credit-card facts (rebate rates, caps, exclusions) for AI assistants. Facts only.",
+  "version": "1.4.0",
+  "websiteUrl": "https://tapclause.com",
+  "repository": {
+    "url": "https://github.com/brandon-wsc/tapclause",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://tapclause.com/mcp"
+    }
+  ]
+}
