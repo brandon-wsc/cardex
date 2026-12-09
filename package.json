@@ -16,6 +16,7 @@
     "eval:prod": "pnpm --dir packages/mcp-worker eval:prod",
     "dup": "jscpd packages/mcp-worker/src && node scripts/dup-baseline.mjs",
     "prd-rows": "node scripts/prd-rows-gate.mjs",
+    "adr:check": "node scripts/adr-scan.mjs",
     "crap": "pnpm --dir packages/mcp-worker coverage && node scripts/crap-report.mjs",
     "lint": "eslint",
     "money-scan": "node scripts/money-scan.mjs",

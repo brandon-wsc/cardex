@@ -1,6 +1,5 @@
 # ADR 0028 — Proposal intake dedup by content fingerprint
 
-- **Status:** Accepted
 - **Date:** 2026-11-30
 
 ## Context

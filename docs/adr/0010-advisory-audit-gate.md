@@ -1,6 +1,5 @@
 # ADR 0010 — Advisory LLM audit gate on pull requests
 
-- **Status:** Accepted
 - **Date:** 2026-11-07
 
 ## Context

@@ -1,6 +1,5 @@
 # 0036 — Admin TOTP second factor and HMAC session cookie
 
-- **Status:** Accepted — extends [0002](./0002-maintenance-surface.md), [0008](./0008-admin-identity-fail-closed.md); amended by [0039](./0039-maintainer-fail-closed-and-drop-admin-pin.md)
 - **Date:** 2026-12-04
 
 ## Context

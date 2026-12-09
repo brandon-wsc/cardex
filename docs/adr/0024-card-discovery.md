@@ -1,8 +1,6 @@
 # ADR 0024 — Semantic card discovery over card summary docs
 
-- **Status:** Accepted — promoted by [0032](0032-search-discovery-stable.md); extends [0014](0014-semantic-term-search.md); §7 cites the pre-rename `term_index_dirty` — the generalized table shipped as `search_index_dirty` (migration 0010)
 - **Date:** 2026-11-25
-- **Amends:** [0014](0014-semantic-term-search.md) decision 1 — "Terms are the only semantically searchable record" — narrowly, for Card discovery only. Cards remain structured/direct-id for their fact reads; this adds a discovery path, not a second facts surface.
 
 ## Context
 
@@ -31,7 +29,7 @@ Residual risks are the same family as `search_terms`: all dense arms return cand
 
 6. **Failure posture mirrors the shipped arm classes.** Hard deps — `embed`, the index, D1 hydration — fail closed to `{ok: false, error: "search_unavailable"}`. Soft deps — query expansion (gloss/alias lookups; a future translation layer), the evidence term-query, and a rerank arm, if added — degrade to the prior stage with a logged error, and the payload echoes `degraded_arms` so callers can see which arms ran. A failed evidence query returns hits with empty `matched_term_ids`, never an error. A degraded path still runs D1 revalidation; degradation can only shrink candidates.
 
-7. **Index sync reuses the dirty-mark machinery, including cold start.** `term_index_dirty` generalizes to a `doc_kind`-aware marker so card-doc rows rebuild on fee/rate/alias/card changes in the same 15-minute reconcile ([0015](0015-term-index-sync.md)). There is no separate backfill procedure: a reconcile that finds no `doc_kind="card"` rows builds all of them, and a newly added card walks the same path. Applying facts to D1 never depends on the index.
+7. **Index sync reuses the dirty-mark machinery, including cold start.** The `search_index_dirty` marks (generalized from the original term-only table by migration 0010) are `doc_kind`-aware so card-doc rows rebuild on fee/rate/alias/card changes in the same 15-minute reconcile ([0015](0015-term-index-sync.md)). There is no separate backfill procedure: a reconcile that finds no `doc_kind="card"` rows builds all of them, and a newly added card walks the same path. Applying facts to D1 never depends on the index.
 
 8. **No translation arm ships.** The spike measured it as net negative; this ADR records that evidence rather than a feature. A fused (not appended) multi-query variant may be re-evaluated later.
 
@@ -39,6 +37,6 @@ Residual risks are the same family as `search_terms`: all dense arms return cand
 
 - The Worker gains no new bindings — same `AI` and `TERMS_INDEX`; `doc_kind` distinguishes payloads at hydration.
 - `search_glosses` stays unseeded by deliberate choice, not deferral: dictionary expansion is neither free (hand-curated maintenance) nor complete (coverage is unverifiable — the same objection that motivates this tool). Card discovery ships expansion-independent — the eval's 0.815 unscoped-yue recall was measured with no gloss rows at all. If a real zh gap ever surfaces, the remedy under evaluation is a fused multi-query model arm, not a larger dictionary.
-- Promotion to Accepted needed the same bar as 0014: real-query evidence that recall holds and an honest no-answer posture. [0032](0032-search-discovery-stable.md) promoted this status to Accepted and closed that bar; the rationale stays here. Retirement deletes the tool and the card-doc rows — D1 is untouched.
+- The tool is stable — [0032](0032-search-discovery-stable.md) closed the bar this family set for itself: real-query evidence that recall holds and an honest no-answer posture. Retirement deletes the tool and the card-doc rows — D1 is untouched.
 - This tool returns candidates with evidence — it never names a best card, and `score_candidates` still owns applicability under caller assumptions.
 - Rate-level docs (embedding rate rows so "4% online"-memory queries and condition-vocabulary queries hit directly) are a documented upgrade path pending eval evidence; the spike's miss profile already shows where they would pay.

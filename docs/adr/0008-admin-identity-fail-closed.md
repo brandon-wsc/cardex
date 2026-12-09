@@ -1,8 +1,6 @@
 # ADR 0008 — Admin identity fails closed
 
-- **Status:** Accepted
 - **Date:** 2026-11-03
-- **Supersedes:** [0002](0002-maintenance-surface.md) §"Three surfaces, three credentials" item 3, for the in-Worker identity check only
 
 ## Context
 

@@ -1,12 +1,10 @@
 # ADR 0034 — Business-date shape is a schema CHECK
 
-- **Status:** Accepted
 - **Date:** 2026-12-02
-- **Supersedes:** the malformed-date residual in [0029](0029-facts-check-constraints.md)
 
 ## Context
 
-ADR 0029 mirrors every data-check rule that SQLite can express as a CHECK. Its ordering checks compare text, so a value such as `2027-13-40` can still pass. That residual was accepted only until a later decision added the date-shape rule to the published set.
+ADR 0029 mirrors every data-check rule that SQLite can express as a CHECK. Its ordering checks compare text, so a value such as `2027-13-40` could still pass. That residual was accepted only until a later decision added the date-shape rule to the published set.
 
 ADR 0033 added that rule. `scripts/data-check.mjs` now rejects a date-only fact value unless `date(column)` returns the same text. Decision 1 of ADR 0029 then requires a DDL twin. Orphan foreign keys and alias joins stay advisory because a CHECK cannot express them. A calendar-date predicate can.
 

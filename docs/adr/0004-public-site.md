@@ -1,6 +1,5 @@
 # ADR 0004 — Public site on the same Worker: Astro static assets, Preact admin island
 
-- **Status:** Accepted
 - **Date:** 2026-11-01
 
 ## Context
@@ -25,7 +24,7 @@ Options weighed:
 4. **Two locales, real URLs.** `zh-HK` (spoken Cantonese) at `/`, `en` at `/en`, with `hreflang` alternates and `x-default` → `/`. Copy lives in typed dictionaries under `packages/site/src/i18n/`; `zh-HK` defines the shape. No language toggle that hides one locale in the same document, no geo or `Accept-Language` redirect. The admin portal stays English-only.
 5. **Answer-engine surface, generated at build:** `/llms.txt`, `/robots.txt`, `/sitemap.xml` (with locale alternates), JSON-LD (`SoftwareApplication`, `FAQPage`), and `/skill.md` — copied from `skills/tapclause/SKILL.md` at build so the skill has one source and a stable public URL for the setup prompt.
 6. **Demo content is real tool output.** The example answer on the landing page renders a committed `score_candidates` response against the seed, labelled illustrative. Copy is never hand-computed numbers.
-7. **No tracking.** Fonts are self-hosted (exact-glyph subsets since [0031](0031-font-subsetting.md), originally `@fontsource`); no analytics, cookies, forms, or third-party scripts. Adding any of these needs a superseding ADR.
+7. **No tracking.** Fonts are self-hosted (exact-glyph subsets since [0031](0031-font-subsetting.md), originally `@fontsource`); no analytics, cookies, forms, or third-party scripts. Adding any of these needs a new ADR.
 8. The `/` JSON descriptor is retired; `/llms.txt` is the machine-readable entry point.
 
 ## Consequences

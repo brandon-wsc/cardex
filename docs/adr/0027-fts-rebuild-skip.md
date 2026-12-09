@@ -1,11 +1,10 @@
 # ADR 0027 — terms_fts rebuild skips unchanged inputs
 
-- **Status:** Accepted — amends [0018](0018-search-terms-lexical-arm.md) §6. The "whole-table rebuild, not incremental projection" posture stands; this changes *when* the rewrite happens, not how.
 - **Date:** 2026-11-29
 
 ## Context
 
-0018 §6 syncs `terms_fts` by rewriting it after every `decideProposal` apply and inside every scheduled reconcile tick — unconditional, because a whole-table rewrite cannot drift the way a per-patch projection can. The posture is right; the cost model is not. The reconcile runs every 15 minutes and most ticks change nothing a doc depends on, yet each one pays `DELETE` + re-`INSERT` of the entire corpus — O(corpus) writes per cycle. At ~60 rows this is noise; at corpus scale it is D1 write-quota burn with zero benefit, and the apply path makes the approver wait on it.
+`terms_fts` sync was a whole-table rewrite after every `decideProposal` apply and inside every scheduled reconcile tick — unconditional, because a whole-table rewrite cannot drift the way a per-patch projection can. The posture is right; the cost model is not. The reconcile runs every 15 minutes and most ticks change nothing a doc depends on, yet each one pays `DELETE` + re-`INSERT` of the entire corpus — O(corpus) writes per cycle. At ~60 rows this is noise; at corpus scale it is D1 write-quota burn with zero benefit, and the apply path makes the approver wait on it.
 
 0015's `reconcileSearchIndex` already demonstrates the pattern: a content hash decides whether work is needed (`embed_hash` on every vector doc). The same trick applies upstream of the rewrite.
 

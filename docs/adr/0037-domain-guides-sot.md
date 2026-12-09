@@ -1,6 +1,5 @@
 # 0037 — Domain guides single source of truth across Skill, HTTP, and MCP
 
-- **Status:** Accepted — extends [0001](./0001-product-shape.md), [0003](./0003-facts-language.md), [0004](./0004-public-site.md)
 - **Date:** 2026-12-05
 
 ## Context

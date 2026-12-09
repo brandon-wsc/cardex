@@ -1,6 +1,5 @@
 # 0043 — Per-card fact sheets generated from the seed snapshot
 
-- **Status:** Accepted — extends [0004](./0004-public-site.md), [0042](./0042-bilingual-guides-and-mcp-discovery.md)
 - **Date:** 2026-12-09
 
 ## Context
