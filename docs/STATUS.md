@@ -1,7 +1,7 @@
 # TapClause — Project status
 
-> **Last updated:** 2026-12-07
-> **Overall:** v1.3.0 released. Live at `tapclause.com` over a cited-seeded prod D1; `wrangler dev` serves the same stack locally.
+> **Last updated:** 2026-12-09
+> **Overall:** v1.4.0 released. Live at `tapclause.com` over a cited-seeded prod D1; `wrangler dev` serves the same stack locally.
 
 This file is what exists in the tree today. Architecture and phases live in [ROADMAP](./ROADMAP.md).
 
