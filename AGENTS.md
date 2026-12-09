@@ -39,7 +39,7 @@ Code lives in `packages/mcp-worker` (remote MCP endpoint + D1) and `packages/sit
 ## Before changing behavior
 
 1. Read [`docs/PRD.md`](docs/PRD.md). Check whether an ADR or STATUS already locks the behavior.
-2. If changing a product contract, **update the PRD first** (and add or supersede an ADR when the change is hard to reverse), then code.
+2. If changing a product contract, **update the PRD first** (and write or replace an ADR when the change is hard to reverse — `docs/adr/` holds active decisions only, see its README), then code.
 
 ## Working agreements
 

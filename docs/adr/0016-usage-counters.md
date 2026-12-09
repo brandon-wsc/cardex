@@ -1,8 +1,6 @@
 # ADR 0016 — Server-side usage counters via Workers Analytics Engine
 
-- **Status:** Accepted
 - **Date:** 2026-11-18
-- **Updated:** 2026-11-21
 
 ## Context
 
@@ -22,7 +20,7 @@ no personal data — and several tools take caller-controlled free text
 fields) that could contain it. [ADR 0004](0004-public-site.md): no
 tracking on the site — no client-side analytics, cookies, or third-party
 scripts. This ADR adds **server-side** counters only; 0004 stands
-unchanged, and no superseding is needed.
+unchanged, and no new ADR is needed.
 
 ## Decision
 

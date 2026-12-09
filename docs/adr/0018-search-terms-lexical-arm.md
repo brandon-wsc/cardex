@@ -1,6 +1,5 @@
 # ADR 0018 — Hybrid lexical arm for search_terms (FTS5 + rank fusion)
 
-- **Status:** Accepted — promoted by [0032](0032-search-discovery-stable.md); extends [0014](0014-semantic-term-search.md). §6's unconditional rebuild cadence is amended by [0027](0027-fts-rebuild-skip.md) (skip when inputs are unchanged); this record cites the pre-rename `reconcileTermIndex`/`term_index_dirty` names
 - **Date:** 2026-11-22
 
 ## Context
@@ -24,11 +23,11 @@ The defensible mechanism is therefore a second *retrieval* arm, not a second *ra
 
 5. **A failed or empty lexical arm degrades to dense-only, logged.** Unlike the dense arm — which *is* the 0014 contract and fails closed — the lexical arm is augmentation: a degraded result is still a valid pre-0018 result, never a swapped contract. A missing or unpopulated `terms_fts` (fresh migrate before any apply/reconcile) degrades the same way.
 
-6. **Sync is whole-table rebuild, not incremental projection.** `terms_fts` is rewritten from the facts tables after every successful `decideProposal` apply (best-effort; failure is logged and left for the sweep) and inside the scheduled `reconcileTermIndex` run. A full rebuild is trivial at corpus size (~60 rows) and cannot drift the way a per-patch projection can. Facts only ever change through the apply path, so coverage is complete; stale FTS degrades to weaker candidates, never wrong facts — the same posture as ADR 0014 §4.
+6. **Sync is whole-table rebuild, not incremental projection — skipped when inputs are unchanged.** `terms_fts` is rewritten from the facts tables after every successful `decideProposal` apply (best-effort; failure is logged and left for the sweep) and inside the scheduled `reconcileSearchIndex` run, gated by a `derived_state` fingerprint over the generated docs so a zero-change tick or apply writes nothing ([0027](0027-fts-rebuild-skip.md)). A full rebuild is trivial at corpus size (~60 rows) and cannot drift the way a per-patch projection can. Facts only ever change through the apply path, so coverage is complete; stale FTS degrades to weaker candidates, never wrong facts — the same posture as ADR 0014 §4.
 
 ## Consequences
 
 - `migrations/0008_terms_fts.sql` creates the virtual table — an owner-gated schema change (CODEOWNERS).
 - The PRD's "vector rank order" wording for `search_terms` becomes "fused rank order"; `similarity: null` on lexical-only hits is documented contract.
 - **Abstention is still unsolved.** Hybrid adds recall evidence, not a cutoff: no-answer queries still return candidates, and no defensible threshold exists yet (0014 §9).
-- The FTS table is fully rebuildable from facts and is excluded from `export-seed.sh`'s facts dump — it is ops state, like `term_index_dirty`.
+- The FTS table is fully rebuildable from facts and is excluded from `export-seed.sh`'s facts dump — it is ops state, like `search_index_dirty`.

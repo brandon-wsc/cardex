@@ -1,8 +1,6 @@
 # ADR 0012 — Card fees as their own record, with community-cited waiver practice
 
-- **Status:** Accepted
 - **Date:** 2026-11-15
-- **Supersedes:** —
 
 ## Context
 

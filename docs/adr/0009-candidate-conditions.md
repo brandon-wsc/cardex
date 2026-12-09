@@ -1,8 +1,6 @@
 # ADR 0009 — Per-condition status on score rows
 
-- **Status:** Accepted
 - **Date:** 2026-11-03
-- **Supersedes:** —
 
 ## Context
 

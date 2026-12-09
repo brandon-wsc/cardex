@@ -1,11 +1,10 @@
 # ADR 0025 — Drop the search_terms rerank arm
 
-- **Status:** Accepted — supersedes [0021](0021-search-terms-rerank.md)
 - **Date:** 2026-11-27
 
 ## Context
 
-ADR 0021 added a cross-encoder rerank arm (`@cf/baai/bge-reranker-base`) because the refreshed 63-term corpus's clone-cluster crowding looked like exactly what a cross-encoder could reorder. A prod-faithful evaluation on the shipped pipeline (48 cases, remote Vectorize + Workers AI, evidence in issue #168) measured the arm against fused order:
+A cross-encoder rerank arm (`@cf/baai/bge-reranker-base`) was added on the theory that the refreshed 63-term corpus's clone-cluster crowding was exactly what a cross-encoder could reorder. A prod-faithful evaluation on the shipped pipeline (48 cases, remote Vectorize + Workers AI, evidence in issue #168) measured the arm against fused order:
 
 - Shipped (dense + FTS RRF + rerank): reach@5 0.866, rep@5 0.843, hit@5 0.914, enum coverage 0.563.
 - Shipped − rerank: reach 0.886, rep 0.859, hit 0.943, enum 0.504.
@@ -16,9 +15,13 @@ An anchor experiment isolated why it fails. Reranking different input documents 
 
 Architecture settles the residual question. Cardex is agentic RAG — the caller is an agent that follows `sibling_term_ids` pointers, calls `get_term`, and re-queries; intra-family "which card" is the caller's domain reasoning, so the reranker was duplicating a downstream job. The filter role rerankers play in classic RAG (a noisy oversampled pool feeding a one-shot, context-poor LLM) does not exist here: 63 curated terms, compact pointer payloads, and D1 hydration already supply the correctness filter. Cost is real and recurring — the rerank call measured ~0.4–1.2 s median (tail 5.7 s) per request, roughly 50% of `search_terms` latency (issue #157) and 3–4× the cost of a caller follow-up call.
 
+## Considered Options
+
+- **Keep the rerank arm.** Rejected on the measurements above: reach@5 0.866 with the arm vs 0.886 fused-only, a per-query-type coin flip, and ~50% added request latency — and even the fully anchored variant still lost rep@5 to fused order, because intra-family "which card" needs the structured `GATE_FIELDS` and number tokens a passage-level model cannot weigh. The dropped approach's full record is in git history (the deleted rerank ADR); the eval evidence is in issue #168 and [docs/vectorize-rag-research.md](../vectorize-rag-research.md).
+
 ## Decision
 
-Remove the rerank arm from `search_terms`. The pipeline is: expand → fuse (dense + lexical RRF) → hydrate → group by gated clause family. The family representative reverts to the member earliest in the fused order — the pre-0021 semantics. `similarity` stays the dense score. Nothing else in the tool contract changes.
+Remove the rerank arm from `search_terms`. The pipeline is: expand → fuse (dense + lexical RRF) → hydrate → group by gated clause family. The family representative is the member earliest in the fused order. `similarity` stays the dense score. Nothing else in the tool contract changes.
 
 ## Consequences
 

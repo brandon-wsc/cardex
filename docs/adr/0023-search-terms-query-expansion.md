@@ -1,11 +1,10 @@
 # ADR 0023 — Query-side expansion for search_terms
 
-- **Status:** Accepted — promoted by [0032](0032-search-discovery-stable.md); extends [0014](0014-semantic-term-search.md)
 - **Date:** 2026-11-25
 
 ## Context
 
-ADR 0021's residual was pool coverage: golds outside the fused pool cannot be rescued by any reordering stage. Its two examples — `term_dbs_register` and `term_hsbc_em_merchant_list` — share one failure mode: **the corpus is English and callers ask in Cantonese**. The lexical arm cannot token-match across the language boundary, so unless a doc-side alias happens to cover the vocabulary, hybrid and dense-only are indistinguishable on exactly the queries that matter most.
+The dropped rerank arm ([0025](0025-search-terms-drop-rerank.md)) left one residual: pool coverage. Golds outside the fused pool cannot be rescued by any reordering stage — its two examples, `term_dbs_register` and `term_hsbc_em_merchant_list`, share one failure mode: **the corpus is English and callers ask in Cantonese**. The lexical arm cannot token-match across the language boundary, so unless a doc-side alias happens to cover the vocabulary, hybrid and dense-only are indistinguishable on exactly the queries that matter most.
 
 An offline spike (`scripts/out/expand_eval.py`, results in `expand-eval-result.json`) mirrored the shipped fused+grouped pipeline and added a query-side expansion stage — curated surfaces contained in the query append English retrieval tokens. Measured on the refreshed 63-term corpus:
 

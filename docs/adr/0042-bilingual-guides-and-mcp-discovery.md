@@ -1,6 +1,5 @@
 # 0042 — Bilingual guide pages (zh-HK / en) and agent-to-MCP upgrade discovery
 
-- **Status:** Accepted — extends [0037](./0037-domain-guides-sot.md), [0038](./0038-geo-discovery-and-guide-pages.md)
 - **Date:** 2026-12-07
 
 ## Context

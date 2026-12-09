@@ -1,6 +1,5 @@
 # 0038 — GEO discovery surface, static HTML guide pages, and MCP initialize instructions
 
-- **Status:** Accepted — extends [0004](./0004-public-site.md), [0037](./0037-domain-guides-sot.md)
 - **Date:** 2026-12-06
 
 ## Context

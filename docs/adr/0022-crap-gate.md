@@ -1,9 +1,6 @@
 # ADR 0022 — Per-function CRAP risk gates merges
 
-- **Status:** Accepted
 - **Date:** 2026-11-24
-- **Amends:** —
-- **Supersedes:** —
 
 ## Context
 
@@ -15,7 +12,7 @@ ADR 0013 keeps the money-math scan advisory because it is a name-matched heurist
 
 1. A `crap` job in `ci.yml` runs `pnpm crap` at the default `--max 30` on every PR — the job creates an empty `packages/site/dist` first, since the vitest pool only needs the `assets.directory` to exist (specs inject a stub `ASSETS` binding; ADR 0004). The real `astro check` + `astro build` gate lives in the `site` job. Any `packages/mcp-worker/src` function over CRAP 30 fails the check — `demo.ts`/`smoke.ts` are carved out (scripts, not shipped paths; coverage cannot join them), and a function the coverage join misses scores at worst case rather than exempting.
 2. The two functions that could never pass — `scoreCandidates` (comp 40) and its term-evaluation callback (comp 51), both ~95% covered so the score was the complexity itself — were decomposed: `resolveScoreSpend`, `resolveScoreScope`, `loadScoreRates`, `loadScoreTerms`, `calcBaseRebate`, `scoreRate`, `candidateRow`, `addAliasSpendTagsAndCardScope`, `pushCondition`, `inWindow`, and `evalTerm` dispatching to per-kind evaluators in `TERM_EVALUATORS` (`cap`, `exclusion`, `min_spend` via `voidRebateIfGateUnmet`, `merchant_list`, `fx_fee`, `settlement`, settleable-default). Each piece sits under the lint cap or carries a scoped `eslint-disable` with a reason; behavior is unchanged — the PRD-sourced spec suite is the net.
-3. `termSearchDeps`'s binding wiring is spec-covered, so the rerank closure no longer sits uncovered at CRAP 42.
+3. `termSearchDeps`'s binding wiring is spec-covered. The rerank closure it carried was removed with the rerank arm ([0025](0025-search-terms-drop-rerank.md)).
 
 ## Consequences
 

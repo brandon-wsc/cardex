@@ -1,8 +1,6 @@
 # ADR 0005 — Per-record provenance, computed envelope
 
-- **Status:** Accepted
 - **Date:** 2026-11-01
-- **Supersedes:** —
 
 ## Context
 

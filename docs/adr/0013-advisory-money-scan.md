@@ -1,9 +1,6 @@
 # ADR 0013 — Money-math scan is advisory, not a merge gate
 
-- **Status:** Accepted
 - **Date:** 2026-11-15
-- **Amends:** [ADR 0011](0011-decimal-scoring.md) §5 — enforcement posture only; the `Dec` design stands
-- **Supersedes:** —
 
 ## Context
 

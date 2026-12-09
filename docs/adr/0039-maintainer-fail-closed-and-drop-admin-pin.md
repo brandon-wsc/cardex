@@ -1,6 +1,5 @@
 # 0039 — Maintainer fails closed on missing Access config; drop ADMIN_PIN
 
-- **Status:** Accepted — amends [0035](./0035-maintainer-service-token.md) §3 and [0036](./0036-admin-totp-session.md); extended by [0040](./0040-maintainer-oauth-pkce.md)
 - **Date:** 2026-12-06
 
 ## Context
