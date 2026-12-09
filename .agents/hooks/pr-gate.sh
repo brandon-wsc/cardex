@@ -14,14 +14,13 @@
 # Claude Code (v2.0.10+) rewrites through hookSpecificOutput.updatedInput,
 # which replaces the whole tool_input object — the untouched fields
 # (description, timeout, run_in_background) ride along so the rewritten
-# call survives input validation. Devin CLI loads the same .claude/
-# settings.json hooks (read_config_from.claude, default on) but reports
-# its shell tool as "exec" — the matcher and dispatch accept both names,
-# and an exec payload keeps the Devin output shape (updatedInput with no
-# permissionDecision, as before). A Bash matcher also fires for Monitor
-# shell commands in Claude Code, where updatedInput has no effect. The
-# rewritten Claude call is surfaced as "ask", matching the antigravity
-# branch.
+# call survives input validation. A Bash matcher also fires for Monitor
+# shell commands in Claude Code, where updatedInput has no effect.
+#
+# Devin CLI loads .claude/settings.json hooks natively — read_config_from.
+# claude, default on since v2026.3.20-2 (docs.devin.ai/cli/reference/
+# configuration/read-config-from) — and reports its shell tool as "exec",
+# which takes the devin output shape below.
 #
 # Stamps are written by the skills in the agent's own cwd — open-pr
 # stamps after the comment-sicko sweep, code-review stamps itself —
@@ -52,7 +51,6 @@ elif [ -n "$devin_event" ]; then
     # (Monitor) where updatedInput has no effect — nothing to gate.
     exit 0
   else
-    # tool_name "exec" or absent: Devin's shape, same output as before.
     harness="devin"
   fi
   cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // empty')
