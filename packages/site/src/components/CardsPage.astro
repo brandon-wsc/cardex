@@ -2,7 +2,7 @@
 import McpCallout from "./McpCallout.astro";
 import SiteFooter from "./SiteFooter.astro";
 import SiteHeader from "./SiteHeader.astro";
-import { cardPagePath, catalog } from "../data/catalog";
+import { cardPagePath, catalog, type CatalogCard, openOnSnapshot } from "../data/catalog";
 import { cardsIndexJsonLd } from "../data/jsonld";
 import { type Locale, localePath, t } from "../i18n";
 import Base from "../layouts/Base.astro";
@@ -13,61 +13,130 @@ interface Props {
 
 const { locale } = Astro.props;
 const ui = t(locale);
+const cp = ui.cardsPage;
+const cd = ui.cardDetail;
 const home = localePath(locale);
-const cardsByIssuer = catalog.issuers.map((issuer) => ({
-  issuer,
-  cards: catalog.cards.filter((c) => c.issuer === issuer),
-}));
+const tagLabelMap = cd.tagLabels as Record<string, string | undefined>;
+const waiverMap = cd.waiverPolicies as Record<string, string | undefined>;
+const tagOrder = Object.keys(cd.tagLabels);
+
+function tagRank(id: string): number {
+  const idx = tagOrder.indexOf(id);
+  return idx === -1 ? tagOrder.length : idx;
+}
+
+function cardRow(card: CatalogCard) {
+  const tagIds = new Set(
+    card.rates
+      .filter((rate) => openOnSnapshot(rate.effectiveFrom, rate.effectiveTo))
+      .flatMap((rate) => rate.tags.map((tag) => tag.id))
+      .filter((id) => id !== "general"),
+  );
+  const tagLabels = [...tagIds]
+    .sort((a, b) => tagRank(a) - tagRank(b))
+    .map((id) => tagLabelMap[id] ?? catalog.tags.find((tag) => tag.id === id)?.label ?? id);
+  const fee = card.fees.find((f) => f.kind === "annual") ?? card.fees[0] ?? null;
+  return {
+    href: cardPagePath(locale, card.slug),
+    name: card.name,
+    network: card.network.toUpperCase().split("/").join(" / "),
+    tagLabels,
+    feeAmount: !fee ? null : fee.feeHkd === null ? cd.feeUnknown : `HK$${fee.feeHkd.toLocaleString("en-US")}`,
+    feeWaiver: fee ? (waiverMap[fee.waiverPolicy] ?? fee.waiverPolicy) : null,
+    verified: card.lastVerifiedAt,
+  };
+}
+
+const groups = catalog.issuers.map((issuer) => {
+  const rows = catalog.cards.filter((c) => c.issuer === issuer).map(cardRow);
+  return {
+    issuer,
+    rows,
+    count: rows.length === 1 ? cp.cardCountOne : cp.cardCount.replace("{n}", String(rows.length)),
+  };
+});
 ---
 
 <Base
   locale={locale}
   path="/cards"
   bilingual={true}
-  title={ui.cardsPage.metaTitle}
-  description={ui.cardsPage.metaDescription}
+  title={cp.metaTitle}
+  description={cp.metaDescription}
   jsonLd={cardsIndexJsonLd(locale)}
 >
   <SiteHeader locale={locale} path="/cards" />
   <main id="main">
     <section class="guides-hero">
       <div class="wrap">
-        <p class="eyebrow"><a href={home}>TapClause</a> / {ui.cardsPage.eyebrow}</p>
-        <h1>{ui.cardsPage.heading}</h1>
-        <p class="lede">{ui.cardsPage.lede}</p>
+        <p class="eyebrow"><a href={home}>TapClause</a> / {cp.eyebrow}</p>
+        <h1>{cp.heading}</h1>
+        <p class="lede">{cp.lede}</p>
       </div>
     </section>
 
     <section class="band">
       <div class="wrap">
-        <div class="coverage">
-          <div>
-            <h2>{ui.coverage.issuersLabel}</h2>
-            <ul class="cov-cards">
-              {
-                cardsByIssuer.map((row) => (
-                  <li>
-                    <b>{row.issuer}</b>
-                    <span class="cov-card-links">
-                      {
-                        row.cards.map((c, i) => (
-                          <>
-                            {i > 0 && <span class="cov-sep" aria-hidden="true"> · </span>}
-                            <a href={cardPagePath(locale, c.slug)}>{c.name}</a>
-                          </>
-                        ))
-                      }
+        <div class="ci-head" aria-hidden="true">
+          <span>{cp.colCard}</span>
+          <span>{cp.colNetwork}</span>
+          <span>{cp.colTags}</span>
+          <span>{cp.colFee}</span>
+          <span>{cp.colVerified}</span>
+        </div>
+
+        {
+          groups.map((group) => (
+            <section class="ci-group">
+              <h2 class="ci-issuer">
+                {group.issuer}
+                <span class="ci-count">{group.count}</span>
+              </h2>
+              <ul class="ci-list">
+                {group.rows.map((row) => (
+                  <li class="ci-row">
+                    <a class="ci-name" href={row.href}>
+                      {row.name}
+                    </a>
+                    <span class="ci-network">
+                      <span class="sr-only">{cp.colNetwork}: </span>
+                      {row.network}
                     </span>
+                    <span class="ci-tags">
+                      <span class="sr-only">{cp.colTags}: </span>
+                      {row.tagLabels.length > 0 ? (
+                        row.tagLabels.map((label) => <span class="ci-tag">{label}</span>)
+                      ) : (
+                        <span class="ci-none">{cp.generalOnly}</span>
+                      )}
+                    </span>
+                    <span class="ci-fee">
+                      <span class="sr-only">{cp.colFee}: </span>
+                      {row.feeAmount ? (
+                        <>
+                          <span class="ci-fee-amount">{row.feeAmount}</span>
+                          {row.feeWaiver && <span class="ci-fee-waiver">{row.feeWaiver}</span>}
+                        </>
+                      ) : (
+                        <span class="ci-none">—</span>
+                      )}
+                    </span>
+                    <span class="ci-verified">
+                      <span class="sr-only">{cp.colVerified}: </span>
+                      <time datetime={row.verified}>{row.verified}</time>
+                    </span>
+                    <span class="ci-arrow" aria-hidden="true">→</span>
                   </li>
-                ))
-              }
-            </ul>
-          </div>
-          <div>
-            <h2>{ui.coverage.tagsLabel}</h2>
-            <div class="cov-tags">
-              {catalog.tags.map((tag) => <span>{tag.label}</span>)}
-            </div>
+                ))}
+              </ul>
+            </section>
+          ))
+        }
+
+        <div class="ci-tags-all">
+          <h2>{ui.coverage.tagsLabel}</h2>
+          <div class="cov-tags">
+            {catalog.tags.map((tag) => <span>{tagLabelMap[tag.id] ?? tag.label}</span>)}
           </div>
         </div>
 

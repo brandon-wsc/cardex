@@ -362,6 +362,14 @@ export function cardPageUrl(locale: Locale, slug?: string): string {
   return `${SITE}${cardPagePath(locale, slug)}`;
 }
 
+export function openOnSnapshot(from: string | null, to: string | null): boolean {
+  const asOf = catalog.seedAsOf;
+  if (!asOf) return true;
+  if (from && from > asOf) return false;
+  if (to && to < asOf) return false;
+  return true;
+}
+
 export function formatRateValue(value: number, unit: string): string {
   if (unit === "percent") return `${value}%`;
   if (unit === "hkd_per_mile") return `HK$${value} / mile`;
