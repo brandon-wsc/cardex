@@ -11,5 +11,6 @@ declare namespace Cloudflare {
     SITE_LINKS_TS: string;
     I18N_EN_TS: string;
     I18N_ZH_TS: string;
+    SERVER_JSON: string;
   }
 }

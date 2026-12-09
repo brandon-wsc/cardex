@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { SERVER_VERSION } from "./server";
 
-describe("release version stays in sync across site and worker", () => {
+describe("release version stays in sync across every claim site", () => {
   it("site VERSION matches the SERVER_VERSION advertised on initialize", () => {
     const siteVersion =
       env.SITE_LINKS_TS.match(/^export const VERSION = "([^"]+)"/m)?.[1];
@@ -20,5 +20,11 @@ describe("release version stays in sync across site and worker", () => {
     for (const cited of copy.matchAll(/(?<![.\w])v?(\d+\.\d+\.\d+)/g)) {
       expect(cited[1]).toBe(SERVER_VERSION);
     }
+  });
+
+  it("registry manifest version matches the SERVER_VERSION advertised on initialize", () => {
+    const manifestVersion = JSON.parse(env.SERVER_JSON).version;
+    expect(manifestVersion, "version not found in server.json").toBeTruthy();
+    expect(manifestVersion).toBe(SERVER_VERSION);
   });
 });

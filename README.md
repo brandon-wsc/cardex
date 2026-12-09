@@ -4,7 +4,7 @@
 
 Under the hood TapClause is a pair: an **Agent Skill** ([`skills/tapclause`](skills/tapclause/SKILL.md)) that teaches the assistant what to check, and a public **remote MCP** endpoint that returns structured, sourced facts. The assistant does the comparing; TapClause never names a best card and never sees your cards.
 
-> **Status:** v1.4.0, live at [tapclause.com](https://tapclause.com). Facts are cited — ~15 of the most-held HK cards carry a real `source_url` and `last_verified_at`; anything still unverified is flagged `illustrative`.
+> **Status:** v1.4.0, live at [tapclause.com](https://tapclause.com). Facts are cited — ~50 of the most-held HK cards carry a real `source_url` and `last_verified_at`; anything still unverified is flagged `illustrative`.
 
 ## Review it in 10 minutes
 

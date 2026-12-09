@@ -37,6 +37,10 @@ const i18nZhHkTs = readFileSync(
   new URL("../../packages/site/src/i18n/zh-HK.ts", import.meta.url),
   "utf8",
 );
+const serverJson = readFileSync(
+  new URL("../../server.json", import.meta.url),
+  "utf8",
+);
 const guideFiles = Object.fromEntries(
   readdirSync(referencesDir)
     .filter((f) => f.endsWith(".md"))
@@ -83,6 +87,7 @@ export default defineConfig({
           SITE_LINKS_TS: siteLinksTs,
           I18N_EN_TS: i18nEnTs,
           I18N_ZH_TS: i18nZhHkTs,
+          SERVER_JSON: serverJson,
         },
       },
     }),
