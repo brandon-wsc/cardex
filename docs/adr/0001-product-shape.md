@@ -41,14 +41,14 @@ And facts alone are close to a commodity. What agents get wrong is judgment — 
 ### Playbook skill as the product surface
 
 1. The product surface is the playbook: guidance for how a personal agent answers "which card" questions — what to check (registration requirements, foreign-currency fees, caps, exclusions, effective windows), how to run the suggest → confirm flow, and when to distrust a number.
-2. The playbook ships inside `skills/cardex`, which also documents how to call the MCP tools. The skill is the installable unit; the Worker endpoint is its backend.
-3. The same playbook content reaches callers three ways: the skill file for harnesses that install skills, the MCP endpoint for chatbots that connect remote servers, and a pasteable form for clients that can do neither. One source of truth in `skills/cardex`.
+2. The playbook ships inside `skills/tapclause`, which also documents how to call the MCP tools. The skill is the installable unit; the Worker endpoint is its backend.
+3. The same playbook content reaches callers three ways: the skill file for harnesses that install skills, the MCP endpoint for chatbots that connect remote servers, and a pasteable form for clients that can do neither. One source of truth in `skills/tapclause`.
 4. The playbook runs in the caller's context under the facts-only section above: it is Cardex-authored advice the caller may follow or ignore. It teaches how to check; it never names a conclusion.
-5. A second skill, `skills/cardex-maintainer`, is the maintenance agent's runbook. A separate artifact for a separate audience — callers never need it.
+5. A second skill, `skills/tapclause-maintainer`, is the maintenance agent's runbook. A separate artifact for a separate audience — callers never need it.
 
 ## Consequences
 
-- `packages/mcp-worker` is infrastructure; `skills/cardex` is the product. Review effort and quality bar go to the playbook accordingly.
+- `packages/mcp-worker` is infrastructure; `skills/tapclause` is the product. Review effort and quality bar go to the playbook accordingly.
 - Judgment lives in two places, both outside the tools: the caller's own reasoning, and the playbook it chose to run. The playbook may teach *how to check*; it must never name a conclusion — reviewers flag it the same way they flag a tool that names a best card.
 - The playbook works degraded without the endpoint — it still teaches an agent how to verify facts itself — so the product survives backend downtime.
 - Freshness is a maintenance loop, not a crawler and not a request-time fetch. A value can still be stale between verifications; `last_verified_at` bounds how stale it could be.
