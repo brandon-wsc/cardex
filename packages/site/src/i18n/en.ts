@@ -228,7 +228,7 @@ export const en: UI = {
       },
       {
         q: "Are the numbers accurate?",
-        a: "TapClause v1.3.0 is released. Most figures are cited — each verified record links to the issuer's terms with a last-checked date, and anything still unverified is flagged illustrative. Confirm with your issuer before a big spend.",
+        a: "TapClause v1.4.0 is released. Most figures are cited — each verified record links to the issuer's terms with a last-checked date, and anything still unverified is flagged illustrative. Confirm with your issuer before a big spend.",
       },
       {
         q: "Which AI assistants work with it?",

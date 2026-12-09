@@ -1,7 +1,7 @@
 # TapClause — Roadmap
 
 > **Stack:** Cloudflare Workers · TypeScript · D1 (SQLite) · remote MCP
-> **Status:** v1.3.0 released. Live at `tapclause.com` over a cited-seeded D1; `wrangler dev` for local work.
+> **Status:** v1.4.0 released. Live at `tapclause.com` over a cited-seeded D1; `wrangler dev` for local work.
 
 Language for the nouns below is [`CONTEXT.md`](../CONTEXT.md). Locked trade-offs are [`docs/adr/`](adr/).
 

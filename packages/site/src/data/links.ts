@@ -1,5 +1,5 @@
 export const SITE = "https://tapclause.com";
-export const VERSION = "1.3.0";
+export const VERSION = "1.4.0";
 
 export const links = {
   github: "https://github.com/brandon-wsc/tapclause",
